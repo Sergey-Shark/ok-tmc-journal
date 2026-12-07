@@ -1,8 +1,13 @@
 @echo off
 setlocal
+if not "%~1"=="launch" echo Starting journal maintenance: %~1
 chcp 65001 >nul
 pushd "%~dp0.."
-if errorlevel 1 exit /b 1
+if errorlevel 1 (
+    echo Cannot open the journal folder. Extract the full ZIP before starting maintenance.
+    pause
+    exit /b 1
+)
 set "PYTHONUTF8=1"
 where py >nul 2>nul
 if errorlevel 1 (

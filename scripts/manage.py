@@ -25,12 +25,12 @@ PROGRAM_FILES = FORM_TEMPLATES | {'app/workflow.py','app/forms/journal-headers.j
                  'version.json', 'scripts/manage.py', 'scripts/smoke_test.py', 'scripts/maintenance.bat'}
 
 
-def run(args, *, capture=False, cwd=None, env=None):
+def run(args, *, capture=False, cwd=None, env=None, timeout=None):
     if not shutil.which(str(args[0])):
         raise RuntimeError(f'Команда {args[0]} недоступна. Установите Git или GitHub CLI согласно README.')
     if capture:
-        return subprocess.check_output(args, cwd=cwd, env=env, encoding='utf-8').strip()
-    subprocess.run(args, cwd=cwd, env=env, check=True)
+        return subprocess.check_output(args, cwd=cwd, env=env, timeout=timeout, encoding='utf-8').strip()
+    subprocess.run(args, cwd=cwd, env=env, timeout=timeout, check=True)
 
 
 def read_json(path):
@@ -73,14 +73,25 @@ class Maintenance:
         self.checked = self.state / 'reviewed.json'
         self.db = Path(os.environ.get('JOURNAL_DB', self.home / 'app' / 'journal.sqlite3')).resolve()
 
-    def git(self, *args, capture=True):
-        return run(['git', '--git-dir', str(self.repo), *args], capture=capture)
+    def git(self, *args, capture=True, **options):
+        return run(['git', '--git-dir', str(self.repo), *args], capture=capture, **options)
 
     def sync(self):
+        print('Подключаюсь к GitHub и загружаю список правок…', flush=True)
         if not (self.repo / 'HEAD').exists():
-            run(['git', 'init', '--bare', str(self.repo)])
-        self.git('fetch', '--prune', '--no-tags', REMOTE,
-                 '+refs/heads/*:refs/remotes/origin/*', capture=False)
+            run(['git', 'init', '--bare', str(self.repo)], timeout=15)
+        env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
+        try:
+            self.git('-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30',
+                     'fetch', '--prune', '--no-tags', '--progress', REMOTE,
+                     '+refs/heads/*:refs/remotes/origin/*', capture=False, env=env, timeout=120)
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError('GitHub не ответил за 2 минуты. Проверьте сеть и вход в GitHub, затем повторите запуск.') from error
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(
+                'Не удалось скачать правки. В PowerShell проверьте gh auth status. '
+                'Если вход уже выполнен, запустите gh auth setup-git и повторите проверку.'
+            ) from error
         return self.git('rev-parse', MAIN)
 
     def snapshot_path(self, sha):
@@ -131,8 +142,10 @@ class Maintenance:
         executable = folder / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
         ready = folder / 'installed'
         if not ready.is_file() or not executable.is_file():
-            run([sys.executable, '-m', 'venv', str(folder)])
-            run([str(executable), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', str(requirements)])
+            print('Готовлю окружение Python и устанавливаю зависимости…', flush=True)
+            run([sys.executable, '-m', 'venv', str(folder)], timeout=90)
+            run([str(executable), '-m', 'pip', 'install', '--disable-pip-version-check', '--timeout', '15',
+                 '--retries', '2', '-r', str(requirements)], timeout=240)
             ready.touch()
         return executable
 
@@ -156,8 +169,6 @@ class Maintenance:
         if not branches:
             print('Новых правок для проверки нет.')
             return
-        if not self.db.is_file():
-            raise RuntimeError('Сначала откройте рабочий журнал и импортируйте исходный Excel.')
         for i, branch in enumerate(branches, 1):
             summary = self.git('log', '-1', '--format=%s', branch)
             print(f'{i}. {branch.removeprefix(BRANCHES)} — {summary}')
@@ -173,11 +184,16 @@ class Maintenance:
         self.checked.unlink(missing_ok=True)
         with tempfile.TemporaryDirectory(prefix='review-', dir=self.state) as temp:
             db = Path(temp) / 'journal.sqlite3'
-            copy_database(self.db, db)
-            print(f'Версия {program_version(folder)["version"]}, коммит {sha[:12]}. Открываю копию журнала.', flush=True)
+            if self.db.is_file():
+                print(f'Копирую рабочую базу: {self.db}', flush=True)
+                copy_database(self.db, db)
+            else:
+                print(f'Рабочая база не найдена: {self.db}. Проверка начнётся с пустой временной базы.', flush=True)
+            print(f'Версия {program_version(folder)["version"]}, коммит {sha[:12]}.', flush=True)
             executable = self.python(folder)
             env = {**os.environ,'JOURNAL_DB':str(db),'JOURNAL_REVIEW':sha[:12],'PYTHONUTF8':'1'}
             run([str(executable),str(folder/'app'/'server.py'),'--review-accounts'],cwd=folder,env=env)
+            print('Открываю окно «ПРОВЕРКА ПРАВОК»…', flush=True)
             self.start_window(folder, executable, db, review=sha[:12])
         if input('Проверку завершили? Введите ДА, чтобы записать результат: ').strip().casefold() == 'да':
             write_json(self.checked, checked)
@@ -280,7 +296,7 @@ def main():
             except sqlite3.OperationalError as error:
                 raise RuntimeError('Уже выполняется другая операция с версиями. Закройте её и попробуйте снова.') from error
             getattr(maintenance, options.action)()
-    except (OSError, RuntimeError, sqlite3.Error, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, RuntimeError, sqlite3.Error, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired, KeyboardInterrupt) as error:
         print(f'Действие остановлено: {error}', file=sys.stderr)
         raise SystemExit(1) from error
 
