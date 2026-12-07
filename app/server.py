@@ -7,6 +7,7 @@ import json
 import re
 import secrets
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -414,6 +415,34 @@ def initialize(source_path=None):
     return True
 
 
+def import_review_examples(paths):
+    if paths and len(paths)!=2:
+        raise ValueError('Для примеров требуются книга журнала и книга замечаний.')
+    if not paths:
+        with database() as connection:
+            if connection.execute('SELECT 1 FROM records LIMIT 1').fetchone():
+                return False
+        # The installed launcher may predate automatic seeding. Its Git cache
+        # already contains the exact revision selected for the review window.
+        revision = os.environ.get('JOURNAL_REVIEW','')
+        repo = DB.resolve().parent.parent/'repo.git'
+        if not (re.fullmatch(r'[0-9a-f]{12,40}',revision) and (repo/'HEAD').is_file()):
+            return False
+        print('Рабочих записей нет. Извлекаю примеры из уже скачанной версии…',flush=True)
+        paths = []
+        for name in ('Журнал ОК ТМЦ.xlsx','Замечания по производству. Качество производства.xlsx'):
+            target = DB.parent/name
+            with target.open('wb') as stream:
+                subprocess.run(['git','--git-dir',str(repo),'show',f'{revision}:reference/{name}'],
+                               stdout=stream,check=True,timeout=60)
+            paths.append(target)
+    print('Загружаю журнал и замечания во временную базу…',flush=True)
+    for path in paths:
+        with open(path,'rb') as source:
+            print(import_file(source),flush=True)
+    return True
+
+
 def seed_example_tasks():
     with database() as connection:
         roles = {role:(id_,name,role) for id_,name,role in connection.execute(
@@ -466,14 +495,10 @@ if __name__ == '__main__':
         if not (os.environ.get('JOURNAL_REVIEW') and DB.resolve().parent.name.startswith('review-')):
             raise SystemExit('Пробные сотрудники создаются только в папке временной базы проверки.')
         initialize()
-        examples = bool(sys.argv[2:])
-        if examples:
-            if len(sys.argv)!=4:
-                raise SystemExit('Для примеров требуются книга журнала и книга замечаний.')
-            print('Загружаю учебный журнал и замечания. Это может занять некоторое время.',flush=True)
-            for path in sys.argv[2:]:
-                with open(path,'rb') as source:
-                    print(import_file(source),flush=True)
+        try:
+            examples = import_review_examples(sys.argv[2:])
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            raise SystemExit(f'Не удалось подготовить примеры: {error}') from error
         with database() as connection:
             if workflow.enabled(connection):
                 print('В проверке доступны учётные записи из копии рабочей базы.')
