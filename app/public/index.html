@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Операционный контроль · Журнал ОК</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="layout">
+<aside class="sidebar">
+  <a class="brand" href="#overview"><span class="brand-icon" data-icon="logo"></span><span>ОК <b>ТМЦ</b><small>Производственный контроль</small></span></a>
+  <nav id="nav" aria-label="Разделы приложения"></nav>
+  <div class="sidebar-foot"><span data-icon="database"></span><div>Журнал ОК ТМЦ<small id="source-count">Загрузка данных</small></div></div>
+</aside>
+<div class="workspace">
+<header class="topbar">
+  <div class="breadcrumb"><span data-icon="home"></span><span>Операционный контроль</span><span class="crumb-divider">/</span><strong id="crumb">Обзор</strong></div>
+  <div class="actions">
+    <button id="import" class="button secondary"><span data-icon="upload"></span>Импорт Excel</button>
+    <button id="add" class="button primary"><span data-icon="plus"></span>Новая запись</button>
+    <input id="file" type="file" accept=".xlsx" hidden>
+  </div>
+</header>
+<main id="main"><div class="loading">Загрузка журнала…</div></main>
+</div>
+</div>
+<dialog id="dialog"></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

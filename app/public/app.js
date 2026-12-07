@@ -1,0 +1,498 @@
+'use strict';
+
+const $ = selector => document.querySelector(selector);
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+})[char]);
+const fmt = value => new Intl.NumberFormat('ru-RU').format(value);
+const day = value => value ? value.split('-').reverse().join('.') : '—';
+const number = value => Number(String(value).replace(',', '.')) || 0;
+const normalize = value => String(value ?? '').trim().toLocaleLowerCase('ru');
+const icons = {
+  logo: '<path d="M3 19V9l9-5 9 5v10"/><path d="M7 17v-4h3v4m4 0v-7h3v7M3 20h18"/>',
+  home: '<path d="m3 10 9-7 9 7v10H3z"/><path d="M9 20v-6h6v6"/>',
+  overview: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  journal: '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18m4-13h4m-4 4h4m-4 4h4"/>',
+  defects: '<path d="m12 3 10 17H2zM12 9v4m0 3h.01"/>',
+  causes: '<circle cx="11" cy="11" r="6"/><path d="m16 16 5 5m-10-13v3m0 3h.01"/>',
+  database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
+  upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/>',
+  download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
+  box: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8M7 5.8l9 5"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  scan: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4M7 12h10"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  filter: '<path d="M4 7h16M7 12h10m-7 5h4"/><circle cx="8" cy="7" r="1"/><circle cx="15" cy="12" r="1"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>'
+};
+const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
+const sections = {
+  overview: ['Обзор контроля', 'Операционный контроль', 'Результаты проверок товарно-материальных ценностей'],
+  journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
+  defects: ['Дефекты НП', 'Анализ дефектов НП', 'Несоответствующая продукция по кодам дефектов'],
+  causes: ['Причины НП', 'Анализ причин НП', 'Несоответствующая продукция по кодам причин']
+};
+const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
+  [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
+  [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение'],
+  [10,'Производственная партия'],[9,'№ МТП'],[13,'№ произв. операции'],
+  [14,'№ контрольной операции'],[47,'Решение по акту'],[43,'Заключение']];
+const numeric = new Set([18,19,20,51,52]);
+const pageSize = 20;
+const reportColors = ['#2866dd','#ee734d','#e9a43c','#7d89a6'];
+const results = ['Соответствующая продукция','Брак','На согласовании','Прочая НП'];
+let data = {records: [], headers: []};
+let rows = [];
+let filters = {};
+let section = 'overview';
+let page = 1;
+let expanded = false;
+let selectedCode = '';
+let wideColumns = false;
+let exportRows = [];
+let toastTimer;
+let trendMode = 'results';
+let sort = [1, -1];
+
+function notify(message, error = false) {
+  const toast = $('#toast');
+  toast.hidden = false;
+  toast.classList.toggle('error', error);
+  toast.textContent = message;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 5400);
+}
+
+async function request(path, options) {
+  const response = await fetch('/api/' + path, options);
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    throw new Error(details.error || 'Ошибка соединения с журналом');
+  }
+  return response;
+}
+
+async function refresh() {
+  data = await (await request('data')).json();
+  rows = data.records.map(([id, ...values]) => ({
+    id, values,
+    search: normalize(values.join(' ')),
+    causes: codes(values.slice(21,32)),
+    defects: codes(values.slice(32,43))
+  }));
+  $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
+  render();
+}
+
+function codes(values) {
+  return [...new Set(values.flatMap(value => {
+    const compact = String(value).trim().toUpperCase();
+    const matches = compact.match(/[ДП]\s*\d+[А-ЯЁA-Z]*/gu);
+    return matches ? matches.map(code => code.replace(/\s/g,'')) : compact ? [compact] : [];
+  }))];
+}
+
+function route() {
+  const next = location.hash.slice(1);
+  if (next !== 'journal') delete filters.q;
+  section = Object.hasOwn(sections, next) ? next : 'overview';
+  selectedCode = '';
+  page = 1;
+  sort = [1,-1];
+  render();
+  window.scrollTo(0,0);
+}
+
+function filtered() {
+  const query = normalize(filters.q);
+  return rows.filter(({values:v, search}) =>
+    (!filters.from || v[1] >= filters.from) &&
+    (!filters.to || v[1] <= filters.to) &&
+    (!query || search.includes(query)) &&
+    filterFields.every(([key]) => !filters[key] || String(v[key]) === filters[key]));
+}
+
+function batchTotals(items) {
+  const batches = new Map();
+  for (const {id, values:v} of items) {
+    const identifiers = [v[9], v[10], v[7]].map(normalize);
+    const key = JSON.stringify([normalize(v[2]), ...identifiers, identifiers.some(Boolean) ? '' : normalize(v[5]) || id]);
+    batches.set(key, Math.max(number(v[18]), batches.get(key) || 0));
+  }
+  return [...batches.values()].reduce((a,b) => a+b, 0);
+}
+
+function quantities(items) {
+  const totals = {batch: batchTotals(items), checked: 0, np: 0, accepted: 0, rejected: 0, pending: 0, other: 0, unknown: 0};
+  for (const {values:v, causes} of items) {
+    const np = number(v[20]);
+    totals.checked += number(v[19]);
+    totals.np += np;
+    const decision = normalize(v[47]);
+    if (decision.startsWith('допус')) totals.accepted += np;
+    else if (decision === 'брак') totals.rejected += np;
+    else if (decision === 'на согласовании') totals.pending += np;
+    else totals.other += np;
+    if (!causes.length) totals.unknown += np;
+  }
+  return totals;
+}
+
+function series(items) {
+  return distribution(quantities(items));
+}
+
+function distribution(stats) {
+  return [stats.checked - stats.rejected - stats.pending - stats.other, stats.rejected, stats.pending, stats.other];
+}
+
+function select(field, label) {
+  const choices = [...new Set(rows.map(({values}) => String(values[field])).filter(Boolean))]
+    .sort((a,b) => a.localeCompare(b,'ru',{numeric:true}));
+  return '<label>' + label + '<select data-filter="' + field + '"><option value="">Все</option>' +
+    choices.map(value => '<option' + (filters[field] === value ? ' selected' : '') + '>' + escape(value) + '</option>').join('') +
+    '</select></label>';
+}
+
+function filterPanel() {
+  const moreCount = filterFields.slice(3).filter(([key]) => filters[key]).length;
+  return '<form class="filter-panel" id="filters"><div class="filter-row">' +
+    '<label class="period">Период контроля<span class="date-pair"><input type="date" aria-label="Начало периода" data-filter="from" value="' + (filters.from || '') + '"><span>—</span><input type="date" aria-label="Конец периода" data-filter="to" value="' + (filters.to || '') + '"></span></label>' +
+    filterFields.slice(0,3).map(([field,label]) => select(field,label)).join('') +
+    '<button type="button" class="button secondary filter-more" data-action="filters" aria-expanded="' + expanded + '">' + icon('filter') + 'Фильтры' + (moreCount ? ' · ' + moreCount : '') + '</button></div>' +
+    (expanded ? '<div class="filter-extra">' + filterFields.slice(3).map(([field,label])=>select(field,label)).join('') + '</div>' : '') +
+    (Object.values(filters).some(Boolean) ? '<button type="button" class="text-button reset" data-action="reset">Сбросить фильтры</button>' : '') +
+    '</form>';
+}
+
+function metrics(stats) {
+  const columns = [
+    ['box','ТМЦ в партиях',stats.batch,'Объём партий','blue'],
+    ['scan','Кол-во ВИК',stats.checked,'Проверено по всем операциям','violet'],
+    ['check','Допущено НП',stats.accepted,'По решению акта','green'],
+    ['defects','Брак',stats.rejected,'По решению акта','red'],
+    ['clock','На согласовании',stats.pending,'НП без окончательного решения','amber']
+  ];
+  return '<div class="metrics">' + columns.map(([glyph,label,value,note,color]) =>
+    '<article class="card metric"><div class="metric-head"><span class="metric-icon ' + color + '">' + icon(glyph) + '</span><span>' + label + '</span></div><strong>' +
+    fmt(value) + ' <small>шт.</small></strong><p>' + note + '</p></article>').join('') + '</div>';
+}
+
+function legend(names, colors) {
+  return '<div class="legend">' + names.map((name,i) => '<span><i style="background:' + colors[i] + '"></i>' + name + '</span>').join('') + '</div>';
+}
+
+function donut(stats) {
+  const values = distribution(stats);
+  const total = stats.checked;
+  let start = 0;
+  const stops = values.map((value,i) => {
+    const end = start + (total ? 100*value/total : 0);
+    const stop = reportColors[i] + ' ' + start + '% ' + end + '%';
+    start = end;
+    return stop;
+  });
+  return '<article class="card chart-card donut-card"><h2>Итоги контроля</h2><p>Распределение проверенных изделий</p>' +
+    '<div class="donut" role="img" aria-label="' + escape(results.map((name,i)=>name + ' ' + values[i]).join(', ')) + '" style="background:' +
+    (total ? 'conic-gradient(' + stops.join(',') + ')' : '#e8eef6') + '"><div><strong>' + fmt(total) +
+    '</strong><span>проверено, шт.</span></div></div><div class="donut-legend">' +
+    results.map((name,i) => '<div><span><i style="background:' + reportColors[i] + '"></i>' + name +
+    '</span><b>' + fmt(values[i]) + '</b><small>' + (total ? (100*values[i]/total).toLocaleString('ru',{maximumFractionDigits:1}) : '0') + '%</small></div>').join('') +
+    '</div></article>';
+}
+
+function timeline(items) {
+  const monthly = new Map();
+  for (const row of items) {
+    const label = row.values[1].slice(0,7);
+    if (!monthly.has(label)) monthly.set(label, []);
+    monthly.get(label).push(row);
+  }
+  const split = trendMode === 'results';
+  const names = split ? results : ['Все изделия с НП'];
+  const colors = split ? reportColors : [reportColors[1]];
+  const keys = [...monthly.keys()].sort();
+  const start = (filters.from || keys[0] || '').slice(0,7);
+  const end = (filters.to || keys.at(-1) || '').slice(0,7);
+  if (keys.length && start <= end) {
+    const cursor = new Date(start + '-01T00:00:00Z');
+    for (let i=0; i<1200; i++) {
+      const key = cursor.toISOString().slice(0,7);
+      if (key > end) break;
+      if (!monthly.has(key)) monthly.set(key, []);
+      cursor.setUTCMonth(cursor.getUTCMonth()+1);
+    }
+  }
+  const bars = [...monthly].sort(([a],[b]) => a.localeCompare(b)).map(([key, group]) =>
+    [key, split ? series(group) : [group.reduce((sum,row) => sum + number(row.values[20]), 0)]]);
+  const peak = Math.max(1,...bars.map(([,values]) => values.reduce((a,b)=>a+b,0)));
+  const scale = 10 ** Math.floor(Math.log10(peak));
+  const top = Math.ceil(peak / (scale / 2)) * (scale / 2);
+  return '<article class="card chart-card trend-card"><div class="card-heading"><div><h2>Динамика контроля</h2><p>Количество изделий по месяцам, шт.</p></div>' +
+    '<select aria-label="Показатель динамики" id="trend-mode"><option value="results"' + (split ? ' selected':'') + '>Итоги контроля</option><option value="np"' + (!split ? ' selected':'') + '>Все изделия с НП</option></select></div>' +
+    legend(names,colors) + (bars.length ? '<div class="chart-area"><div class="axis">' +
+      [1,.75,.5,.25,0].map(t => '<span>' + fmt(Math.round(top*t)) + '</span>').join('') +
+      '</div><div class="plot">' + bars.map(([key,values],i) => {
+        const [year, month] = key.split('-');
+        const label = new Intl.DateTimeFormat('ru',{month:'short',timeZone:'UTC'}).format(new Date(key + '-01T00:00:00Z')).replace('.','');
+        const title = month + '.' + year + ' · ' + names.map((name,j) => name + ': ' + fmt(values[j])).join(' · ');
+        return '<div class="bar-slot"><div class="bar" tabindex="0" aria-label="' + escape(title) + '" title="' + escape(title) + '">' +
+          values.map((value,j) => '<i style="height:' + Math.max(0, value/top*100) + '%;background:' + colors[j] + '"></i>').join('') +
+          '</div><small>' + (i % Math.max(1,Math.ceil(bars.length/8)) === 0 ? label + ' ’' + year.slice(2) : '') + '</small></div>';
+      }).join('') + '</div></div>' : empty()) + '</article>';
+}
+
+function byProduct(items) {
+  const products = new Map();
+  for (const item of items) {
+    const name = item.values[2] || 'Без наименования';
+    if (!products.has(name)) products.set(name, []);
+    products.get(name).push(item);
+  }
+  return [...products].map(([name,group]) => [name,series(group)]).sort((a,b) => b[1].reduce((x,y)=>x+y,0)-a[1].reduce((x,y)=>x+y,0)).slice(0,12);
+}
+
+function ranking(items) {
+  const products = byProduct(items);
+  const highest = products[0]?.[1].reduce((a,b)=>a+b,0) || 1;
+  return '<article class="card chart-card"><div class="card-heading"><div><h2>Результаты по наименованиям ТМЦ</h2><p>Изделия с наибольшим объёмом проверок</p></div><a class="text-button" href="#journal">К журналу ' + icon('arrow') + '</a></div>' +
+    (products.length ? '<div class="ranking">' + products.map(([name,values]) => {
+      const total = values.reduce((a,b)=>a+b,0);
+      return '<button class="rank-row" data-product="' + escape(name) + '"><span title="' + escape(name) + '">' + escape(name) +
+        '</span><span class="rank-track">' + values.map((v,i)=>'<i style="width:' + Math.max(0,100*v/highest) + '%;background:' + reportColors[i] + '"></i>').join('') +
+        '</span><b>' + fmt(total) + '</b></button>';
+    }).join('') + '</div>' : empty()) + '</article>';
+}
+
+function empty(message = 'По выбранным фильтрам данных нет') {
+  return '<div class="empty">' + icon('journal') + '<span>' + message + '</span></div>';
+}
+
+function codeReport(items, stats) {
+  const field = section;
+  const dictionary = data[field === 'defects' ? 'Код дефекта НП' : 'Код причины НП'] || {};
+  const quant = new Map();
+  for (const row of items) {
+    if (number(row.values[20]) <= 0) continue;
+    for (const code of row[field]) quant.set(code, (quant.get(code) || 0) + number(row.values[20]));
+  }
+  const entries = [...quant].sort((a,b) => b[1] - a[1] || a[0].localeCompare(b[0],'ru',{numeric:true}));
+  const noun = field === 'defects' ? 'дефектам' : 'причинам';
+  return '<article class="card chart-card report-card"><div class="card-heading"><div><h2>Количество НП по ' + noun +
+    '</h2><p>Выберите код, чтобы открыть соответствующие записи</p></div>' + (field === 'causes' ?
+    '<div class="unknown">НП без кода причины <strong>' + fmt(stats.unknown) + ' шт.</strong></div>' : '') +
+    '</div>' + (entries.length ? '<div class="code-list"><table><thead><tr><th>Код</th><th>Описание</th><th>Количество НП, шт.</th></tr></thead><tbody>' +
+    entries.map(([code,total]) => '<tr class="' + (selectedCode === code ? 'selected' : '') + '"><td><button class="code-tag" data-code="' + escape(code) +
+    '" aria-pressed="' + (selectedCode === code) + '">' + escape(code) + '</button></td><td>' + escape(dictionary[code] || 'Описание отсутствует в справочнике') +
+    '</td><td><div class="code-bar"><i style="width:' + 100*total/entries[0][1] + '%"></i><b>' + fmt(total) + '</b></div></td></tr>').join('') +
+    '</tbody></table></div><p class="method-note">Если в записи указано несколько кодов, количество НП отражается по каждому коду. Итоги детализации считаются по записям.</p>' : empty()) + '</article>';
+}
+
+function outcome(value) {
+  const color = ({'соответствует':'green','несоответствует':'red','допустить':'green','брак':'red','на согласовании':'amber'})[normalize(value)] || 'neutral';
+  return '<span class="badge ' + color + '">' + escape(value) + '</span>';
+}
+
+function recordTable(items, analysis) {
+  exportRows = items;
+  const defaultColumns = analysis ? [1,2,4,17,12,44,47,19,20] : [1,2,4,17,18,19,20,43];
+  const columns = wideColumns ? data.headers.map((_,i)=>i).filter(i=>i<54) : defaultColumns;
+  const labels = {1:'Дата контроля',2:'Наименование ТМЦ',4:'Обозначение',12:'Произв. операция',17:'Участок',18:'В партии',19:'Проверено',20:'НП',43:'Заключение',44:'№ акта НП',47:'Решение по акту'};
+  const compare = (a,b) => numeric.has(sort[0]) ? number(a)-number(b) : String(a).localeCompare(String(b),'ru',{numeric:true});
+  const sorted = [...items].sort((a,b)=> sort[1]*compare(a.values[sort[0]],b.values[sort[0]]) || b.id-a.id);
+  const pages = Math.max(1,Math.ceil(items.length/pageSize));
+  page = Math.min(page,pages);
+  const start = (page-1)*pageSize;
+  const stats = quantities(items);
+  return '<article class="card chart-card records-card"><div class="card-heading table-heading"><div><h2>' +
+    (analysis ? 'Детализация несоответствий' : 'Записи журнала') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
+    '</h2><p>' + fmt(items.length) + ' записей по текущим фильтрам</p></div><div class="actions">' +
+    (selectedCode ? '<button class="button secondary" data-action="clear-code">Снять выбор кода</button>' : '') +
+    '<button class="button secondary" data-action="columns">' + (wideColumns ? 'Краткий вид' : 'Все поля') + '</button>' +
+    '<button class="button secondary" data-action="export">' + icon('download') + 'Выгрузить Excel</button></div></div>' +
+    (items.length ? '<div class="table-scroll"><table><thead><tr>' + columns.map(i => '<th><button data-sort="' + i + '">' +
+    escape(labels[i] || data.headers[i]) + (sort[0]===i ? (sort[1]>0 ? ' ↑' : ' ↓') : '') + '</button></th>').join('') +
+    '<th><span class="sr-only">Действия</span></th></tr></thead><tbody>' + sorted.slice(start,start+pageSize).map(({id,values}) =>
+      '<tr>' + columns.map(i => {
+        const v = values[i];
+        const shown = i===1 ? day(v) : !v && v!==0 ? '—' : [43,47].includes(i) ? outcome(v) : numeric.has(i) ? fmt(number(v)) : escape(v);
+        return '<td' + (numeric.has(i) ? ' class="numeric"' : '') + ' title="' + escape(v) + '">' + shown + '</td>';
+      }).join('') + '<td><button class="text-button" data-edit="' + id + '">Открыть</button></td></tr>').join('') +
+    '</tbody></table></div>' : empty()) +
+    '<div class="table-foot"><span>В партиях <b>' + fmt(stats.batch) + '</b> · Проверено <b>' + fmt(stats.checked) + '</b> · НП <b>' + fmt(stats.np) + '</b></span>' +
+    '<div class="pagination"><button class="button secondary" data-action="prev" ' + (page===1?'disabled':'') + ' aria-label="Предыдущая страница">‹</button><span>' +
+    page + ' / ' + pages + '</span><button class="button secondary" data-action="next" ' + (page===pages?'disabled':'') + ' aria-label="Следующая страница">›</button></div></div></article>';
+}
+
+function render() {
+  if (!data.headers.length) return;
+  const [name,title,description] = sections[section];
+  const items = filtered();
+  const stats = quantities(items);
+  const analysis = section === 'defects' || section === 'causes';
+  const dates = rows.map(row=>row.values[1]).sort();
+  const count = fmt(items.length);
+  $('#crumb').textContent = name;
+  $('#nav').innerHTML = '<div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>' +
+    ['overview','journal','defects','causes'].map(key =>
+      (key==='defects' ? '<div class="nav-caption report-nav">АНАЛИТИКА НП</div>' : '') + '<a href="#' + key +
+      '" class="' + (key===section?'active':'') + '"' + (key===section?' aria-current="page"':'') + '>' + icon(key) +
+      '<span>' + sections[key][0] + '</span></a>').join('');
+  $('#main').innerHTML = '<div class="page-heading"><div><h1>' + title + '</h1><p>' + description + '</p></div>' +
+    '<div class="period-label">' + icon('calendar') + '<span>' + day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div></div>' +
+    filterPanel() + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
+      '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' + escape(filters.q || '') +
+      '"></label><span>Найдено: ' + count + '</span></div>' : '') + metrics(stats) +
+    (section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) :
+      analysis ? codeReport(items,stats) + recordTable(items.filter(row=>number(row.values[20])>0 && (!selectedCode || row[section].includes(selectedCode))),true) :
+        recordTable(items,false)) +
+    '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
+    '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
+    '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>';
+}
+
+function editRecord(id) {
+  const row = rows.find(item=>item.id===id);
+  const values = row ? row.values : Array(62).fill('');
+  const dialog = $('#dialog');
+  const essentials = [0,1,2,3,4,5,9,10,11,12,13,14,17,18,19,20,43,44,46,47,48,49];
+  const optional = Array.from({length:54},(_,i)=>i).filter(i=>!essentials.includes(i) && (i<21 || i>42));
+  const field = i => {
+    const label = escape(data.headers[i]);
+    const value = escape(values[i]);
+    const type = i===1 ? 'date' : numeric.has(i) ? 'number' : 'text';
+    const choices = i===43 ? ['Соответствует','Несоответствует'] : i===47 ? ['Допустить','Доработать','Брак','На согласовании','Решение факультативно'] : [];
+    if (choices.length) {
+      const options = [...new Set([...choices,...(values[i] ? [values[i]] : [])])];
+      return '<label>' + label + '<select name="f' + i + '"><option value="">—</option>' +
+        options.map(v=>'<option' + (v===values[i]?' selected':'') + '>' + escape(v) + '</option>').join('') + '</select></label>';
+    }
+    const suggestions = filterFields.some(([key])=>key===i) ? [...new Set(rows.map(({values:v})=>String(v[i])).filter(Boolean))] : [];
+    return '<label>' + label + (i===45 || i===50 ? '<textarea name="f' + i + '">' + value + '</textarea>' :
+      '<input name="f' + i + '" type="' + type + '" value="' + value + '"' + (i===1 || i===2 ? ' required' : '') +
+      (numeric.has(i) ? ' min="0" step="' + (i>=51 ? 'any' : '1') + '"' : '') + (suggestions.length ? ' list="options-' + i + '"' : '') + '>' +
+      (suggestions.length ? '<datalist id="options-' + i + '">' + suggestions.map(v=>'<option value="' + escape(v) + '">').join('') + '</datalist>' : '')) + '</label>';
+  };
+  const codeFields = (key,first) => {
+    const suggestions = Object.entries(data[key] || {});
+    return '<label>' + key + ' <span class="muted">(через запятую, до 11)</span><input name="' + first + '" value="' +
+      escape(values.slice(first,first+11).filter(Boolean).join(', ')) + '" list="code-' + first + '"></label><datalist id="code-' +
+      first + '">' + suggestions.map(([code,desc])=>'<option value="' + escape(code) + '">' + escape(desc) + '</option>').join('') + '</datalist>';
+  };
+  dialog.innerHTML = '<form id="record-form"><div class="dialog-heading"><div><h2>' + (row ? 'Запись контроля' : 'Новая запись') +
+    '</h2><p>Поля с датой и наименованием обязательны</p></div><button type="button" class="icon-button" aria-label="Закрыть">' +
+    icon('close') + '</button></div><div class="dialog-body"><div class="form-grid">' + essentials.map(field).join('') +
+    codeFields('Код причины НП',21) + codeFields('Код дефекта НП',32) + '</div><details class="form-details"><summary>Дополнительные поля журнала</summary>' +
+    '<div class="form-grid">' + optional.map(field).join('') + '</div></details><div class="form-error" role="alert"></div></div>' +
+    '<div class="dialog-foot"><button type="button" class="button secondary cancel">Отмена</button><button class="button primary">Сохранить</button></div></form>';
+  dialog.querySelector('.icon-button').onclick = dialog.querySelector('.cancel').onclick = () => dialog.close();
+  dialog.querySelector('form').onsubmit = async event => {
+    event.preventDefault();
+    const form = event.target;
+    const error = form.querySelector('.form-error');
+    const save = form.querySelector('button[type="submit"], .dialog-foot .primary');
+    const fields = new FormData(form);
+    const updated = [...values];
+    for (const i of [...essentials,...optional]) {
+      const value = String(fields.get('f'+i)).trim();
+      updated[i] = numeric.has(i) && value ? Number(value) : value;
+    }
+    for (const first of [21,32]) {
+      const before = values.slice(first,first+11);
+      const value = String(fields.get(first)).trim();
+      if (value === before.filter(Boolean).join(', ')) continue;
+      const list = value.split(/[,;\s]+/).filter(Boolean);
+      if (list.length>11) { error.textContent = 'Допускается до 11 кодов каждого типа'; return; }
+      for (let j=0;j<11;j++) updated[first+j] = list[j] || '';
+    }
+    if (!row && !updated[0]) updated[0] = Math.max(0,...rows.map(item=>number(item.values[0]))) + 1;
+    save.disabled = true;
+    try {
+      await request('records' + (row ? '/' + row.id : ''), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(updated)});
+      dialog.close();
+      await refresh();
+      notify('Запись сохранена');
+    } catch (issue) { error.textContent = issue.message; }
+    finally { save.disabled = false; }
+  };
+  dialog.showModal();
+}
+
+async function exportSelection() {
+  try {
+    const response = await request('export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:exportRows.map(row=>row.id)})});
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'Журнал ОК ТМЦ.xlsx';
+    link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  } catch (issue) { notify(issue.message,true); }
+}
+
+$('#main').addEventListener('change', event => {
+  const target = event.target;
+  const key = target.dataset.filter;
+  if (key) {
+    filters[key] = target.value;
+    page = 1;
+    selectedCode = '';
+    render();
+  }
+  if (target.id==='trend-mode') { trendMode = target.value; render(); }
+});
+$('#main').addEventListener('submit', event => event.preventDefault());
+$('#main').addEventListener('input', event => {
+  if (event.target.id !== 'search') return;
+  const {value,selectionStart,selectionEnd} = event.target;
+  filters.q = value;
+  page = 1;
+  render();
+  const search = $('#search');
+  search.focus();
+  if (selectionStart !== null) search.setSelectionRange(selectionStart,selectionEnd);
+});
+$('#main').addEventListener('click', event => {
+  const control = event.target.closest('button');
+  if (!control) return;
+  const {action,edit,code,product,sort:column} = control.dataset;
+  if (edit) { editRecord(Number(edit)); return; }
+  if (action==='export') { exportSelection(); return; }
+  if (action==='filters') expanded = !expanded;
+  if (action==='reset') { filters={}; selectedCode=''; page=1; }
+  if (action==='columns') wideColumns = !wideColumns;
+  if (action==='clear-code') { selectedCode=''; page=1; }
+  if (action==='next') page++;
+  if (action==='prev') page--;
+  if (column!==undefined) { sort = [Number(column), sort[0]===Number(column) ? -sort[1] : 1]; page=1; }
+  if (code) { selectedCode = selectedCode===code ? '' : code; page=1; }
+  if (product) {
+    if (product === 'Без наименования') { notify('У этих записей не заполнено наименование ТМЦ'); return; }
+    filters[2]=product; location.hash='journal'; return;
+  }
+  if (action || column!==undefined || code) render();
+  if (code && selectedCode) $('.records-card').scrollIntoView({block:'start',behavior:'smooth'});
+});
+
+$('#add').onclick = () => { if (data.headers.length) editRecord(); };
+$('#import').onclick = () => $('#file').click();
+$('#file').onchange = async () => {
+  const file = $('#file').files[0];
+  if (!file) return;
+  $('#import').disabled = true;
+  notify('Загрузка книги Excel…');
+  try {
+    const reply = await (await request('import',{method:'POST',body:file})).json();
+    await refresh();
+    notify('Добавлено записей: ' + fmt(reply.records));
+  } catch (issue) { notify(issue.message,true); }
+  finally { $('#import').disabled=false; $('#file').value=''; }
+};
+document.querySelectorAll('[data-icon]').forEach(node=>{node.innerHTML=icon(node.dataset.icon);});
+window.addEventListener('hashchange',route);
+route();
+refresh().catch(issue=>{$('#main').textContent=issue.message;});

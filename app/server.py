@@ -1,0 +1,242 @@
+import datetime as dt
+import os
+from collections import Counter
+from xml.etree.ElementTree import ParseError
+import io
+import json
+import re
+import sqlite3
+import sys
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import openpyxl
+
+ROOT = Path(__file__).resolve().parent
+DB = Path(os.environ.get('JOURNAL_DB', ROOT / 'journal.sqlite3'))
+EXTRA = ['Причина отклонения', 'Технологические корректирующие действия',
+         'Конструкторские корректирующие действия', 'Ответственный', 'Срок',
+         'Результат', 'Статус', 'Ссылка']
+PDM = ['№ Акта НП', 'Наименование файла', 'Начало согласования', 'Завершение согласования',
+       'Комментарий (обзор)', 'Комментарий', 'Переход', 'Состояние', 'Пользователь',
+       'Дней на этапе', 'Минут на этапе', 'Дней согласования документа']
+
+
+def clean(value):
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    value = value.strip() if isinstance(value, str) else value
+    return '' if value in (None, '-', '—') else value
+
+
+def date(value):
+    if isinstance(value, dt.datetime):
+        return value.date().isoformat()
+    for fmt in ('%Y-%m-%d', '%d.%m.%Y', '%d/%m/%Y'):
+        try:
+            return dt.datetime.strptime(str(value).strip(), fmt).date().isoformat()
+        except ValueError:
+            pass
+    return ''
+
+
+def workbook(source):
+    with zipfile.ZipFile(source) as archive:
+        if sum(item.file_size for item in archive.infolist()) > 600_000_000:
+            raise ValueError('Книга Excel слишком велика')
+    source.seek(0)
+    book = openpyxl.load_workbook(source, read_only=True, data_only=True, keep_links=False)
+    try:
+        sheet = book['Журнал ОК'] if 'Журнал ОК' in book else book.worksheets[0]
+        sheet.reset_dimensions()
+        rows = sheet.iter_rows(values_only=True)
+        headers = list(next(rows, ()))[:54]
+        if len(headers) != 54 or 'Дата контроля' not in str(headers[1]) or 'Количество НП' not in str(headers[20]):
+            raise ValueError('Ожидается структура листа «Журнал ОК» из исходной книги')
+        records = []
+        for raw in rows:
+            if len(raw) > 2 and (day := date(raw[1])) and (clean(raw[0]) or clean(raw[2])):
+                row = [clean(v) for v in raw[:62]]
+                row.extend([''] * (62 - len(row)))
+                row[1] = day
+                records.append(row)
+        if not records:
+            raise ValueError('В книге нет записей с датой контроля')
+        dictionaries = {}
+        for name in ('Код дефекта НП', 'Код причины НП'):
+            dictionaries[name] = {}
+            if name in book:
+                for row in book[name].iter_rows(min_row=2, max_col=2, values_only=True):
+                    code, description = map(clean, row)
+                    if code and description:
+                        dictionaries[name][str(code).upper()] = description
+        stages = []
+        if 'Этапы PDM' in book:
+            for row in book['Этапы PDM'].iter_rows(min_row=2, max_col=len(PDM), values_only=True):
+                if clean(row[0]):
+                    stages.append([v.isoformat(sep=' ', timespec='minutes') if isinstance(v, dt.datetime) else clean(v) for v in row])
+        return [' '.join(str(v).split()) for v in headers] + EXTRA, dictionaries, records, stages
+    finally:
+        book.close()
+
+
+def database():
+    connection = sqlite3.connect(DB)
+    return connection
+
+
+def encode(data):
+    return json.dumps(data, ensure_ascii=False)
+
+
+def import_file(source):
+    headers, dictionaries, records, stages = workbook(source)
+    with database() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        for key, value in [('headers', headers), *dictionaries.items()]:
+            previous = connection.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()
+            if isinstance(value, dict) and previous:
+                value = {**json.loads(previous[0]), **value}
+            connection.execute('INSERT OR REPLACE INTO meta VALUES (?,?)', (key, encode(value)))
+        added = []
+        for table, rows in [('records', records), ('stages', stages)]:
+            existing = Counter(v[0] for v in connection.execute(f'SELECT data FROM {table}'))
+            new = []
+            for row in rows:
+                payload = encode(row)
+                if existing[payload]:
+                    existing[payload] -= 1
+                else:
+                    new.append((payload,))
+            connection.executemany(f'INSERT INTO {table}(data) VALUES (?)', new)
+            added.append(len(new))
+    return {'records': added[0], 'stages': added[1]}
+
+
+def load():
+    with database() as connection:
+        payload = {k: json.loads(v) for k, v in connection.execute('SELECT key,value FROM meta')}
+        for table in ('records', 'stages'):
+            payload[table] = [[i, *json.loads(v)] for i, v in connection.execute(f'SELECT id,data FROM {table} ORDER BY id')]
+    return payload
+
+
+def export(selection):
+    data = load()
+    book = openpyxl.Workbook(write_only=True)
+    records = book.create_sheet('Журнал ОК')
+    records.append(data['headers'])
+    ids = set(selection['ids']) if 'ids' in selection else None
+    acts = set()
+    for id_, *row in data['records']:
+        if ids is None or id_ in ids:
+            acts.add(str(row[44]))
+            records.append([excel_cell(records, v) for v in row])
+    for name in ('Код дефекта НП', 'Код причины НП'):
+        sheet = book.create_sheet(name)
+        sheet.append([name, 'Описание'])
+        for key, value in data.get(name, {}).items():
+            sheet.append([excel_cell(sheet, key), excel_cell(sheet, value)])
+    stages = book.create_sheet('Этапы PDM')
+    stages.append(PDM)
+    for _, *row in data['stages']:
+        if ids is None or str(row[0]) in acts:
+            stages.append([excel_cell(stages, v) for v in row])
+    output = io.BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
+def excel_cell(sheet, value):
+    cell = openpyxl.cell.WriteOnlyCell(sheet, value=value)
+    if isinstance(value, str):
+        cell.data_type = 's'
+    return cell
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send(self, body, content_type, status=200, filename=None):
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        if filename:
+            self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json(self, body, status=200):
+        self.send(encode(body).encode(), 'application/json; charset=utf-8', status)
+
+    def do_GET(self):
+        static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
+                  '/style.css': ('style.css', 'text/css')}
+        if self.path == '/api/data':
+            self.json(load())
+        elif self.path in static:
+            name, mime = static[self.path]
+            self.send((ROOT / 'public' / name).read_bytes(), mime + '; charset=utf-8')
+        else:
+            self.json({'error': 'Страница не найдена'}, 404)
+
+    def do_POST(self):
+        self.mutate()
+
+    def do_DELETE(self):
+        self.mutate()
+
+    def mutate(self):
+        try:
+            size = int(self.headers.get('Content-Length', '0'))
+            if not 0 <= size <= 32 * 1024 * 1024:
+                raise ValueError('Максимальный размер файла — 32 МБ')
+            raw = self.rfile.read(size)
+            if self.path == '/api/import' and self.command == 'POST':
+                self.json(import_file(io.BytesIO(raw)))
+                return
+            if self.path == '/api/export' and self.command == 'POST':
+                self.send(export(json.loads(raw)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename='journal-ok.xlsx')
+                return
+            match = re.fullmatch(r'/api/(records|stages)(?:/(\d+))?', self.path)
+            if not match:
+                self.json({'error': 'Страница не найдена'}, 404)
+                return
+            table, id_ = match.groups()
+            with database() as connection:
+                if self.command == 'DELETE':
+                    result = connection.execute(f'DELETE FROM {table} WHERE id=?', (id_,))
+                else:
+                    row = json.loads(raw)
+                    length = 62 if table == 'records' else len(PDM)
+                    if not isinstance(row, list) or len(row) != length or any(type(v) not in (str, int, float) for v in row):
+                        raise ValueError('Неверные данные формы')
+                    if table == 'records' and (not date(row[1]) or not str(row[2]).strip()):
+                        raise ValueError('Укажите дату и наименование ТМЦ')
+                    if table == 'stages' and not str(row[0]).strip():
+                        raise ValueError('Укажите номер акта')
+                    if id_:
+                        result = connection.execute(f'UPDATE {table} SET data=? WHERE id=?', (encode(row), id_))
+                    else:
+                        result = connection.execute(f'INSERT INTO {table}(data) VALUES (?)', (encode(row),))
+                if not result.rowcount:
+                    self.json({'error': 'Запись не найдена'}, 404)
+                    return
+            self.json({'ok': True})
+        except (ValueError, KeyError, TypeError, IndexError, ParseError, EOFError, zipfile.BadZipFile, openpyxl.utils.exceptions.InvalidFileException) as error:
+            self.json({'error': str(error)}, 400)
+
+
+if __name__ == '__main__':
+    with database() as connection:
+        connection.executescript('''
+            CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
+        ''')
+        initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
+    if not initialized:
+        with open(sys.argv[1], 'rb') as source:
+            print(import_file(source), flush=True)
+    ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('JOURNAL_PORT', '3000'))), Handler).serve_forever()
