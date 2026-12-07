@@ -5,7 +5,9 @@ from xml.etree.ElementTree import ParseError
 import io
 import json
 import re
+import secrets
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -14,9 +16,13 @@ from pathlib import Path
 
 import openpyxl
 
+import workflow
+
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 
 ROOT = Path(__file__).resolve().parent
+VERSION_FILE = ROOT.parent / 'version.json'
+VERSION = json.loads(VERSION_FILE.read_text(encoding='utf-8')) if VERSION_FILE.is_file() else {}
 DB = Path(os.environ.get('JOURNAL_DB', ROOT / 'journal.sqlite3'))
 EXTRA = ['Причина отклонения', 'Технологические корректирующие действия',
          'Конструкторские корректирующие действия', 'Ответственный', 'Срок',
@@ -51,6 +57,8 @@ def workbook(source):
     source.seek(0)
     book = openpyxl.load_workbook(source, read_only=True, data_only=True, keep_links=False)
     try:
+        if 'Замечания' in book and 'Журнал ОК' not in book:
+            return production_remarks(book['Замечания'])
         sheet = book['Журнал ОК'] if 'Журнал ОК' in book else book.worksheets[0]
         sheet.reset_dimensions()
         rows = sheet.iter_rows(values_only=True)
@@ -84,8 +92,33 @@ def workbook(source):
         book.close()
 
 
+REMARK_FIELDS = ('number', 'designation', 'mtp', 'date', 'author', 'codes', 'description',
+                 'operation', 'operation_name', 'act', 'cause', 'technical', 'design',
+                 'owner', 'deadline', 'result', 'status', 'tracker')
+
+
+def production_remarks(sheet):
+    rows = sheet.iter_rows(min_row=3, max_col=19, values_only=True)
+    titles = [''.join(str(value).lower().split()) for value in next(rows, ())]
+    required = {2: 'обозначениедсе', 7: 'замечание', 10: '№акта',
+                12: 'технологическиекорректирующиедействия',
+                13: 'конструкторскиекорректирующиедействия', 17: 'статус'}
+    if not titles or any(titles[index] != title for index, title in required.items()):
+        raise ValueError('Ожидается исходная структура листа «Замечания»')
+    next(rows, None)
+    records = []
+    for row in rows:
+        values = [clean(value) for value in row[1:19]]
+        if any(values[1:]):
+            records.append(dict(zip(REMARK_FIELDS, values)))
+    if not records:
+        raise ValueError('На листе «Замечания» нет данных')
+    return records
+
+
 def database():
     connection = sqlite3.connect(DB)
+    connection.execute("PRAGMA foreign_keys=ON")
     return connection
 
 
@@ -94,7 +127,19 @@ def encode(data):
 
 
 def import_file(source, actor=None):
-    headers, dictionaries, records, stages = workbook(source)
+    parsed = workbook(source)
+    if isinstance(parsed, list):
+        with database() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            payload = encode(parsed)
+            previous = connection.execute("SELECT value FROM meta WHERE key='production_remarks'").fetchone()
+            changed = previous is None or previous[0] != payload
+            if changed:
+                connection.execute("INSERT OR REPLACE INTO meta VALUES ('production_remarks', ?)", (payload,))
+                if actor is not None:
+                    log_action(connection, actor, 'Импорт замечаний по производству', f'Строк: {len(parsed)}')
+        return {'records': 0, 'stages': 0, 'remarks': len(parsed), 'changed': changed}
+    headers, dictionaries, records, stages = parsed
     with database() as connection:
         connection.execute('BEGIN IMMEDIATE')
         for key, value in [('headers', headers), *dictionaries.items()]:
@@ -122,6 +167,7 @@ def import_file(source, actor=None):
 def load():
     with database() as connection:
         payload = {k: json.loads(v) for k, v in connection.execute('SELECT key,value FROM meta')}
+        payload['production_remarks'] = payload.get('production_remarks', []) + workflow.native_remarks(connection)
         for table in ('records', 'stages'):
             payload[table] = [[i, *json.loads(v)] for i, v in connection.execute(f'SELECT id,data FROM {table} ORDER BY id')]
     return payload
@@ -166,7 +212,7 @@ def log_action(connection, actor, action, target):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, body, content_type, status=200, filename=None):
+    def send(self, body, content_type, status=200, filename=None, cookie=None):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
@@ -174,22 +220,61 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         if filename:
             self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+        if cookie is not None:
+            self.send_header('Set-Cookie', cookie)
         self.end_headers()
         self.wfile.write(body)
 
-    def json(self, body, status=200):
-        self.send(encode(body).encode(), 'application/json; charset=utf-8', status)
+    def json(self, body, status=200, cookie=None):
+        self.send(encode(body).encode(), 'application/json; charset=utf-8', status, cookie=cookie)
+
+    def identity(self):
+        with database() as connection:
+            return workflow.enabled(connection), workflow.signed_in(connection, self.headers.get('Cookie',''))
+
+    def cookie(self, value, lifetime):
+        secure = '; Secure' if self.headers.get('X-Forwarded-Proto') == 'https' else ''
+        return f'ok_session={value}; Path=/; Max-Age={lifetime}; HttpOnly; SameSite=Strict{secure}'
 
     def do_GET(self):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript')}
+                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript')}
+        shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
+        if self.path == '/api/session':
+            self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
+            return
+        if shared and not user:
+            self.json({'error':'Войдите под своей учётной записью'},401)
+            return
         if self.path == '/api/data':
-            self.json(load())
+            self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+                       'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
+        elif self.path.startswith('/api/workflow'):
+            try:
+                with database() as connection:
+                    data = workflow.list_tasks(connection,user)
+                    if self.path == '/api/workflow':
+                        self.json(data)
+                        return
+                    match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.xlsx',self.path)
+                    if not match:
+                        raise workflow.WorkflowError('Документ не найден',404)
+                    task = next((item for item in data['tasks'] if item['id']==int(match[1])),None)
+                    if task is None:
+                        raise workflow.WorkflowError('Задание не найдено',404)
+                    self.send(workflow.workbook_document(task,match[2],load()),
+                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                              filename=f'{match[2]}-OK-{task["id"]}.xlsx')
+            except workflow.WorkflowError as error:
+                self.json({'error':str(error)},error.status)
         elif self.path == '/api/audit':
             with database() as connection:
                 rows = connection.execute('SELECT at, actor, action, target FROM audit ORDER BY id DESC LIMIT 200').fetchall()
             self.json(rows)
         elif self.path == '/api/backup':
+            if shared and user[2]!='admin':
+                self.json({'error':'Резервная копия доступна администратору'},403)
+                return
             with tempfile.TemporaryDirectory() as directory:
                 backup = Path(directory) / 'journal.sqlite3'
                 with sqlite3.connect(backup) as target, database() as source:
@@ -216,11 +301,37 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({'error': 'Запрос должен исходить из приложения журнала'}, 403)
                 return
             raw = self.rfile.read(size)
-            actor = bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
+            if self.path in ('/api/login','/api/logout') and self.command=='POST':
+                with database() as connection:
+                    if self.path=='/api/login':
+                        token, error, status = workflow.authenticate(connection,json.loads(raw))
+                        payload = {'error':error} if error else {'ok':True}
+                        cookie = self.cookie(token,43200) if token else None
+                    else:
+                        workflow.logout(connection,self.headers.get('Cookie',''))
+                        payload,status,cookie = {'ok':True},200,self.cookie('',0)
+                self.json(payload,status,cookie)
+                return
+            shared, user = self.identity()
+            if shared and not user:
+                raise workflow.WorkflowError('Войдите под своей учётной записью',401)
+            actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
+            if self.path.startswith('/api/workflow/') and self.command=='POST':
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:card|act|measure|measure-result|recheck|approve))',self.path)
+                if route is None:
+                    raise workflow.WorkflowError('Действие не найдено',404)
+                action = route[1].split('/')
+                with database() as connection:
+                    result = workflow.mutate(connection,user,action[-1],int(action[0]) if len(action)>1 else None,json.loads(raw))
+                self.json(result)
+                return
             if self.path == '/api/import' and self.command == 'POST':
+                if shared:
+                    raise workflow.WorkflowError('В общей базе сотрудники оформляют документы в программе',403)
                 self.json(import_file(io.BytesIO(raw), actor))
                 return
             if self.path == '/api/dictionary' and self.command == 'POST':
+                if shared: workflow.authorize(user,('engineer','head'))
                 group, code, description = json.loads(raw)
                 code, description = code.strip().upper(), description.strip()
                 if group not in DICTIONARIES or not re.fullmatch(r'[ДП]\d+[А-ЯЁA-Z]*', code) or not description:
@@ -244,7 +355,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({'error': 'Страница не найдена'}, 404)
                 return
             table, id_ = match.groups()
+            if shared and table=='records':
+                raise workflow.WorkflowError('Запись журнала создаётся из оформленной карты контроля',403)
+            if shared and table=='stages':
+                workflow.authorize(user,('engineer','head'))
             with database() as connection:
+                if table=='records' and id_ and connection.execute('SELECT 1 FROM control_cards WHERE entry=?',(id_,)).fetchone():
+                    raise workflow.WorkflowError('Запись связана с оформленной картой контроля',409)
                 if self.command == 'DELETE':
                     result = connection.execute(f'DELETE FROM {table} WHERE id=?', (id_,))
                 else:
@@ -267,6 +384,8 @@ class Handler(BaseHTTPRequestHandler):
                 action = 'Удаление' if self.command == 'DELETE' else 'Изменение' if id_ else 'Создание'
                 log_action(connection, actor, action, f'{label} № {id_ or result.lastrowid}')
             self.json({'ok': True})
+        except workflow.WorkflowError as error:
+            self.json({'error':str(error)},error.status)
         except (ValueError, KeyError, TypeError, IndexError, ParseError, EOFError, zipfile.BadZipFile, openpyxl.utils.exceptions.InvalidFileException) as error:
             self.json({'error': str(error)}, 400)
 
@@ -283,17 +402,134 @@ def initialize(source_path=None):
             CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
         ''')
+        connection.executescript(workflow.SCHEMA)
         initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
     if not initialized:
-        if not source_path:
-            return False
-        with open(source_path, 'rb') as source:
-            print(import_file(source), flush=True)
+        if source_path:
+            with open(source_path,'rb') as source:
+                print(import_file(source),flush=True)
+        else:
+            headers = json.loads((workflow.FORMS/'journal-headers.json').read_text(encoding='utf-8'))
+            with database() as connection:
+                connection.execute("INSERT OR IGNORE INTO meta VALUES ('headers',?)",(encode(headers+EXTRA),))
     return True
 
 
+def import_review_examples(paths):
+    if paths and len(paths)!=2:
+        raise ValueError('Для примеров требуются книга журнала и книга замечаний.')
+    if not paths:
+        with database() as connection:
+            if connection.execute('SELECT 1 FROM records LIMIT 1').fetchone():
+                return False
+        # The installed launcher may predate automatic seeding. Its Git cache
+        # already contains the exact revision selected for the review window.
+        revision = os.environ.get('JOURNAL_REVIEW','')
+        repo = DB.resolve().parent.parent/'repo.git'
+        if not (re.fullmatch(r'[0-9a-f]{12,40}',revision) and (repo/'HEAD').is_file()):
+            return False
+        print('Рабочих записей нет. Извлекаю примеры из уже скачанной версии…',flush=True)
+        paths = []
+        for name in ('Журнал ОК ТМЦ.xlsx','Замечания по производству. Качество производства.xlsx'):
+            target = DB.parent/name
+            with target.open('wb') as stream:
+                subprocess.run(['git','--git-dir',str(repo),'show',f'{revision}:reference/{name}'],
+                               stdout=stream,check=True,timeout=60)
+            paths.append(target)
+    print('Загружаю журнал и замечания во временную базу…',flush=True)
+    for path in paths:
+        with open(path,'rb') as source:
+            print(import_file(source),flush=True)
+    return True
+
+
+def seed_example_tasks():
+    with database() as connection:
+        roles = {role:(id_,name,role) for id_,name,role in connection.execute(
+            "SELECT id,name,role FROM employees WHERE login LIKE 'review-%'")}
+    if not {'planner','inspector','engineer','executor','head'} <= roles.keys():
+        return
+
+    def action(role, operation, task, data):
+        with database() as connection:
+            return workflow.mutate(connection,roles[role],operation,task,data)
+
+    today = workflow.local_day()
+    due = (today + dt.timedelta(days=7)).isoformat()
+
+    def task(product, mtp):
+        return action('planner','task',None,dict(product=product,mtp=mtp,assignee=roles['inspector'][0],
+                      due=due,quantity=10,area='Учебный участок',operation='Токарная обработка',
+                      operation_no='25',control_no='30',instructions='Проверить размер и шероховатость'))['id']
+
+    def card(task_id, np):
+        action('inspector','card',task_id,dict(date=today.isoformat(),checked=5,np=np,
+               description='Шероховатость превышает требование КД' if np else '',
+               defects='Д1' if np else '',causes='П120' if np else '',
+               measurements=[dict(operation_no='25',parameter='Ra не более 0,4',tool='Профилометр',
+                                  first='№ 1',first_value='0,64' if np else '0,32')]))
+
+    task('Пример · Задание на контроль','УЧ-01')
+    card(task('Пример · Изделие соответствует','УЧ-02'),0)
+    card(task('Пример · Требуется акт ОК','УЧ-03'),2)
+    open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
+    card(open_act,1)
+    action('engineer','act',open_act,{})
+    action('engineer','measure',open_act,dict(assignee=roles['executor'][0],kind='technical',
+           due=due,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
+    approved = task('Пример · Акт утверждён','УЧ-05')
+    card(approved,1)
+    number = action('engineer','act',approved,{})['number']
+    action('head','approve',approved,dict(decision='Брак'))
+    with database() as connection:
+        connection.executemany('INSERT INTO stages(data) VALUES (?)', [
+            (encode([number, 'Учебный акт ОК', today.isoformat()+'T09:00', today.isoformat()+'T10:00',
+                     '', 'Учебный пример', 'На согласование', 'На согласовании', roles['engineer'][1], 0, 60, 0]),),
+            (encode([number, 'Учебный акт ОК', today.isoformat()+'T10:00', today.isoformat()+'T10:30',
+                     '', 'Учебный пример', 'Утвердить акт', 'Утверждён', roles['head'][1], 0, 30, 0]),),
+        ])
+
+
 if __name__ == '__main__':
-    if not initialize(sys.argv[1] if len(sys.argv) > 1 else None):
-        raise SystemExit('Передайте путь к исходному Excel при первом запуске.')
-    with ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('JOURNAL_PORT', '3000'))), Handler) as http:
-        http.serve_forever()
+    if sys.argv[1:2]==['--review-accounts']:
+        if not (os.environ.get('JOURNAL_REVIEW') and DB.resolve().parent.name.startswith('review-')):
+            raise SystemExit('Пробные сотрудники создаются только в папке временной базы проверки.')
+        initialize()
+        try:
+            examples = import_review_examples(sys.argv[2:])
+        except (OSError,ValueError,subprocess.SubprocessError) as error:
+            raise SystemExit(f'Не удалось подготовить примеры: {error}') from error
+        with database() as connection:
+            if workflow.enabled(connection):
+                print('В проверке доступны учётные записи из копии рабочей базы.')
+            else:
+                password = secrets.token_urlsafe(16)
+                for role,label in workflow.ROLES.items():
+                    workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
+                print('Пробные логины: ' + ', '.join('review-'+role for role in workflow.ROLES))
+                print('Пароль пробных сотрудников: '+password)
+        if examples:
+            seed_example_tasks()
+    elif len(sys.argv)>1 and sys.argv[1]=='--add-user':
+        import argparse
+        import getpass
+
+        parser = argparse.ArgumentParser(description='Создание учётной записи в общей базе')
+        parser.add_argument('--add-user', metavar='LOGIN', required=True)
+        parser.add_argument('--name', required=True)
+        parser.add_argument('--role', choices=workflow.ROLES, required=True)
+        args = parser.parse_args()
+        password = getpass.getpass('Пароль: ')
+        if password != getpass.getpass('Повторите пароль: '):
+            raise SystemExit('Пароли не совпадают')
+        initialize()
+        try:
+            with database() as connection:
+                workflow.create_user(connection,args.add_user.lower(),args.name,args.role,password)
+        except (workflow.WorkflowError,sqlite3.IntegrityError) as error:
+            raise SystemExit(str(error)) from error
+        print('Учётная запись создана')
+    else:
+        initialize(sys.argv[1] if len(sys.argv)>1 else None)
+        with ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('JOURNAL_PORT','3000'))),Handler) as http:
+            http.serve_forever()

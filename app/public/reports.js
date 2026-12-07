@@ -23,7 +23,13 @@ function groupBy(items, key) {
 }
 
 const npSum = items => items.reduce((sum,row) => sum + number(row.values[20]),0);
-const actNumber = value => String(value ?? '').trim().toUpperCase().replace(/^№\s*/, '').replace(/[–—]/g,'-').replace(/\s+/g,'');
+function actNumber(value) {
+  const name = String(value ?? '').trim().toUpperCase();
+  if (/^ОК-\d+\/\d{2}$/.test(name)) return name;
+  const match = name.match(/(?:^|[^\d])(\d+)\s*[-–—/]\s*(20\d{2}|\d{2})(?!\d)/);
+  if (match) return String(Number(match[1])) + '-' + match[2].slice(-2);
+  return name.replace(/^№\s*/, '').replace(/[–—]/g,'-').replace(/\s+/g,'');
+}
 const newestFirst = (a,b) => b.values[1].localeCompare(a.values[1]) || b.id-a.id;
 
 function reportTable(headers, lines) {
@@ -124,7 +130,7 @@ function actReport(items) {
     reportCard('Реестр актов','Выберите номер для детализации',list) + '</div>' +
     (selected ? '<div class="report-selection">Акт № ' + escape(selected.key) +
       ' <button class="button secondary" data-report-choice="">Сбросить выбор</button></div>' : '') +
-    recordTable(records,true) +
+    recordTable(records,true) + relatedRemarks(records) +
     reportCard('История согласования PDM','Этапы из листа «Этапы PDM» или введённые вручную',
       stages.length ? reportTable([...pdmFields,'Действие'],stages.map(([id,...row])=>[
         ...row.map(value=>escape(value || '—')), '<button class="text-button" data-stage="' + id + '">Открыть</button>'
@@ -188,12 +194,105 @@ function operationReport(items) {
       '<button class="button secondary" data-report-choice="">Сбросить выбор</button></div>' : '') + recordTable(details,true);
 }
 
+let productionRemarks = [];
+let remarkStatus = '';
+
+function indexRemarks(source, journal) {
+  const acts = groupBy(journal.filter(row=>actNumber(row.values[44])),row=>actNumber(row.values[44]));
+  productionRemarks = source.map(remark=>{
+    const act = actNumber(remark.act);
+    if (remark.entry) return {...remark,act,codeList:codes([remark.codes]),ids:[remark.entry],linkage:'Из карточки акта ОК'};
+    const candidates = acts.get(act) || [];
+    const mtp = normalize(remark.mtp);
+    const codeList = codes([remark.codes]);
+    const exact = candidates.filter(row=>
+      (!mtp || normalize(row.values[9])===mtp) &&
+      (!codeList.length || codeList.some(code=>row.defects.includes(code))));
+    return {
+      ...remark, act, codeList,
+      ids: (exact.length ? exact : candidates).map(row=>row.id),
+      linkage: exact.length && (mtp || codeList.length) ? 'Акт и реквизиты' :
+        candidates.length ? 'По акту' : 'Связь не найдена'
+    };
+  });
+}
+
+function remarksFor(items, code = '') {
+  const ids = new Set(items.map(row=>row.id));
+  return productionRemarks.filter(remark=>
+    (!code || remark.codeList.includes(code)) && remark.ids.some(id=>ids.has(id)));
+}
+
+function trackerLink(value) {
+  if (!value) return '—';
+  try {
+    const url = new URL(value);
+    if (url.protocol==='https:' || url.protocol==='http:') {
+      return '<a class="text-button" href="' + escape(url.href) +
+        '" target="_blank" rel="noopener noreferrer">Открыть задачу</a>';
+    }
+  } catch {
+    return escape(value);
+  }
+  return escape(value);
+}
+
+function remarksTable(remarks) {
+  const columns = ['№ замечания','Дата внесения','Акт НП','ДСЕ','№ МТП','Операция','Код','Замечание','Причина отклонения',
+    'Технологические меры','Конструкторские меры','Ответственный','Срок','Результат','Статус','Tracker','Связь с ОК'];
+  const textFields = ['designation','mtp','operation','codes','description','cause','technical','design','owner','deadline','result'];
+  return reportTable(columns,[...remarks].sort((a,b)=>String(b.date).localeCompare(String(a.date))).map(remark=>[
+    escape(remark.number || '—'), /^\d{4}-\d{2}-\d{2}$/.test(remark.date) ? day(remark.date) : escape(remark.date || '—'),
+    escape(remark.act || '—'), ...textFields.map(key=>escape(remark[key] || '—')),
+    outcome(remark.status || 'Не указан'), trackerLink(remark.tracker), escape(remark.linkage)
+  ]));
+}
+
+function relatedRemarks(items, code = '') {
+  const remarks = remarksFor(items,code);
+  return reportCard('Корректирующие действия из замечаний',
+    fmt(remarks.length) + ' замечаний по текущей выборке',
+    productionRemarks.length ? remarksTable(remarks) :
+      empty('Загрузите книгу «Замечания по производству. Качество производства» через «Импорт Excel».'));
+}
+
+function remarkStatusChart(remarks) {
+  const statuses = [...groupBy(remarks,remark=>remark.status || 'Не указан')].map(([status,list])=>[status,list.length])
+    .sort((a,b)=>b[1]-a[1]);
+  return categoricalChart(statuses,decisionColors,'замечаний');
+}
+
+function remarksOverview(items) {
+  const remarks = remarksFor(items);
+  if (!remarks.length) return '';
+  return reportCard('Статусы замечаний по производству',fmt(remarks.length) + ' замечаний по текущим фильтрам ОК',
+    remarkStatusChart(remarks), '<a class="text-button" href="#actions">К реестру ' + icon('arrow') + '</a>');
+}
+
 function actionsReport(items) {
+  const mode = ['manual','all','unlinked'].includes(reportMode) ? reportMode : 'source';
+  const tabs = reportOptions([['source','Из книги замечаний'],['unlinked','Без связи с ОК'],
+    ['manual','Введённые в журнале'],['all','Все несоответствия']],mode);
+  if (mode==='source' || mode==='unlinked') {
+    const selection = mode==='source' ? remarksFor(items) : productionRemarks.filter(remark=>!remark.ids.length);
+    const statuses = [...groupBy(selection,remark=>remark.status || 'Не указан')].map(([status,list])=>[status,list.length])
+      .sort((a,b)=>b[1]-a[1]);
+    const filtered = remarkStatus ? selection.filter(remark=>(remark.status || 'Не указан')===remarkStatus) : selection;
+    const select = '<label>Статус замечания<select id="remark-status"><option value="">Все</option>' +
+      statuses.map(([status])=>'<option' + (status===remarkStatus ? ' selected' : '') + '>' + escape(status) + '</option>').join('') +
+      '</select></label>';
+    return tabs +
+      (selection.length ? reportCard('Замечания по статусам',
+        mode==='source' ? fmt(selection.length) + ' замечаний по отфильтрованным записям ОК' : fmt(selection.length) + ' замечаний без найденного акта',
+        remarkStatusChart(selection)) : '') +
+      reportCard('Реестр замечаний по производству',mode==='source' ?
+        'Дата контроля и фильтры журнала применяются по связанным записям ОК' : 'Список всех замечаний, к которым не найден акт в журнале',
+        productionRemarks.length ? remarksTable(filtered) :
+          empty('Загрузите книгу «Замечания по производству. Качество производства» через «Импорт Excel».'),select);
+  }
   const relevant = items.filter(row=>number(row.values[20])>0 || actNumber(row.values[44]));
-  const open = relevant.filter(row=>row.values.slice(54,62).some(Boolean));
-  const records = reportMode==='all' ? relevant : open;
-  return reportOptions([['filled','С действиями'],['all','Все несоответствия']],reportMode==='all' ? 'all' : 'filled') +
-    reportCard('Корректирующие действия','Данные хранятся в карточке записи операционного контроля',
+  const records = mode==='all' ? relevant : relevant.filter(row=>row.values.slice(54,62).some(Boolean));
+  return tabs + reportCard('Корректирующие действия в журнале','Данные хранятся в карточке записи операционного контроля',
       reportTable(['Дата','Акт НП','ТМЦ','Причина','Технологические меры','Конструкторские меры','Ответственный','Срок','Результат','Статус','Действие'],
         [...records].sort(newestFirst).map(row=>[day(row.values[1]),escape(row.values[44] || '—'),escape(row.values[2] || '—'),
           ...row.values.slice(54,61).map(value=>escape(value || '—')), editLink(row)])));

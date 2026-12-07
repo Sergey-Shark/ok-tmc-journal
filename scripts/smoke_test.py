@@ -1,0 +1,106 @@
+"""Verify the journal with synthetic data, independently of any working database."""
+
+import io
+import json
+import os
+import sys
+import tempfile
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+import openpyxl
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
+import server
+import workflow
+
+
+class JournalSmokeTest(unittest.TestCase):
+    def test_import_read_save_and_export(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'test.sqlite3'
+            source = Path(temp) / 'sample.xlsx'
+            book = openpyxl.Workbook()
+            sheet = book.active
+            sheet.title = 'Журнал ОК'
+            headers = [f'Колонка {i}' for i in range(54)]
+            headers[1], headers[20] = 'Дата контроля', 'Количество НП'
+            sheet.append(headers)
+            row = [''] * 54
+            row[:3] = [1, '2026-01-12', 'Тестовое изделие']
+            row[18:21] = [10, 4, 1]
+            sheet.append(row)
+            book.save(source)
+            self.assertTrue(server.initialize(source))
+            with ThreadingHTTPServer(('127.0.0.1', 0), server.Handler) as http:
+                worker = threading.Thread(target=http.serve_forever)
+                worker.start()
+                base = 'http://127.0.0.1:' + str(http.server_address[1])
+                try:
+                    with urlopen(base + '/api/data', timeout=5) as response:
+                        payload = json.load(response)
+                    self.assertEqual(len(payload['records']), 1)
+                    self.assertEqual(payload.get('version'), getattr(server, 'VERSION', {}).get('version'))
+                    id_, *record = payload['records'][0]
+                    record[2] = 'Проверено повторно'
+                    request = Request(f'{base}/api/records/{id_}', data=json.dumps(record).encode())
+                    with urlopen(request, timeout=5) as response:
+                        self.assertTrue(json.load(response)['ok'])
+                    export = Request(base + '/api/export', data=json.dumps({'ids': [id_]}).encode())
+                    with urlopen(export, timeout=5) as response:
+                        output = openpyxl.load_workbook(io.BytesIO(response.read()), read_only=True)
+                    try:
+                        rows = list(output['Журнал ОК'].values)
+                        self.assertEqual(len(rows), 2)
+                        self.assertEqual(rows[1][2], 'Проверено повторно')
+                    finally:
+                        output.close()
+                finally:
+                    http.shutdown()
+                    worker.join()
+
+
+    def test_control_workflow_and_template_mapping(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'workflow.sqlite3'
+            server.initialize()
+            with server.database() as connection:
+                for login, name, role in [('planner','Постановщик','planner'),('inspector','Контролёр','inspector'),
+                                          ('head','Начальник','head')]:
+                    workflow.create_user(connection,login,name,role,'Test-only-password')
+
+            def action(user, operation, task, data):
+                with server.database() as connection:
+                    return workflow.mutate(connection,user,operation,task,data)
+
+            planner, inspector, head = (1,'Постановщик','planner'), (2,'Контролёр','inspector'), (3,'Начальник','head')
+            task = action(planner,'task',None,dict(product='Деталь',assignee=2,due='2026-12-10',quantity=3))['id']
+            card = dict(date='2026-12-07',checked=2,np=1,defects='Д1',description='Шероховатость',
+                        measurements=[dict(parameter='Ra',first_value='0,64')])
+            entry = action(inspector,'card',task,card)['entry']
+            number = action(inspector,'act',task,{})['number']
+            action(head,'approve',task,dict(decision='Допустить'))
+            with server.database() as connection:
+                item = workflow.list_tasks(connection,head)['tasks'][0]
+            record = next(row for row in server.load()['records'] if row[0]==entry)
+            self.assertEqual(record[45],number)
+            self.assertEqual(record[48],'Допустить')
+            for kind, address, value in [('card','F15','0,64'),('act','G4',number),('act','D89','Допустить')]:
+                book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(item,kind,{})),read_only=True)
+                try:
+                    self.assertEqual(book.active[address].value,value)
+                finally:
+                    book.close()
+            good = action(planner,'task',None,dict(product='Годная деталь',assignee=2,due='2026-12-10',quantity=3))['id']
+            action(inspector,'card',good,{**card,'np':0,'defects':'','description':''})
+            with self.assertRaises(workflow.WorkflowError) as outcome:
+                action(inspector,'act',good,{})
+            self.assertEqual(outcome.exception.status,409)
+
+
+if __name__ == '__main__':
+    os.environ.pop('JOURNAL_REVIEW', None)
+    unittest.main()

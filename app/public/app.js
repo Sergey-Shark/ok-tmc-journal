@@ -31,6 +31,7 @@ const icons = {
 };
 const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
 const sections = {
+  workflow: ['Задания ОТК', 'Задания и результаты контроля', 'Операционный контроль от задания до акта'],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
   overview: ['Обзор контроля', 'Операционный контроль', 'Результаты проверок товарно-материальных ценностей'],
   journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
@@ -83,7 +84,9 @@ async function request(path, options) {
   const response = await fetch('/api/' + path, options);
   if (!response.ok) {
     const details = await response.json().catch(() => ({}));
-    throw new Error(details.error || 'Ошибка соединения с журналом');
+    const error = new Error(details.error || 'Ошибка соединения с журналом');
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
@@ -93,13 +96,35 @@ function postJSON(path, body) {
 }
 
 async function refresh() {
-  data = await (await request('data')).json();
+  try {
+    data = await (await request('data')).json();
+  } catch (issue) {
+    if (issue.status!==401) throw issue;
+    data = {headers:[]};
+    $('#nav').innerHTML = '';
+    for (const id of ['operator','add','import','sign-out','session-name','app-version']) document.getElementById(id).hidden=true;
+    await sessionLogin();
+    return;
+  }
+  $('#operator').hidden = data.shared;
+  $('#add').hidden = data.shared;
+  $('#import').hidden = data.shared;
+  $('#sign-out').hidden = !data.shared;
+  $('#session-name').hidden = !data.shared;
+  $('#session-name').textContent = data.user?.name || '';
+  if (section==='workflow') await refreshControl();
+  const version = $('#app-version');
+  version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
+    data.version ? 'Версия ' + data.version : '';
+  version.classList.toggle('review-mode', Boolean(data.review || data.demo));
+  version.hidden = !version.textContent;
   rows = data.records.map(([id, ...values]) => ({
     id, values,
     search: normalize(values.join(' ')),
     causes: codes(values.slice(21,32)),
     defects: codes(values.slice(32,43))
   }));
+  indexRemarks(data.production_remarks || [],rows);
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
   if (section==='tools') await refreshAudit();
   else render();
@@ -120,7 +145,12 @@ function route() {
   selectedCode = '';
   reportMode = '';
   reportChoice = '';
+  remarkStatus = '';
   if (section==='tools') refreshAudit();
+  if (section==='workflow' && data.headers.length) {
+    refreshControl().then(()=>{if(section==='workflow') render();}).catch(error=>notify(error.message,true));
+  }
+  controlId = null;
   page = 1;
   sort = [1,-1];
   render();
@@ -354,26 +384,28 @@ function render() {
   const items = filtered();
   const stats = quantities(items);
   const analysis = section === 'defects' || section === 'causes';
+  const details = analysis ? items.filter(row=>number(row.values[20])>0 &&
+    (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   const count = fmt(items.length);
   $('#crumb').textContent = name;
-  const glyphs = {desk:'home',acts:'journal',actions:'check',repeat:'clock',operations:'box',tools:'database'};
+  const glyphs = {workflow:'scan',desk:'home',acts:'journal',actions:'check',repeat:'clock',operations:'box',tools:'database'};
   $('#nav').innerHTML = '<div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>' +
-    ['desk','overview','journal','defects','causes','acts','actions','repeat','operations','tools'].map(key =>
+    ['desk','workflow','overview','journal','defects','causes','acts','actions','repeat','operations','tools'].map(key =>
       (key==='defects' ? '<div class="nav-caption report-nav">АНАЛИТИКА НП</div>' :
         key==='tools' ? '<div class="nav-caption report-nav">ДАННЫЕ</div>' : '') + '<a href="#' + key +
       '" class="' + (key===section?'active':'') + '"' + (key===section?' aria-current="page"':'') + '>' + icon(glyphs[key] || key) +
       '<span>' + sections[key][0] + '</span></a>').join('');
-  const report = {desk:deskReport,acts:actReport,actions:actionsReport,repeat:repeatReport,operations:operationReport,tools:toolsReport}[section];
+  const report = {desk:deskReport,workflow:controlReport,acts:actReport,actions:actionsReport,repeat:repeatReport,operations:operationReport,tools:toolsReport}[section];
   $('#main').innerHTML = '<div class="page-heading"><div><h1>' + title + '</h1><p>' + description + '</p></div>' +
     '<div class="period-label">' + icon('calendar') + '<span>' + day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div></div>' +
-    (section==='tools' ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
+    (['tools','workflow'].includes(section) ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
       '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' + escape(filters.q || '') +
-      '"></label><span>Найдено: ' + count + '</span></div>' : '') + (['tools','acts','actions'].includes(section) ? '' : metrics(stats)) +
-    (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) :
-      analysis ? codeReport(items,stats) + recordTable(items.filter(row=>number(row.values[20])>0 && (!selectedCode || row[section].includes(selectedCode))),true) :
+      '"></label><span>Найдено: ' + count + '</span></div>' : '') + (['tools','workflow','acts','actions'].includes(section) ? '' : metrics(stats)) +
+    (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) + remarksOverview(items) :
+      analysis ? codeReport(items,stats) + recordTable(details,true) + relatedRemarks(details,section==='defects' ? selectedCode : '') :
         recordTable(items,false)) +
-    (section==='tools' ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
+    (['tools','workflow'].includes(section) ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
     '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
 }
@@ -445,6 +477,10 @@ function editRecord(id) {
     } catch (issue) { error.textContent = issue.message; }
     finally { save.disabled = false; }
   };
+  if (data.shared) {
+    dialog.querySelector('.dialog-foot .primary').hidden = true;
+    dialog.querySelectorAll('input,textarea,select').forEach(field=>{field.disabled=true;});
+  }
   dialog.showModal();
 }
 
@@ -468,8 +504,10 @@ $('#main').addEventListener('change', event => {
     page = 1;
     selectedCode = '';
     reportChoice = '';
+    remarkStatus = '';
     render();
   }
+  if (target.id==='remark-status') { remarkStatus = target.value; render(); }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
@@ -488,12 +526,14 @@ $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
   if (!control) return;
   const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
+  if (control.dataset.control) { handleControl(control.dataset.control,control.dataset.id); return; }
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }
   if (mode !== undefined) {
     if (section==='tools') codeGroup = Number(mode);
     else reportMode = mode;
     reportChoice = '';
+    remarkStatus = '';
     page = 1;
     render();
     return;
@@ -508,7 +548,7 @@ $('#main').addEventListener('click', event => {
   if (edit) { editRecord(Number(edit)); return; }
   if (action==='export') { exportSelection(); return; }
   if (action==='filters') expanded = !expanded;
-  if (action==='reset') { filters={}; selectedCode=''; reportChoice=''; page=1; }
+  if (action==='reset') { filters={}; selectedCode=''; reportChoice=''; remarkStatus=''; page=1; }
   if (action==='columns') wideColumns = !wideColumns;
   if (action==='clear-code') { selectedCode=''; page=1; }
   if (action==='next') page++;
@@ -523,6 +563,12 @@ $('#main').addEventListener('click', event => {
   if (code && selectedCode) $('.records-card').scrollIntoView({block:'start',behavior:'smooth'});
 });
 
+$('#sign-out').onclick = async () => {
+  try {
+    await postJSON('logout',{});
+    location.reload();
+  } catch (issue) { notify(issue.message,true); }
+};
 $('#add').onclick = () => { if (data.headers.length) editRecord(); };
 $('#import').onclick = () => $('#file').click();
 $('#file').onchange = async () => {
@@ -533,7 +579,12 @@ $('#file').onchange = async () => {
   try {
     const reply = await (await request('import',{method:'POST',body:file})).json();
     await refresh();
-    notify('Добавлено записей: ' + fmt(reply.records) + (reply.stages ? ' · этапов PDM: ' + fmt(reply.stages) : ''));
+    if (reply.remarks !== undefined) {
+      notify((reply.changed ? 'Загружено замечаний: ' : 'Замечания уже актуальны: ') + fmt(reply.remarks));
+      if (section !== 'actions') location.hash = 'actions';
+    } else {
+      notify('Добавлено записей: ' + fmt(reply.records) + (reply.stages ? ' · этапов PDM: ' + fmt(reply.stages) : ''));
+    }
   } catch (issue) { notify(issue.message,true); }
   finally { $('#import').disabled=false; $('#file').value=''; }
 };

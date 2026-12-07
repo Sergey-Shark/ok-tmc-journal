@@ -1,0 +1,443 @@
+"""Operational-control documents and role-based transitions."""
+import datetime as dt
+import hashlib
+import hmac
+import io
+import json
+import re
+import secrets
+from http.cookies import SimpleCookie
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import openpyxl
+
+FORMS = Path(__file__).resolve().parent / 'forms'
+ROLES = {'planner': 'Постановщик задания', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
+         'executor': 'Исполнитель мер', 'head': 'Начальник ОТК', 'admin': 'Администратор'}
+TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наименование по КД', 'designation': 'Обозначение ТМЦ',
+               'mtp': '№ МТП', 'operation': 'Производственная операция', 'operation_no': '№ производственной операции',
+               'control_no': '№ контрольной операции', 'area': 'Участок', 'lot': 'Производственная партия',
+               'serial': '№ изделия / серия', 'melt': '№ плавки / партии', 'material': 'Материал',
+               'kis': 'Код КИС', 'purpose': 'Назначение', 'project': 'Проект применения',
+               'direction': 'Направление производства', 'standard': 'НД на контроль', 'supplier': 'Поставщик',
+               'instructions': 'Что проверить'}
+MEASUREMENT_FIELDS = ('operation_no', 'parameter', 'tool', 'first', 'first_value',
+                      'middle', 'middle_value', 'last', 'last_value', 'note')
+DECISIONS = ('Допустить','Доработать','Брак','Решение факультативно')
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS employees(
+ id INTEGER PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL,
+ salt TEXT NOT NULL, secret TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions(
+ token TEXT PRIMARY KEY, employee INTEGER NOT NULL REFERENCES employees(id), expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS login_attempts(
+ login TEXT PRIMARY KEY, attempts INTEGER NOT NULL, reset_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS control_tasks(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ created_by INTEGER NOT NULL REFERENCES employees(id), assignee INTEGER NOT NULL REFERENCES employees(id),
+ due TEXT NOT NULL, quantity INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS control_cards(
+ task INTEGER PRIMARY KEY REFERENCES control_tasks(id), author INTEGER NOT NULL REFERENCES employees(id),
+ entry INTEGER NOT NULL UNIQUE REFERENCES records(id), data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS control_acts(
+ task INTEGER PRIMARY KEY REFERENCES control_cards(task), number TEXT NOT NULL UNIQUE,
+ issued TEXT NOT NULL, author INTEGER NOT NULL REFERENCES employees(id), status TEXT NOT NULL,
+ decision TEXT NOT NULL DEFAULT '', recheck TEXT NOT NULL DEFAULT '', approved_by INTEGER REFERENCES employees(id));
+CREATE TABLE IF NOT EXISTS control_measures(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER NOT NULL REFERENCES control_acts(task),
+ assignee INTEGER NOT NULL REFERENCES employees(id), kind TEXT NOT NULL, cause TEXT NOT NULL,
+ description TEXT NOT NULL, due TEXT NOT NULL, result TEXT NOT NULL DEFAULT '', completed TEXT,
+ defect TEXT NOT NULL DEFAULT '');
+"""
+
+
+class WorkflowError(ValueError):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
+
+
+def json_text(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def now():
+    return int(dt.datetime.now(dt.timezone.utc).timestamp())
+
+
+def local_day():
+    try:
+        return dt.datetime.now(ZoneInfo('Europe/Moscow')).date()
+    except ZoneInfoNotFoundError:
+        return dt.datetime.now(dt.timezone(dt.timedelta(hours=3))).date()
+
+
+def secret(password, salt):
+    return hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), bytes.fromhex(salt), 310000).hex()
+
+
+def create_user(connection, login, name, role, password):
+    if not re.fullmatch(r'[a-z0-9._-]{3,48}', login) or not name.strip() or len(name) > 160 or role not in ROLES:
+        raise WorkflowError('Укажите логин латиницей (от 3 символов), ФИО и роль из списка')
+    if not 12 <= len(password) <= 256:
+        raise WorkflowError('Пароль должен содержать от 12 до 256 символов')
+    salt = secrets.token_hex(16)
+    connection.execute('INSERT INTO employees(login,name,role,salt,secret) VALUES (?,?,?,?,?)',
+                       (login, name.strip(), role, salt, secret(password, salt)))
+
+
+def enabled(connection):
+    return connection.execute('SELECT 1 FROM employees LIMIT 1').fetchone() is not None
+
+
+def signed_in(connection, cookie):
+    jar = SimpleCookie()
+    jar.load(cookie)
+    token = jar.get('ok_session')
+    if token is None:
+        return None
+    return connection.execute('''
+        SELECT e.id,e.name,e.role FROM sessions s JOIN employees e ON e.id=s.employee
+        WHERE s.token=? AND s.expires>?
+    ''', (token_digest(token.value), now())).fetchone()
+
+
+def token_digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def authenticate(connection, data):
+    if not isinstance(data, dict):
+        raise WorkflowError('Укажите логин и пароль')
+    login = text(data, 'login', 48).lower()
+    password = text(data, 'password', 256, trim=False)
+    timestamp = now()
+    connection.execute('BEGIN IMMEDIATE')
+    connection.execute('DELETE FROM login_attempts WHERE reset_at<=?', (timestamp,))
+    attempts = connection.execute('SELECT attempts FROM login_attempts WHERE login=?', (login,)).fetchone()
+    if attempts and attempts[0] >= 10:
+        return '', 'Слишком много попыток. Попробуйте через 10 минут.', 429
+    row = connection.execute('SELECT id,salt,secret FROM employees WHERE login=?', (login,)).fetchone()
+    key = secret(password, row[1] if row else '0' * 32)
+    if row is None or not hmac.compare_digest(key, row[2]):
+        connection.execute('''
+            INSERT INTO login_attempts VALUES (?,1,?)
+            ON CONFLICT(login) DO UPDATE SET attempts=attempts+1
+        ''', (login, timestamp+600))
+        return '', 'Неверный логин или пароль', 401
+    connection.execute('DELETE FROM login_attempts WHERE login=?', (login,))
+    connection.execute('DELETE FROM sessions WHERE expires<=?', (timestamp,))
+    raw_token = secrets.token_urlsafe(32)
+    connection.execute('INSERT INTO sessions VALUES (?,?,?)',
+                       (token_digest(raw_token), row[0], timestamp+43200))
+    return raw_token, '', 200
+
+
+def logout(connection, cookie):
+    jar = SimpleCookie()
+    jar.load(cookie)
+    if token := jar.get('ok_session'):
+        connection.execute('DELETE FROM sessions WHERE token=?', (token_digest(token.value),))
+
+
+def text(data, field, limit=500, required=False, trim=True):
+    value = data.get(field, '')
+    if not isinstance(value, str) or len(value) > limit:
+        raise WorkflowError(f'Некорректное значение поля «{field}»')
+    value = value.strip() if trim else value
+    if required and not value:
+        raise WorkflowError(f'Заполните поле «{TASK_FIELDS.get(field, field)}»')
+    return value
+
+
+def positive(data, key, minimum=1):
+    val = data.get(key)
+    if type(val) is not int or not minimum <= val <= 1000000000:
+        raise WorkflowError(f'Некорректное число в поле «{key}»')
+    return val
+
+
+def iso_date(data, key):
+    raw = text(data, key, 10, True)
+    try:
+        day = dt.date.fromisoformat(raw)
+    except ValueError as error:
+        raise WorkflowError(f'Укажите дату в поле «{key}»') from error
+    if day.isoformat() != raw:
+        raise WorkflowError(f'Укажите дату в поле «{key}»')
+    return raw
+
+
+def authorize(user, roles, owner=None):
+    if user is None:
+        raise WorkflowError('Войдите под своей учётной записью', 401)
+    if user[2] == 'admin' or user[2] in roles or user[0] == owner:
+        return
+    raise WorkflowError('Для этого действия у вашей учётной записи нет прав', 403)
+
+
+def employee(connection, user_id, roles=()):
+    row = connection.execute('SELECT id,name,role FROM employees WHERE id=?', (user_id,)).fetchone()
+    if row is None or (roles and row[2] not in roles):
+        raise WorkflowError('Выберите сотрудника с нужной ролью')
+    return row
+
+
+def audit(connection, user, action, target):
+    connection.execute('INSERT INTO audit(actor,action,target) VALUES (?,?,?)', (user[1], action, target))
+
+
+def list_tasks(connection, user):
+    authorize(user, tuple(ROLES))
+    sql = '''
+        SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
+               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name
+        FROM control_tasks t JOIN employees e ON e.id=t.created_by
+        JOIN employees assigned ON assigned.id=t.assignee
+        LEFT JOIN control_cards c ON c.task=t.id LEFT JOIN employees ca ON ca.id=c.author
+        LEFT JOIN control_acts a ON a.task=t.id LEFT JOIN employees ap ON ap.id=a.author
+        LEFT JOIN employees approved ON approved.id=a.approved_by ORDER BY t.id DESC
+    '''
+    measures = {}
+    for id_, task, owner, name, kind, cause, desc, due, result, completed, defect in connection.execute('''
+        SELECT m.id,m.task,m.assignee,e.name,m.kind,m.cause,m.description,m.due,m.result,m.completed,m.defect
+        FROM control_measures m JOIN employees e ON e.id=m.assignee ORDER BY m.id
+    '''):
+        measures.setdefault(task, []).append(dict(id=id_, owner=owner, name=name, kind=kind, cause=cause,
+                                                  description=desc, due=due, result=result, completed=completed, defect=defect))
+    items = []
+    for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
+         status, decision, recheck, drafter, approver) in connection.execute(sql):
+        items.append(dict(id=id_, created=created, creator=creator, assignee=assignee, assignee_name=name,
+                          due=due, quantity=qty, fields=json.loads(detail),
+                          card=json.loads(card) if card else None, entry=entry, inspector=author,
+                          act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
+                                   author=drafter, approver=approver, measures=measures.get(id_, [])) if number else None))
+    employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute('SELECT id,name,role FROM employees ORDER BY name,id')]
+    return dict(tasks=items, employees=employees, user=dict(id=user[0], name=user[1], role=user[2]))
+
+
+def create_task(connection, user, data):
+    authorize(user, ('planner','engineer','head'))
+    assignee = employee(connection, positive(data,'assignee'), ('inspector',))
+    fields = {key: text(data, key, 4000, key == 'product') for key in TASK_FIELDS}
+    task = connection.execute('INSERT INTO control_tasks(created_by,assignee,due,quantity,data) VALUES (?,?,?,?,?)',
+                              (user[0], assignee[0], iso_date(data,'due'), positive(data,'quantity'), json_text(fields)))
+    audit(connection,user,'Создано задание ОТК',f'Задание № {task.lastrowid}')
+    return task.lastrowid
+
+
+def split_codes(value):
+    codes = list(dict.fromkeys(token.upper() for token in re.split(r'[\s,;]+',value) if token))
+    if len(codes)>11 or any(len(code)>30 for code in codes):
+        raise WorkflowError('Допускается до 11 кодов каждого типа')
+    return codes
+
+
+def submit_card(connection, user, task_id, data, task):
+    assignee, quantity, fields = task
+    authorize(user, (), assignee)
+    if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
+        raise WorkflowError('Карта уже оформлена',409)
+    checked = positive(data,'checked')
+    rejected = positive(data,'np',0)
+    if not rejected <= checked <= quantity:
+        raise WorkflowError('Количество НП не может превышать проверенное, а проверенное — объём задания')
+    control_day = iso_date(data,'date')
+    description = text(data,'description',16000, bool(rejected))
+    defects = split_codes(text(data,'defects',400, bool(rejected)))
+    causes = split_codes(text(data,'causes',400))
+    measurements = data.get('measurements')
+    if not isinstance(measurements,list) or not 1 <= len(measurements) <= 36:
+        raise WorkflowError('Заполните от 1 до 36 строк карты контроля')
+    parsed = []
+    for measurement in measurements:
+        if not isinstance(measurement,dict):
+            raise WorkflowError('Проверьте строки результатов')
+        line = {key: text(measurement,key,1000,key=='parameter') for key in MEASUREMENT_FIELDS}
+        if not any(line[key] for key in ('first_value','middle_value','last_value','note')):
+            raise WorkflowError('Укажите фактические результаты или примечание по каждому параметру')
+        parsed.append(line)
+    card = dict(date=control_day, checked=checked, np=rejected, description=description,
+                defects=defects, causes=causes, measurements=parsed, notes=text(data,'notes',3000))
+    serial = connection.execute("SELECT COALESCE(MAX(CAST(json_extract(data,'$[0]') AS INTEGER)),0)+1 FROM records").fetchone()[0]
+    row = [''] * 62
+    row[0:3] = [serial,control_day,fields['product']]
+    columns = {3:'drawing',4:'designation',5:'serial',6:'kis',7:'melt',8:'material',9:'mtp',10:'lot',
+               11:'purpose',12:'operation',13:'operation_no',14:'control_no',17:'area',48:'project',49:'direction'}
+    for idx, key in columns.items():
+        row[idx] = fields[key]
+    row[16] = f'ОК-КРК-{task_id}'
+    row[18:21] = [quantity,checked,rejected]
+    row[21:21+len(causes)] = causes
+    row[32:32+len(defects)] = defects
+    row[43] = 'Несоответствует' if rejected else 'Соответствует'
+    row[45:47] = [description,user[1]]
+    row[50] = card['notes']
+    entry = connection.execute('INSERT INTO records(data) VALUES (?)',(json_text(row),)).lastrowid
+    connection.execute('INSERT INTO control_cards VALUES (?,?,?,?)',(task_id,user[0],entry,json_text(card)))
+    audit(connection,user,'Оформлена карта результатов контроля',f'ОК-КРК-{task_id}')
+    return entry
+
+
+def change_journal_act(connection, entry, number, decision):
+    row = json.loads(connection.execute('SELECT data FROM records WHERE id=?',(entry,)).fetchone()[0])
+    row[44],row[47] = number,decision
+    connection.execute('UPDATE records SET data=? WHERE id=?',(json_text(row),entry))
+
+
+def mutate(connection, user, operation, task_id, data):
+    if not isinstance(data,dict):
+        raise WorkflowError('Некорректные данные формы')
+    connection.execute('BEGIN IMMEDIATE')
+    if operation=='task':
+        return {'id':create_task(connection,user,data)}
+    record = connection.execute('SELECT assignee,quantity,data FROM control_tasks WHERE id=?',(task_id,)).fetchone()
+    if record is None:
+        raise WorkflowError('Задание не найдено',404)
+    task = (*record[:2],json.loads(record[2]))
+    if operation=='card':
+        return {'entry':submit_card(connection,user,task_id,data,task)}
+    saved = connection.execute('SELECT entry,data FROM control_cards WHERE task=?',(task_id,)).fetchone()
+    if saved is None or not json.loads(saved[1])['np']:
+        raise WorkflowError('Акт ОК доступен только для карты с несоответствием',409)
+    entry,card_data = saved
+    card = json.loads(card_data)
+    act = connection.execute('SELECT number,status,decision FROM control_acts WHERE task=?',(task_id,)).fetchone()
+    if operation=='act':
+        authorize(user, ('engineer','head'), task[0])
+        if act:
+            return {'number':act[0]}
+        today = local_day()
+        number = f'ОК-{task_id}/{today:%y}'
+        connection.execute("INSERT INTO control_acts(task,number,issued,author,status) VALUES (?,?,?,?,'open')",
+                           (task_id,number,today.isoformat(),user[0]))
+        change_journal_act(connection,entry,number,'На согласовании')
+        audit(connection,user,'Оформлен акт ОК',number)
+        return {'number':number}
+    if not act or act[1]!='open':
+        raise WorkflowError('Акт отсутствует или уже утверждён',409)
+    number = act[0]
+    if operation=='measure':
+        authorize(user,('engineer','head'))
+        assignee = employee(connection,positive(data,'assignee'))
+        kind = text(data,'kind')
+        if kind not in ('technical','design'):
+            raise WorkflowError('Выберите вид корректирующей меры')
+        defect = text(data,'defect',30)
+        if defect and defect not in card['defects']:
+            raise WorkflowError('Выберите код из карты контроля')
+        if connection.execute('SELECT COUNT(*) FROM control_measures WHERE task=?',(task_id,)).fetchone()[0]>=36:
+            raise WorkflowError('В форму акта можно включить до 36 мер')
+        result = connection.execute('''
+            INSERT INTO control_measures(task,assignee,kind,cause,description,due,defect) VALUES (?,?,?,?,?,?,?)
+        ''',(task_id,assignee[0],kind,text(data,'cause',3000),text(data,'description',6000,True),iso_date(data,'due'),defect))
+        audit(connection,user,'Назначена корректирующая мера',f'{number} · мера {result.lastrowid}')
+    elif operation=='measure-result':
+        measure = positive(data,'measure')
+        assigned = connection.execute('SELECT assignee,completed FROM control_measures WHERE task=? AND id=?',
+                                      (task_id,measure)).fetchone()
+        if not assigned:
+            raise WorkflowError('Мера не найдена',404)
+        authorize(user,('head',),assigned[0])
+        if assigned[1]:
+            raise WorkflowError('Результат по мере уже сохранён',409)
+        connection.execute('UPDATE control_measures SET result=?,completed=? WHERE id=?',
+                           (text(data,'result',6000,True),local_day().isoformat(),measure))
+        audit(connection,user,'Выполнена корректирующая мера',f'{number} · мера {measure}')
+    elif operation=='recheck':
+        authorize(user,('engineer','head'),task[0])
+        result = text(data,'result',6000,True)
+        connection.execute('UPDATE control_acts SET recheck=? WHERE task=?',(result,task_id))
+        audit(connection,user,'Внесён повторный контроль',number)
+    elif operation=='approve':
+        authorize(user,('head',))
+        decision = text(data,'decision')
+        if decision not in DECISIONS:
+            raise WorkflowError('Выберите решение по акту ОК')
+        if connection.execute('SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL',(task_id,)).fetchone():
+            raise WorkflowError('Сначала завершите назначенные меры',409)
+        if decision=='Доработать' and not connection.execute('SELECT recheck FROM control_acts WHERE task=?',(task_id,)).fetchone()[0]:
+            raise WorkflowError('Для доработки нужен результат повторного контроля',409)
+        connection.execute("UPDATE control_acts SET status='approved',decision=?,approved_by=? WHERE task=?",
+                           (decision,user[0],task_id))
+        change_journal_act(connection,entry,number,decision)
+        audit(connection,user,'Утверждён акт ОК',number)
+    else:
+        raise WorkflowError('Действие не найдено',404)
+    return {'ok':True}
+
+
+def native_remarks(connection):
+    result = []
+    for id_, entry, number, issued, creator, name, kind, cause, desc, due, summary, completed, defect, raw in connection.execute('''
+        SELECT m.id,c.entry,a.number,a.issued,author.name,e.name,m.kind,m.cause,m.description,m.due,
+               m.result,m.completed,m.defect,t.data
+        FROM control_measures m JOIN control_acts a ON a.task=m.task JOIN control_cards c ON c.task=m.task
+        JOIN control_tasks t ON t.id=m.task JOIN employees e ON e.id=m.assignee JOIN employees author ON author.id=a.author
+        ORDER BY m.id
+    '''):
+        fields=json.loads(raw)
+        result.append(dict(number=f'ОК-{id_}', entry=entry, act=number, date=issued, author=creator, owner=name,
+                           cause=cause, description=desc, technical=desc if kind=='technical' else '',
+                           design=desc if kind=='design' else '', deadline=due, result=summary, tracker='',
+                           status='Закрыт' if completed else 'В работе', codes=defect,
+                           mtp=fields['mtp'], designation=fields['designation'], operation=fields['operation_no']))
+    return result
+
+
+def workbook_document(task, kind, dictionaries):
+    data = task['fields']
+    card = task['card']
+    act = task['act']
+    if not card or (kind=='act' and not act):
+        raise WorkflowError('Документ ещё не оформлен',404)
+    path = FORMS / ('inspection-card.xlsx' if kind=='card' else 'nonconformity-act.xlsx')
+    book = openpyxl.load_workbook(path, keep_links=False)
+    sheet = book.active
+
+    def put(address, value):
+        cell = sheet[address]
+        cell.value = value
+        if isinstance(value,str):
+            cell.data_type='s'
+
+    def assign(values):
+        for address, value in values.items():
+            put(address,value)
+
+    if kind=='card':
+        assign({'I1':f'№ ОК-КРК-{task["id"]}','E2':' / '.join(filter(None,[data['product'],data['designation']])),
+                'E3':data['serial'],'E4':task['quantity'],'E5':data['melt'],'E6':data['standard'],
+                'E7':data['supplier'],'I2':dt.date.fromisoformat(card['date']),'I3':task['inspector'],
+                'E12':card['notes'],'E13':'Несоответствует' if card['np'] else 'Соответствует'})
+        for index, result in enumerate(card['measurements'], 15):
+            values = [index-14, *(result[k] for k in MEASUREMENT_FIELDS)]
+            for column, value in enumerate(values,1):
+                put(f'{chr(64+column)}{index}',value)
+    else:
+        issued = dt.date.fromisoformat(act['issued'])
+        assign({'G4':act['number'],'I4':issued,'L4':'Лист: 1','N4':'Листов: 3',
+                'A6':data['drawing'] or data['product'],'C6':data['designation'],'D6':data['area'],
+                'E6':data['mtp'],'F6':data['control_no'],'G6':data['material'],'H6':card['checked'],
+                'I6':card['np'],'J6':data['serial'],'K6':data['melt'],'L6':data['kis'],'M6':data['purpose'],
+                'N6':data['project'],'B13':card['description'],'D38':act['author'],'D39':f'ОК-КРК-{task["id"]}',
+                'E51':act['number'],'H51':issued,'L51':'Лист: 2','M51':'Листов: 3','D89':act['decision'],
+                'E90':act['number'],'H90':issued,'L90':'Лист: 3','M90':'Листов: 3',
+                'F93':act['recheck'],'G131':act['number'],'I131':issued,'D127':act['approver'] or ''})
+        if act['approver']:
+            put('H2',act['approver'])
+        for column, desc_column, codes, name in [('B','C',card['causes'],'Код причины НП'),
+                                                  ('H','I',card['defects'],'Код дефекта НП')]:
+            for i, code in enumerate(codes,40):
+                put(f'{column}{i}',code)
+                put(f'{desc_column}{i}',dictionaries.get(name,{}).get(code,''))
+        for i, measure in enumerate(act['measures'][:36],53):
+            assign({f'A{i}':i-52,f'B{i}':measure['description'],f'J{i}':measure['name'],
+                    f'L{i}':dt.date.fromisoformat(measure['due']),
+                    f'M{i}':' · '.join(filter(None,[measure['completed'],measure['result']]))})
+    output = io.BytesIO()
+    book.save(output)
+    book.close()
+    return output.getvalue()

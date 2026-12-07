@@ -9,3 +9,7 @@ __pycache__/
 *.xlsm
 /attachments/
 /work/
+
+/.updates/
+
+workplace.json
