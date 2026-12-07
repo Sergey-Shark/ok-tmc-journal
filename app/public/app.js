@@ -31,10 +31,16 @@ const icons = {
 };
 const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
 const sections = {
+  desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
   overview: ['Обзор контроля', 'Операционный контроль', 'Результаты проверок товарно-материальных ценностей'],
   journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
   defects: ['Дефекты НП', 'Анализ дефектов НП', 'Несоответствующая продукция по кодам дефектов'],
-  causes: ['Причины НП', 'Анализ причин НП', 'Несоответствующая продукция по кодам причин']
+  causes: ['Причины НП', 'Анализ причин НП', 'Несоответствующая продукция по кодам причин'],
+  acts: ['Акты НП', 'Решения по актам НП', 'Реестр актов и история согласования'],
+  actions: ['Корректирующие действия', 'Корректирующие действия', 'Причины отклонений, мероприятия и сроки'],
+  repeat: ['Повторяемость', 'Повторяемость несоответствий', 'Коды причин и дефектов, операции и назначения'],
+  operations: ['Операции и участки', 'НП по операциям и участкам', 'Количество несоответствующей продукции в производственных разрезах'],
+  tools: ['Справочники и журнал', 'Справочники и журнал изменений', 'Коды причин и дефектов, действия операторов и резервное копирование']
 };
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
@@ -56,6 +62,7 @@ let wideColumns = false;
 let exportRows = [];
 let toastTimer;
 let trendMode = 'results';
+let reportMode = '';
 let sort = [1, -1];
 
 function notify(message, error = false) {
@@ -68,12 +75,21 @@ function notify(message, error = false) {
 }
 
 async function request(path, options) {
+  if (options?.method === 'POST') {
+    const operator = new TextEncoder().encode($('#operator').value.trim().slice(0,120));
+    const header = [...operator].map(value=>value.toString(16).padStart(2,'0')).join('');
+    options = {...options,headers:{...options.headers,'X-Journal-Operator':header}};
+  }
   const response = await fetch('/api/' + path, options);
   if (!response.ok) {
     const details = await response.json().catch(() => ({}));
     throw new Error(details.error || 'Ошибка соединения с журналом');
   }
   return response;
+}
+
+function postJSON(path, body) {
+  return request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 }
 
 async function refresh() {
@@ -85,7 +101,8 @@ async function refresh() {
     defects: codes(values.slice(32,43))
   }));
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
-  render();
+  if (section==='tools') await refreshAudit();
+  else render();
 }
 
 function codes(values) {
@@ -101,6 +118,9 @@ function route() {
   if (next !== 'journal') delete filters.q;
   section = Object.hasOwn(sections, next) ? next : 'overview';
   selectedCode = '';
+  reportMode = '';
+  reportChoice = '';
+  if (section==='tools') refreshAudit();
   page = 1;
   sort = [1,-1];
   render();
@@ -337,22 +357,25 @@ function render() {
   const dates = rows.map(row=>row.values[1]).sort();
   const count = fmt(items.length);
   $('#crumb').textContent = name;
+  const glyphs = {desk:'home',acts:'journal',actions:'check',repeat:'clock',operations:'box',tools:'database'};
   $('#nav').innerHTML = '<div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>' +
-    ['overview','journal','defects','causes'].map(key =>
-      (key==='defects' ? '<div class="nav-caption report-nav">АНАЛИТИКА НП</div>' : '') + '<a href="#' + key +
-      '" class="' + (key===section?'active':'') + '"' + (key===section?' aria-current="page"':'') + '>' + icon(key) +
+    ['desk','overview','journal','defects','causes','acts','actions','repeat','operations','tools'].map(key =>
+      (key==='defects' ? '<div class="nav-caption report-nav">АНАЛИТИКА НП</div>' :
+        key==='tools' ? '<div class="nav-caption report-nav">ДАННЫЕ</div>' : '') + '<a href="#' + key +
+      '" class="' + (key===section?'active':'') + '"' + (key===section?' aria-current="page"':'') + '>' + icon(glyphs[key] || key) +
       '<span>' + sections[key][0] + '</span></a>').join('');
+  const report = {desk:deskReport,acts:actReport,actions:actionsReport,repeat:repeatReport,operations:operationReport,tools:toolsReport}[section];
   $('#main').innerHTML = '<div class="page-heading"><div><h1>' + title + '</h1><p>' + description + '</p></div>' +
     '<div class="period-label">' + icon('calendar') + '<span>' + day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div></div>' +
-    filterPanel() + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
+    (section==='tools' ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
       '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' + escape(filters.q || '') +
-      '"></label><span>Найдено: ' + count + '</span></div>' : '') + metrics(stats) +
-    (section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) :
+      '"></label><span>Найдено: ' + count + '</span></div>' : '') + (['tools','acts','actions'].includes(section) ? '' : metrics(stats)) +
+    (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) :
       analysis ? codeReport(items,stats) + recordTable(items.filter(row=>number(row.values[20])>0 && (!selectedCode || row[section].includes(selectedCode))),true) :
         recordTable(items,false)) +
-    '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
+    (section==='tools' ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
-    '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>';
+    '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
 }
 
 function editRecord(id) {
@@ -360,11 +383,12 @@ function editRecord(id) {
   const values = row ? row.values : Array(62).fill('');
   const dialog = $('#dialog');
   const essentials = [0,1,2,3,4,5,9,10,11,12,13,14,17,18,19,20,43,44,46,47,48,49];
+  const corrective = Array.from({length:8},(_,i)=>54+i);
   const optional = Array.from({length:54},(_,i)=>i).filter(i=>!essentials.includes(i) && (i<21 || i>42));
   const field = i => {
     const label = escape(data.headers[i]);
     const value = escape(values[i]);
-    const type = i===1 ? 'date' : numeric.has(i) ? 'number' : 'text';
+    const type = i===1 || i===58 ? 'date' : numeric.has(i) ? 'number' : 'text';
     const choices = i===43 ? ['Соответствует','Несоответствует'] : i===47 ? ['Допустить','Доработать','Брак','На согласовании','Решение факультативно'] : [];
     if (choices.length) {
       const options = [...new Set([...choices,...(values[i] ? [values[i]] : [])])];
@@ -372,7 +396,7 @@ function editRecord(id) {
         options.map(v=>'<option' + (v===values[i]?' selected':'') + '>' + escape(v) + '</option>').join('') + '</select></label>';
     }
     const suggestions = filterFields.some(([key])=>key===i) ? [...new Set(rows.map(({values:v})=>String(v[i])).filter(Boolean))] : [];
-    return '<label>' + label + (i===45 || i===50 ? '<textarea name="f' + i + '">' + value + '</textarea>' :
+    return '<label>' + label + ([45,50,54,55,56,59].includes(i) ? '<textarea name="f' + i + '">' + value + '</textarea>' :
       '<input name="f' + i + '" type="' + type + '" value="' + value + '"' + (i===1 || i===2 ? ' required' : '') +
       (numeric.has(i) ? ' min="0" step="' + (i>=51 ? 'any' : '1') + '"' : '') + (suggestions.length ? ' list="options-' + i + '"' : '') + '>' +
       (suggestions.length ? '<datalist id="options-' + i + '">' + suggestions.map(v=>'<option value="' + escape(v) + '">').join('') + '</datalist>' : '')) + '</label>';
@@ -387,7 +411,9 @@ function editRecord(id) {
     '</h2><p>Поля с датой и наименованием обязательны</p></div><button type="button" class="icon-button" aria-label="Закрыть">' +
     icon('close') + '</button></div><div class="dialog-body"><div class="form-grid">' + essentials.map(field).join('') +
     codeFields('Код причины НП',21) + codeFields('Код дефекта НП',32) + '</div><details class="form-details"><summary>Дополнительные поля журнала</summary>' +
-    '<div class="form-grid">' + optional.map(field).join('') + '</div></details><div class="form-error" role="alert"></div></div>' +
+    '<div class="form-grid">' + optional.map(field).join('') + '</div></details><details class="form-details"' + (section==='actions' ? ' open' : '') +
+    '><summary>Корректирующие действия</summary><div class="form-grid">' + corrective.map(field).join('') +
+    '</div></details><div class="form-error" role="alert"></div></div>' +
     '<div class="dialog-foot"><button type="button" class="button secondary cancel">Отмена</button><button class="button primary">Сохранить</button></div></form>';
   dialog.querySelector('.icon-button').onclick = dialog.querySelector('.cancel').onclick = () => dialog.close();
   dialog.querySelector('form').onsubmit = async event => {
@@ -397,7 +423,7 @@ function editRecord(id) {
     const save = form.querySelector('button[type="submit"], .dialog-foot .primary');
     const fields = new FormData(form);
     const updated = [...values];
-    for (const i of [...essentials,...optional]) {
+    for (const i of [...essentials,...optional,...corrective]) {
       const value = String(fields.get('f'+i)).trim();
       updated[i] = numeric.has(i) && value ? Number(value) : value;
     }
@@ -412,7 +438,7 @@ function editRecord(id) {
     if (!row && !updated[0]) updated[0] = Math.max(0,...rows.map(item=>number(item.values[0]))) + 1;
     save.disabled = true;
     try {
-      await request('records' + (row ? '/' + row.id : ''), {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(updated)});
+      await postJSON('records' + (row ? '/' + row.id : ''),updated);
       dialog.close();
       await refresh();
       notify('Запись сохранена');
@@ -441,29 +467,48 @@ $('#main').addEventListener('change', event => {
     filters[key] = target.value;
     page = 1;
     selectedCode = '';
+    reportChoice = '';
     render();
   }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
 $('#main').addEventListener('input', event => {
-  if (event.target.id !== 'search') return;
-  const {value,selectionStart,selectionEnd} = event.target;
-  filters.q = value;
+  const {id,value,selectionStart,selectionEnd} = event.target;
+  if (id==='code-search') codeSearch = value;
+  else if (id==='search') filters.q = value;
+  else return;
   page = 1;
   render();
-  const search = $('#search');
+  const search = document.getElementById(id);
   search.focus();
   if (selectionStart !== null) search.setSelectionRange(selectionStart,selectionEnd);
 });
 $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
   if (!control) return;
-  const {action,edit,code,product,sort:column} = control.dataset;
+  const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
+  if (stage !== undefined) { editStage(stage); return; }
+  if (dict !== undefined) { editDictionary(dict); return; }
+  if (mode !== undefined) {
+    if (section==='tools') codeGroup = Number(mode);
+    else reportMode = mode;
+    reportChoice = '';
+    page = 1;
+    render();
+    return;
+  }
+  if (choice !== undefined) {
+    reportChoice = reportChoice === choice ? '' : choice;
+    page = 1;
+    render();
+    if (reportChoice) $('.report-selection')?.scrollIntoView({block:'start'});
+    return;
+  }
   if (edit) { editRecord(Number(edit)); return; }
   if (action==='export') { exportSelection(); return; }
   if (action==='filters') expanded = !expanded;
-  if (action==='reset') { filters={}; selectedCode=''; page=1; }
+  if (action==='reset') { filters={}; selectedCode=''; reportChoice=''; page=1; }
   if (action==='columns') wideColumns = !wideColumns;
   if (action==='clear-code') { selectedCode=''; page=1; }
   if (action==='next') page++;
@@ -488,10 +533,12 @@ $('#file').onchange = async () => {
   try {
     const reply = await (await request('import',{method:'POST',body:file})).json();
     await refresh();
-    notify('Добавлено записей: ' + fmt(reply.records));
+    notify('Добавлено записей: ' + fmt(reply.records) + (reply.stages ? ' · этапов PDM: ' + fmt(reply.stages) : ''));
   } catch (issue) { notify(issue.message,true); }
   finally { $('#import').disabled=false; $('#file').value=''; }
 };
+$('#operator').value = localStorage.getItem('journal-operator') || '';
+$('#operator').onchange = event=>localStorage.setItem('journal-operator',event.target.value.trim());
 document.querySelectorAll('[data-icon]').forEach(node=>{node.innerHTML=icon(node.dataset.icon);});
 window.addEventListener('hashchange',route);
 route();

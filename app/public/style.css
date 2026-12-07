@@ -193,3 +193,22 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 30
   .plot { gap: 1px; }
   .bar-slot small { font-size: 8px; }
 }
+.sidebar { overflow-y: auto; }
+.sidebar nav a { min-height: 36px; margin-block: 2px; }
+.sidebar .report-nav { margin-top: 20px; }
+.sidebar-foot { margin-top: auto; }
+.operator { width: 145px; min-height: 37px; }
+.report-switch { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+.report-selection { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 12px; color: #294d83; font-size: 13px; font-weight: 750; }
+.report-ranks { display: grid; gap: 6px; margin-top: 14px; max-height: 368px; overflow-y: auto; }
+.report-rank { display: grid; grid-template-columns: minmax(75px,170px) minmax(0,1fr) 40px; align-items: center; gap: 10px; font-size: 11px; }
+.report-rank .text-button { min-width: 0; justify-content: start; }
+.rank-label { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.report-rank b { text-align: right; }
+.report-scroll { max-height: 370px; }
+.report-scroll td { min-width: 60px; max-width: 285px; overflow-wrap: anywhere; }
+#code-search { max-width: 350px; margin-top: 12px; }
+@media (max-width: 800px) {
+  .sidebar { overflow-y: visible; }
+  .sidebar nav a { margin: 0; }
+}

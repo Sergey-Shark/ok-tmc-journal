@@ -7,11 +7,14 @@ import json
 import re
 import sqlite3
 import sys
+import tempfile
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import openpyxl
+
+DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 
 ROOT = Path(__file__).resolve().parent
 DB = Path(os.environ.get('JOURNAL_DB', ROOT / 'journal.sqlite3'))
@@ -90,14 +93,14 @@ def encode(data):
     return json.dumps(data, ensure_ascii=False)
 
 
-def import_file(source):
+def import_file(source, actor=None):
     headers, dictionaries, records, stages = workbook(source)
     with database() as connection:
         connection.execute('BEGIN IMMEDIATE')
         for key, value in [('headers', headers), *dictionaries.items()]:
             previous = connection.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()
             if isinstance(value, dict) and previous:
-                value = {**json.loads(previous[0]), **value}
+                value = {**value, **json.loads(previous[0])}
             connection.execute('INSERT OR REPLACE INTO meta VALUES (?,?)', (key, encode(value)))
         added = []
         for table, rows in [('records', records), ('stages', stages)]:
@@ -111,6 +114,8 @@ def import_file(source):
                     new.append((payload,))
             connection.executemany(f'INSERT INTO {table}(data) VALUES (?)', new)
             added.append(len(new))
+        if actor is not None:
+            log_action(connection, actor, 'Импорт Excel', f'Записей: {added[0]}, этапов: {added[1]}')
     return {'records': added[0], 'stages': added[1]}
 
 
@@ -155,6 +160,11 @@ def excel_cell(sheet, value):
     return cell
 
 
+def log_action(connection, actor, action, target):
+    connection.execute('INSERT INTO audit(actor,action,target) VALUES (?,?,?)',
+                       (actor or '—', action, str(target)))
+
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, body, content_type, status=200, filename=None):
         self.send_response(status)
@@ -172,9 +182,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                  '/style.css': ('style.css', 'text/css')}
+                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript')}
         if self.path == '/api/data':
             self.json(load())
+        elif self.path == '/api/audit':
+            with database() as connection:
+                rows = connection.execute('SELECT at, actor, action, target FROM audit ORDER BY id DESC LIMIT 200').fetchall()
+            self.json(rows)
+        elif self.path == '/api/backup':
+            with tempfile.TemporaryDirectory() as directory:
+                backup = Path(directory) / 'journal.sqlite3'
+                with sqlite3.connect(backup) as target, database() as source:
+                    source.backup(target)
+                self.send(backup.read_bytes(), 'application/octet-stream', filename='journal-ok.sqlite3')
         elif self.path in static:
             name, mime = static[self.path]
             self.send((ROOT / 'public' / name).read_bytes(), mime + '; charset=utf-8')
@@ -192,9 +212,29 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get('Content-Length', '0'))
             if not 0 <= size <= 32 * 1024 * 1024:
                 raise ValueError('Максимальный размер файла — 32 МБ')
+            if self.headers.get('Sec-Fetch-Site') == 'cross-site':
+                self.json({'error': 'Запрос должен исходить из приложения журнала'}, 403)
+                return
             raw = self.rfile.read(size)
+            actor = bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
             if self.path == '/api/import' and self.command == 'POST':
-                self.json(import_file(io.BytesIO(raw)))
+                self.json(import_file(io.BytesIO(raw), actor))
+                return
+            if self.path == '/api/dictionary' and self.command == 'POST':
+                group, code, description = json.loads(raw)
+                code, description = code.strip().upper(), description.strip()
+                if group not in DICTIONARIES or not re.fullmatch(r'[ДП]\d+[А-ЯЁA-Z]*', code) or not description:
+                    raise ValueError('Укажите код и описание из выбранного справочника')
+                if code[0] != ('Д' if group == DICTIONARIES[0] else 'П'):
+                    raise ValueError('Код должен соответствовать типу справочника')
+                with database() as connection:
+                    connection.execute('BEGIN IMMEDIATE')
+                    stored = connection.execute('SELECT value FROM meta WHERE key=?', (group,)).fetchone()
+                    entries = json.loads(stored[0]) if stored else {}
+                    entries[code] = description
+                    connection.execute('INSERT OR REPLACE INTO meta VALUES (?,?)', (group, encode(entries)))
+                    log_action(connection, actor, 'Изменение справочника', code)
+                self.json({'ok': True})
                 return
             if self.path == '/api/export' and self.command == 'POST':
                 self.send(export(json.loads(raw)), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', filename='journal-ok.xlsx')
@@ -223,6 +263,9 @@ class Handler(BaseHTTPRequestHandler):
                 if not result.rowcount:
                     self.json({'error': 'Запись не найдена'}, 404)
                     return
+                label = 'Запись ОК' if table == 'records' else 'Этап PDM'
+                action = 'Удаление' if self.command == 'DELETE' else 'Изменение' if id_ else 'Создание'
+                log_action(connection, actor, action, f'{label} № {id_ or result.lastrowid}')
             self.json({'ok': True})
         except (ValueError, KeyError, TypeError, IndexError, ParseError, EOFError, zipfile.BadZipFile, openpyxl.utils.exceptions.InvalidFileException) as error:
             self.json({'error': str(error)}, 400)
@@ -231,6 +274,10 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == '__main__':
     with database() as connection:
         connection.executescript('''
+            CREATE TABLE IF NOT EXISTS audit(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
