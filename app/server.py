@@ -23,6 +23,7 @@ DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 ROOT = Path(__file__).resolve().parent
 VERSION_FILE = ROOT.parent / 'version.json'
 VERSION = json.loads(VERSION_FILE.read_text(encoding='utf-8')) if VERSION_FILE.is_file() else {}
+APP_VERSION = VERSION.get('release_version', VERSION.get('version'))
 DB = Path(os.environ.get('JOURNAL_DB', ROOT / 'journal.sqlite3'))
 EXTRA = ['Причина отклонения', 'Технологические корректирующие действия',
          'Конструкторские корректирующие действия', 'Ответственный', 'Срок',
@@ -247,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error':'Войдите под своей учётной записью'},401)
             return
         if self.path == '/api/data':
-            self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+            self.json({**load(), 'version': APP_VERSION, 'review': os.environ.get('JOURNAL_REVIEW'),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:

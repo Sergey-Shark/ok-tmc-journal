@@ -6,7 +6,7 @@ import threading
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from server import DB, Handler, VERSION, initialize
+from server import APP_VERSION, DB, Handler, initialize
 
 TITLE = 'Журнал операционного контроля ТМЦ'
 
@@ -37,7 +37,7 @@ def run_window(source_path=None):
 
     def open_window(url):
         webview.settings['ALLOW_DOWNLOADS'] = True
-        title = TITLE + (' · ' + VERSION['version'] if VERSION.get('version') else '')
+        title = TITLE + (' · ' + APP_VERSION if APP_VERSION else '')
         if os.environ.get('JOURNAL_DEMO'):
             title += ' · БАЗА С ПРИМЕРАМИ'
         elif os.environ.get('JOURNAL_REVIEW'):

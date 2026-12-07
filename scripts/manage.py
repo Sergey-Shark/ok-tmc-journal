@@ -49,10 +49,17 @@ def write_json(path, value):
 
 
 def program_version(folder):
-    version = read_json(folder / 'version.json')
-    if not re.fullmatch(r'\d+\.\d+\.\d+', version.get('version', '')) or not version.get('notes'):
-        raise RuntimeError('В version.json нужны номер X.Y.Z и описание версии.')
-    return version
+    metadata = read_json(folder / 'version.json')
+    legacy = metadata.get('version', '')
+    version = metadata.get('release_version', legacy.removesuffix('.0') if legacy.count('.') == 2 else legacy)
+    if not re.fullmatch(r'(?:0|[1-9]\d*)\.(?:[0-9]|10)', version) or not metadata.get('notes'):
+        raise RuntimeError('В version.json нужны номер выпуска вида 0.3 и описание версии.')
+    return {**metadata, 'version': version}
+
+
+def next_version(version):
+    major, minor = map(int, version.split('.'))
+    return f'{major + 1}.0' if minor == 10 else f'{major}.{minor + 1}'
 
 
 def copy_database(source, destination):
@@ -299,7 +306,7 @@ class Maintenance:
         run([str(self.python(folder, desktop=False)), str(folder / 'scripts' / 'smoke_test.py')], cwd=folder)
         tags = run(['git', 'ls-remote', '--tags', REMOTE, f'refs/tags/{tag}'], capture=True)
         if tags:
-            raise RuntimeError(f'Тег {tag} уже существует. Поднимите номер в новой проверенной правке.')
+            raise RuntimeError(f'Тег {tag} уже существует. Следующий номер для новой правки: {next_version(version["version"])}.')
         if input(f'Выпустить {tag} из main ({sha[:12]})? Введите ДА: ').strip().casefold() != 'да':
             print('Выпуск отменён.')
             return

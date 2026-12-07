@@ -43,7 +43,7 @@ class JournalSmokeTest(unittest.TestCase):
                     with urlopen(base + '/api/data', timeout=5) as response:
                         payload = json.load(response)
                     self.assertEqual(len(payload['records']), 1)
-                    self.assertEqual(payload.get('version'), getattr(server, 'VERSION', {}).get('version'))
+                    self.assertEqual(payload.get('version'), getattr(server, 'APP_VERSION', None))
                     id_, *record = payload['records'][0]
                     record[2] = 'Проверено повторно'
                     request = Request(f'{base}/api/records/{id_}', data=json.dumps(record).encode())
