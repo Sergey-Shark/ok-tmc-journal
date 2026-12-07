@@ -18,7 +18,8 @@ REPO = 'Sergey-Shark/ok-tmc-journal'
 REMOTE = f'https://github.com/{REPO}.git'
 MAIN = 'refs/remotes/origin/main'
 BRANCHES = 'refs/remotes/origin/codex/'
-PROGRAM_FILES = {'app/desktop.py', 'app/server.py', 'app/run.bat',
+FORM_TEMPLATES = {'app/forms/inspection-card.xlsx','app/forms/nonconformity-act.xlsx'}
+PROGRAM_FILES = FORM_TEMPLATES | {'app/workflow.py','app/forms/journal-headers.json','app/public/workflow.js','app/desktop.py', 'app/server.py', 'app/run.bat',
                  'app/public/index.html', 'app/public/app.js', 'app/public/reports.js',
                  'app/public/style.css', 'requirements.txt', 'requirements-desktop.txt',
                  'version.json', 'scripts/manage.py', 'scripts/smoke_test.py', 'scripts/maintenance.bat'}
@@ -100,7 +101,7 @@ class Maintenance:
             missing = PROGRAM_FILES - names
             if missing:
                 raise RuntimeError('В выбранном коммите отсутствуют файлы: ' + ', '.join(sorted(missing)))
-            if any(Path(name).suffix.lower() in {'.xlsx', '.xlsm', '.sqlite', '.sqlite3', '.db'} for name in names):
+            if any(name not in FORM_TEMPLATES and Path(name).suffix.lower() in {'.xlsx', '.xlsm', '.sqlite', '.sqlite3', '.db'} for name in names):
                 raise RuntimeError('В архив программы попали файлы данных.')
 
     def snapshot(self, sha):
@@ -174,7 +175,10 @@ class Maintenance:
             db = Path(temp) / 'journal.sqlite3'
             copy_database(self.db, db)
             print(f'Версия {program_version(folder)["version"]}, коммит {sha[:12]}. Открываю копию журнала.', flush=True)
-            self.start_window(folder, self.python(folder), db, review=sha[:12])
+            executable = self.python(folder)
+            env = {**os.environ,'JOURNAL_DB':str(db),'JOURNAL_REVIEW':sha[:12],'PYTHONUTF8':'1'}
+            run([str(executable),str(folder/'app'/'server.py'),'--review-accounts'],cwd=folder,env=env)
+            self.start_window(folder, executable, db, review=sha[:12])
         if input('Проверку завершили? Введите ДА, чтобы записать результат: ').strip().casefold() == 'да':
             write_json(self.checked, checked)
             print('Коммит отмечен как проверенный. Для слияния запустите «Принять правки».')

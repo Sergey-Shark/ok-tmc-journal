@@ -214,3 +214,14 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 30
 }
 .app-version { color: #536882; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .app-version.review-mode { color: #805509; background: #fff3d9; padding: 6px 8px; border-radius: 6px; }
+[hidden] { display: none !important; }
+.login-card { margin: 6vh auto; max-width: 470px; padding: 26px; }
+.login-card form { display: grid; gap: 12px; margin-top: 20px; }
+.login-card form button { justify-self: start; }
+.task-fields { display: grid; grid-template-columns: repeat(auto-fit,minmax(175px,1fr)); gap: 10px 18px; }
+.task-fields dt { color: var(--muted); font-size: 11px; }
+.task-fields dd { margin: 4px 0 0; overflow-wrap: anywhere; font-size: 13px; }
+.card-result { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; font-size: 13px; }
+.card-note { margin: 8px 0; white-space: pre-wrap; font-size: 12px; }
+.measurement-line { margin: 12px 0; border: 1px solid var(--border); border-radius: 7px; color: #405470; }
+#session-name { font-size: 12px; color: var(--muted); }

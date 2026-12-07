@@ -1,28 +1,26 @@
 """Run the operational journal in its own application window."""
+import json
 import os
 import sys
 import threading
 from http.server import ThreadingHTTPServer
-from pathlib import Path
+from urllib.parse import urlsplit
 
-from server import Handler, VERSION, initialize
+from server import DB, Handler, VERSION, initialize
 
 TITLE = 'Журнал операционного контроля ТМЦ'
 
 
-def choose_workbook():
-    from tkinter import Tk, filedialog
-
-    root = Tk()
-    root.withdraw()
-    try:
-        return filedialog.askopenfilename(
-            parent=root,
-            title='Выберите исходную книгу «Журнал ОК ТМЦ»',
-            filetypes=[('Книга Excel', '*.xlsx')],
-        )
-    finally:
-        root.destroy()
+def workplace_url():
+    config = DB.resolve().with_name('workplace.json')
+    if not config.is_file():
+        return ''
+    data = json.loads(config.read_text(encoding='utf-8-sig'))
+    address = str(data.get('server','')).strip()
+    url = urlsplit(address)
+    if url.scheme not in ('http','https') or not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise ValueError('Укажите адрес сервера http:// или https:// в workplace.json')
+    return address
 
 
 def show_error(message):
@@ -37,24 +35,25 @@ def show_error(message):
 def run_window(source_path=None):
     import webview
 
-    if not initialize(source_path):
-        workbook = choose_workbook()
-        if not workbook:
-            return
-        initialize(Path(workbook))
+    def open_window(url):
+        webview.settings['ALLOW_DOWNLOADS'] = True
+        title = TITLE + (' · ' + VERSION['version'] if VERSION.get('version') else '')
+        if os.environ.get('JOURNAL_REVIEW'):
+            title += ' · ПРОВЕРКА ПРАВОК · ' + os.environ['JOURNAL_REVIEW']
+        webview.create_window(title,url,width=1440,height=920,min_size=(760,550))
+        webview.start(gui='edgechromium' if sys.platform=='win32' else None)
 
-    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as http:
-        host, port = http.server_address
-        worker = threading.Thread(target=http.serve_forever, daemon=True)
+    address = '' if os.environ.get('JOURNAL_REVIEW') else workplace_url()
+    if address:
+        open_window(address)
+        return
+    initialize(source_path)
+    with ThreadingHTTPServer(('127.0.0.1',0),Handler) as http:
+        host,port = http.server_address
+        worker = threading.Thread(target=http.serve_forever,daemon=True)
         worker.start()
         try:
-            webview.settings['ALLOW_DOWNLOADS'] = True
-            title = TITLE + (' · ' + VERSION['version'] if VERSION.get('version') else '')
-            if os.environ.get('JOURNAL_REVIEW'):
-                title += ' · ПРОВЕРКА ПРАВОК · ' + os.environ['JOURNAL_REVIEW']
-            webview.create_window(title, f'http://{host}:{port}/', width=1440,
-                                  height=920, min_size=(760, 550))
-            webview.start(gui='edgechromium' if sys.platform == 'win32' else None)
+            open_window(f'http://{host}:{port}/')
         finally:
             http.shutdown()
             worker.join()

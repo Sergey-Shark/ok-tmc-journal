@@ -5,6 +5,7 @@ from xml.etree.ElementTree import ParseError
 import io
 import json
 import re
+import secrets
 import sqlite3
 import sys
 import tempfile
@@ -13,6 +14,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import openpyxl
+
+import workflow
 
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 
@@ -114,6 +117,7 @@ def production_remarks(sheet):
 
 def database():
     connection = sqlite3.connect(DB)
+    connection.execute("PRAGMA foreign_keys=ON")
     return connection
 
 
@@ -162,6 +166,7 @@ def import_file(source, actor=None):
 def load():
     with database() as connection:
         payload = {k: json.loads(v) for k, v in connection.execute('SELECT key,value FROM meta')}
+        payload['production_remarks'] = payload.get('production_remarks', []) + workflow.native_remarks(connection)
         for table in ('records', 'stages'):
             payload[table] = [[i, *json.loads(v)] for i, v in connection.execute(f'SELECT id,data FROM {table} ORDER BY id')]
     return payload
@@ -206,7 +211,7 @@ def log_action(connection, actor, action, target):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send(self, body, content_type, status=200, filename=None):
+    def send(self, body, content_type, status=200, filename=None, cookie=None):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(body)))
@@ -214,22 +219,61 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         if filename:
             self.send_header('Content-Disposition', f'attachment; filename="{filename}"')
+        if cookie is not None:
+            self.send_header('Set-Cookie', cookie)
         self.end_headers()
         self.wfile.write(body)
 
-    def json(self, body, status=200):
-        self.send(encode(body).encode(), 'application/json; charset=utf-8', status)
+    def json(self, body, status=200, cookie=None):
+        self.send(encode(body).encode(), 'application/json; charset=utf-8', status, cookie=cookie)
+
+    def identity(self):
+        with database() as connection:
+            return workflow.enabled(connection), workflow.signed_in(connection, self.headers.get('Cookie',''))
+
+    def cookie(self, value, lifetime):
+        secure = '; Secure' if self.headers.get('X-Forwarded-Proto') == 'https' else ''
+        return f'ok_session={value}; Path=/; Max-Age={lifetime}; HttpOnly; SameSite=Strict{secure}'
 
     def do_GET(self):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript')}
+                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript')}
+        shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
+        if self.path == '/api/session':
+            self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
+            return
+        if shared and not user:
+            self.json({'error':'Войдите под своей учётной записью'},401)
+            return
         if self.path == '/api/data':
-            self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW')})
+            self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+                       'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
+        elif self.path.startswith('/api/workflow'):
+            try:
+                with database() as connection:
+                    data = workflow.list_tasks(connection,user)
+                    if self.path == '/api/workflow':
+                        self.json(data)
+                        return
+                    match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.xlsx',self.path)
+                    if not match:
+                        raise workflow.WorkflowError('Документ не найден',404)
+                    task = next((item for item in data['tasks'] if item['id']==int(match[1])),None)
+                    if task is None:
+                        raise workflow.WorkflowError('Задание не найдено',404)
+                    self.send(workflow.workbook_document(task,match[2],load()),
+                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                              filename=f'{match[2]}-OK-{task["id"]}.xlsx')
+            except workflow.WorkflowError as error:
+                self.json({'error':str(error)},error.status)
         elif self.path == '/api/audit':
             with database() as connection:
                 rows = connection.execute('SELECT at, actor, action, target FROM audit ORDER BY id DESC LIMIT 200').fetchall()
             self.json(rows)
         elif self.path == '/api/backup':
+            if shared and user[2]!='admin':
+                self.json({'error':'Резервная копия доступна администратору'},403)
+                return
             with tempfile.TemporaryDirectory() as directory:
                 backup = Path(directory) / 'journal.sqlite3'
                 with sqlite3.connect(backup) as target, database() as source:
@@ -256,11 +300,37 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({'error': 'Запрос должен исходить из приложения журнала'}, 403)
                 return
             raw = self.rfile.read(size)
-            actor = bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
+            if self.path in ('/api/login','/api/logout') and self.command=='POST':
+                with database() as connection:
+                    if self.path=='/api/login':
+                        token, error, status = workflow.authenticate(connection,json.loads(raw))
+                        payload = {'error':error} if error else {'ok':True}
+                        cookie = self.cookie(token,43200) if token else None
+                    else:
+                        workflow.logout(connection,self.headers.get('Cookie',''))
+                        payload,status,cookie = {'ok':True},200,self.cookie('',0)
+                self.json(payload,status,cookie)
+                return
+            shared, user = self.identity()
+            if shared and not user:
+                raise workflow.WorkflowError('Войдите под своей учётной записью',401)
+            actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
+            if self.path.startswith('/api/workflow/') and self.command=='POST':
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:card|act|measure|measure-result|recheck|approve))',self.path)
+                if route is None:
+                    raise workflow.WorkflowError('Действие не найдено',404)
+                action = route[1].split('/')
+                with database() as connection:
+                    result = workflow.mutate(connection,user,action[-1],int(action[0]) if len(action)>1 else None,json.loads(raw))
+                self.json(result)
+                return
             if self.path == '/api/import' and self.command == 'POST':
+                if shared:
+                    raise workflow.WorkflowError('В общей базе сотрудники оформляют документы в программе',403)
                 self.json(import_file(io.BytesIO(raw), actor))
                 return
             if self.path == '/api/dictionary' and self.command == 'POST':
+                if shared: workflow.authorize(user,('engineer','head'))
                 group, code, description = json.loads(raw)
                 code, description = code.strip().upper(), description.strip()
                 if group not in DICTIONARIES or not re.fullmatch(r'[ДП]\d+[А-ЯЁA-Z]*', code) or not description:
@@ -284,7 +354,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.json({'error': 'Страница не найдена'}, 404)
                 return
             table, id_ = match.groups()
+            if shared and table=='records':
+                raise workflow.WorkflowError('Запись журнала создаётся из оформленной карты контроля',403)
+            if shared and table=='stages':
+                workflow.authorize(user,('engineer','head'))
             with database() as connection:
+                if table=='records' and id_ and connection.execute('SELECT 1 FROM control_cards WHERE entry=?',(id_,)).fetchone():
+                    raise workflow.WorkflowError('Запись связана с оформленной картой контроля',409)
                 if self.command == 'DELETE':
                     result = connection.execute(f'DELETE FROM {table} WHERE id=?', (id_,))
                 else:
@@ -307,6 +383,8 @@ class Handler(BaseHTTPRequestHandler):
                 action = 'Удаление' if self.command == 'DELETE' else 'Изменение' if id_ else 'Создание'
                 log_action(connection, actor, action, f'{label} № {id_ or result.lastrowid}')
             self.json({'ok': True})
+        except workflow.WorkflowError as error:
+            self.json({'error':str(error)},error.status)
         except (ValueError, KeyError, TypeError, IndexError, ParseError, EOFError, zipfile.BadZipFile, openpyxl.utils.exceptions.InvalidFileException) as error:
             self.json({'error': str(error)}, 400)
 
@@ -323,17 +401,53 @@ def initialize(source_path=None):
             CREATE TABLE IF NOT EXISTS records(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
         ''')
+        connection.executescript(workflow.SCHEMA)
         initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
     if not initialized:
-        if not source_path:
-            return False
-        with open(source_path, 'rb') as source:
-            print(import_file(source), flush=True)
+        if source_path:
+            with open(source_path,'rb') as source:
+                print(import_file(source),flush=True)
+        else:
+            headers = json.loads((workflow.FORMS/'journal-headers.json').read_text(encoding='utf-8'))
+            with database() as connection:
+                connection.execute("INSERT OR IGNORE INTO meta VALUES ('headers',?)",(encode(headers+EXTRA),))
     return True
 
 
 if __name__ == '__main__':
-    if not initialize(sys.argv[1] if len(sys.argv) > 1 else None):
-        raise SystemExit('Передайте путь к исходному Excel при первом запуске.')
-    with ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('JOURNAL_PORT', '3000'))), Handler) as http:
-        http.serve_forever()
+    if sys.argv[1:]==['--review-accounts']:
+        if not (os.environ.get('JOURNAL_REVIEW') and DB.resolve().parent.name.startswith('review-')):
+            raise SystemExit('Пробные сотрудники создаются только в папке временной базы проверки.')
+        initialize()
+        with database() as connection:
+            if workflow.enabled(connection):
+                print('В проверке доступны учётные записи из копии рабочей базы.')
+            else:
+                password = secrets.token_urlsafe(16)
+                for role,label in workflow.ROLES.items():
+                    workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
+                print('Пробные логины: ' + ', '.join('review-'+role for role in workflow.ROLES))
+                print('Пароль пробных сотрудников: '+password)
+    elif len(sys.argv)>1 and sys.argv[1]=='--add-user':
+        import argparse
+        import getpass
+
+        parser = argparse.ArgumentParser(description='Создание учётной записи в общей базе')
+        parser.add_argument('--add-user', metavar='LOGIN', required=True)
+        parser.add_argument('--name', required=True)
+        parser.add_argument('--role', choices=workflow.ROLES, required=True)
+        args = parser.parse_args()
+        password = getpass.getpass('Пароль: ')
+        if password != getpass.getpass('Повторите пароль: '):
+            raise SystemExit('Пароли не совпадают')
+        initialize()
+        try:
+            with database() as connection:
+                workflow.create_user(connection,args.add_user.lower(),args.name,args.role,password)
+        except (workflow.WorkflowError,sqlite3.IntegrityError) as error:
+            raise SystemExit(str(error)) from error
+        print('Учётная запись создана')
+    else:
+        initialize(sys.argv[1] if len(sys.argv)>1 else None)
+        with ThreadingHTTPServer(('0.0.0.0',int(os.environ.get('JOURNAL_PORT','3000'))),Handler) as http:
+            http.serve_forever()

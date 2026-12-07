@@ -7,7 +7,7 @@ if exist ".updates\active.json" (
     call "%~dp0..\scripts\maintenance.bat" launch
     exit /b
 )
-for %%F in (requirements-desktop.txt requirements.txt app\desktop.py app\server.py app\public\index.html app\public\app.js app\public\reports.js app\public\style.css) do (
+for %%F in (requirements-desktop.txt requirements.txt app\desktop.py app\server.py app\workflow.py app\public\workflow.js app\forms\journal-headers.json app\forms\inspection-card.xlsx app\forms\nonconformity-act.xlsx app\workflow.py app\public\workflow.js app\forms\journal-headers.json app\forms\inspection-card.xlsx app\forms\nonconformity-act.xlsx app\public\index.html app\public\app.js app\public\reports.js app\public\style.css) do (
     if not exist "%%F" (
         echo Missing: "%CD%\%%F"
         echo Download the full repository ZIP, extract all files, and run app\run.bat from the extracted folder.

@@ -15,6 +15,7 @@ import openpyxl
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 import server
+import workflow
 
 
 class JournalSmokeTest(unittest.TestCase):
@@ -60,6 +61,44 @@ class JournalSmokeTest(unittest.TestCase):
                 finally:
                     http.shutdown()
                     worker.join()
+
+
+    def test_control_workflow_and_template_mapping(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'workflow.sqlite3'
+            server.initialize()
+            with server.database() as connection:
+                for login, name, role in [('planner','Постановщик','planner'),('inspector','Контролёр','inspector'),
+                                          ('head','Начальник','head')]:
+                    workflow.create_user(connection,login,name,role,'Test-only-password')
+
+            def action(user, operation, task, data):
+                with server.database() as connection:
+                    return workflow.mutate(connection,user,operation,task,data)
+
+            planner, inspector, head = (1,'Постановщик','planner'), (2,'Контролёр','inspector'), (3,'Начальник','head')
+            task = action(planner,'task',None,dict(product='Деталь',assignee=2,due='2026-12-10',quantity=3))['id']
+            card = dict(date='2026-12-07',checked=2,np=1,defects='Д1',description='Шероховатость',
+                        measurements=[dict(parameter='Ra',first_value='0,64')])
+            entry = action(inspector,'card',task,card)['entry']
+            number = action(inspector,'act',task,{})['number']
+            action(head,'approve',task,dict(decision='Допустить'))
+            with server.database() as connection:
+                item = workflow.list_tasks(connection,head)['tasks'][0]
+            record = next(row for row in server.load()['records'] if row[0]==entry)
+            self.assertEqual(record[45],number)
+            self.assertEqual(record[48],'Допустить')
+            for kind, address, value in [('card','F15','0,64'),('act','G4',number),('act','D89','Допустить')]:
+                book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(item,kind,{})),read_only=True)
+                try:
+                    self.assertEqual(book.active[address].value,value)
+                finally:
+                    book.close()
+            good = action(planner,'task',None,dict(product='Годная деталь',assignee=2,due='2026-12-10',quantity=3))['id']
+            action(inspector,'card',good,{**card,'np':0,'defects':'','description':''})
+            with self.assertRaises(workflow.WorkflowError) as outcome:
+                action(inspector,'act',good,{})
+            self.assertEqual(outcome.exception.status,409)
 
 
 if __name__ == '__main__':

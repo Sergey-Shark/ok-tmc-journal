@@ -25,6 +25,7 @@ function groupBy(items, key) {
 const npSum = items => items.reduce((sum,row) => sum + number(row.values[20]),0);
 function actNumber(value) {
   const name = String(value ?? '').trim().toUpperCase();
+  if (/^ОК-\d+\/\d{2}$/.test(name)) return name;
   const match = name.match(/(?:^|[^\d])(\d+)\s*[-–—/]\s*(20\d{2}|\d{2})(?!\d)/);
   if (match) return String(Number(match[1])) + '-' + match[2].slice(-2);
   return name.replace(/^№\s*/, '').replace(/[–—]/g,'-').replace(/\s+/g,'');
@@ -200,6 +201,7 @@ function indexRemarks(source, journal) {
   const acts = groupBy(journal.filter(row=>actNumber(row.values[44])),row=>actNumber(row.values[44]));
   productionRemarks = source.map(remark=>{
     const act = actNumber(remark.act);
+    if (remark.entry) return {...remark,act,codeList:codes([remark.codes]),ids:[remark.entry],linkage:'Из карточки акта ОК'};
     const candidates = acts.get(act) || [];
     const mtp = normalize(remark.mtp);
     const codeList = codes([remark.codes]);
