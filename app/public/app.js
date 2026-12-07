@@ -105,6 +105,7 @@ async function refresh() {
     causes: codes(values.slice(21,32)),
     defects: codes(values.slice(32,43))
   }));
+  indexRemarks(data.production_remarks || [],rows);
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
   if (section==='tools') await refreshAudit();
   else render();
@@ -125,6 +126,7 @@ function route() {
   selectedCode = '';
   reportMode = '';
   reportChoice = '';
+  remarkStatus = '';
   if (section==='tools') refreshAudit();
   page = 1;
   sort = [1,-1];
@@ -359,6 +361,8 @@ function render() {
   const items = filtered();
   const stats = quantities(items);
   const analysis = section === 'defects' || section === 'causes';
+  const details = analysis ? items.filter(row=>number(row.values[20])>0 &&
+    (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   const count = fmt(items.length);
   $('#crumb').textContent = name;
@@ -375,8 +379,8 @@ function render() {
     (section==='tools' ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
       '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' + escape(filters.q || '') +
       '"></label><span>Найдено: ' + count + '</span></div>' : '') + (['tools','acts','actions'].includes(section) ? '' : metrics(stats)) +
-    (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) :
-      analysis ? codeReport(items,stats) + recordTable(items.filter(row=>number(row.values[20])>0 && (!selectedCode || row[section].includes(selectedCode))),true) :
+    (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) + remarksOverview(items) :
+      analysis ? codeReport(items,stats) + recordTable(details,true) + relatedRemarks(details,section==='defects' ? selectedCode : '') :
         recordTable(items,false)) +
     (section==='tools' ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
@@ -473,8 +477,10 @@ $('#main').addEventListener('change', event => {
     page = 1;
     selectedCode = '';
     reportChoice = '';
+    remarkStatus = '';
     render();
   }
+  if (target.id==='remark-status') { remarkStatus = target.value; render(); }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
@@ -499,6 +505,7 @@ $('#main').addEventListener('click', event => {
     if (section==='tools') codeGroup = Number(mode);
     else reportMode = mode;
     reportChoice = '';
+    remarkStatus = '';
     page = 1;
     render();
     return;
@@ -513,7 +520,7 @@ $('#main').addEventListener('click', event => {
   if (edit) { editRecord(Number(edit)); return; }
   if (action==='export') { exportSelection(); return; }
   if (action==='filters') expanded = !expanded;
-  if (action==='reset') { filters={}; selectedCode=''; reportChoice=''; page=1; }
+  if (action==='reset') { filters={}; selectedCode=''; reportChoice=''; remarkStatus=''; page=1; }
   if (action==='columns') wideColumns = !wideColumns;
   if (action==='clear-code') { selectedCode=''; page=1; }
   if (action==='next') page++;
@@ -538,7 +545,12 @@ $('#file').onchange = async () => {
   try {
     const reply = await (await request('import',{method:'POST',body:file})).json();
     await refresh();
-    notify('Добавлено записей: ' + fmt(reply.records) + (reply.stages ? ' · этапов PDM: ' + fmt(reply.stages) : ''));
+    if (reply.remarks !== undefined) {
+      notify((reply.changed ? 'Загружено замечаний: ' : 'Замечания уже актуальны: ') + fmt(reply.remarks));
+      if (section !== 'actions') location.hash = 'actions';
+    } else {
+      notify('Добавлено записей: ' + fmt(reply.records) + (reply.stages ? ' · этапов PDM: ' + fmt(reply.stages) : ''));
+    }
   } catch (issue) { notify(issue.message,true); }
   finally { $('#import').disabled=false; $('#file').value=''; }
 };

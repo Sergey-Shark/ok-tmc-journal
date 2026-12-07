@@ -53,6 +53,8 @@ def workbook(source):
     source.seek(0)
     book = openpyxl.load_workbook(source, read_only=True, data_only=True, keep_links=False)
     try:
+        if 'Замечания' in book and 'Журнал ОК' not in book:
+            return production_remarks(book['Замечания'])
         sheet = book['Журнал ОК'] if 'Журнал ОК' in book else book.worksheets[0]
         sheet.reset_dimensions()
         rows = sheet.iter_rows(values_only=True)
@@ -86,6 +88,30 @@ def workbook(source):
         book.close()
 
 
+REMARK_FIELDS = ('number', 'designation', 'mtp', 'date', 'author', 'codes', 'description',
+                 'operation', 'operation_name', 'act', 'cause', 'technical', 'design',
+                 'owner', 'deadline', 'result', 'status', 'tracker')
+
+
+def production_remarks(sheet):
+    rows = sheet.iter_rows(min_row=3, max_col=19, values_only=True)
+    titles = [''.join(str(value).lower().split()) for value in next(rows, ())]
+    required = {2: 'обозначениедсе', 7: 'замечание', 10: '№акта',
+                12: 'технологическиекорректирующиедействия',
+                13: 'конструкторскиекорректирующиедействия', 17: 'статус'}
+    if not titles or any(titles[index] != title for index, title in required.items()):
+        raise ValueError('Ожидается исходная структура листа «Замечания»')
+    next(rows, None)
+    records = []
+    for row in rows:
+        values = [clean(value) for value in row[1:19]]
+        if any(values[1:]):
+            records.append(dict(zip(REMARK_FIELDS, values)))
+    if not records:
+        raise ValueError('На листе «Замечания» нет данных')
+    return records
+
+
 def database():
     connection = sqlite3.connect(DB)
     return connection
@@ -96,7 +122,19 @@ def encode(data):
 
 
 def import_file(source, actor=None):
-    headers, dictionaries, records, stages = workbook(source)
+    parsed = workbook(source)
+    if isinstance(parsed, list):
+        with database() as connection:
+            connection.execute('BEGIN IMMEDIATE')
+            payload = encode(parsed)
+            previous = connection.execute("SELECT value FROM meta WHERE key='production_remarks'").fetchone()
+            changed = previous is None or previous[0] != payload
+            if changed:
+                connection.execute("INSERT OR REPLACE INTO meta VALUES ('production_remarks', ?)", (payload,))
+                if actor is not None:
+                    log_action(connection, actor, 'Импорт замечаний по производству', f'Строк: {len(parsed)}')
+        return {'records': 0, 'stages': 0, 'remarks': len(parsed), 'changed': changed}
+    headers, dictionaries, records, stages = parsed
     with database() as connection:
         connection.execute('BEGIN IMMEDIATE')
         for key, value in [('headers', headers), *dictionaries.items()]:
