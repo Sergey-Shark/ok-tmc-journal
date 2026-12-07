@@ -212,3 +212,5 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 30
   .sidebar { overflow-y: visible; }
   .sidebar nav a { margin: 0; }
 }
+.app-version { color: #536882; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.app-version.review-mode { color: #805509; background: #fff3d9; padding: 6px 8px; border-radius: 6px; }

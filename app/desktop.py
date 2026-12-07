@@ -1,10 +1,11 @@
 """Run the operational journal in its own application window."""
+import os
 import sys
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from server import Handler, initialize
+from server import Handler, VERSION, initialize
 
 TITLE = 'Журнал операционного контроля ТМЦ'
 
@@ -48,7 +49,10 @@ def run_window(source_path=None):
         worker.start()
         try:
             webview.settings['ALLOW_DOWNLOADS'] = True
-            webview.create_window(TITLE, f'http://{host}:{port}/', width=1440,
+            title = TITLE + (' · ' + VERSION['version'] if VERSION.get('version') else '')
+            if os.environ.get('JOURNAL_REVIEW'):
+                title += ' · ПРОВЕРКА ПРАВОК · ' + os.environ['JOURNAL_REVIEW']
+            webview.create_window(title, f'http://{host}:{port}/', width=1440,
                                   height=920, min_size=(760, 550))
             webview.start(gui='edgechromium' if sys.platform == 'win32' else None)
         finally:

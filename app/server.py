@@ -17,6 +17,8 @@ import openpyxl
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 
 ROOT = Path(__file__).resolve().parent
+VERSION_FILE = ROOT.parent / 'version.json'
+VERSION = json.loads(VERSION_FILE.read_text(encoding='utf-8')) if VERSION_FILE.is_file() else {}
 DB = Path(os.environ.get('JOURNAL_DB', ROOT / 'journal.sqlite3'))
 EXTRA = ['Причина отклонения', 'Технологические корректирующие действия',
          'Конструкторские корректирующие действия', 'Ответственный', 'Срок',
@@ -184,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript')}
         if self.path == '/api/data':
-            self.json(load())
+            self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW')})
         elif self.path == '/api/audit':
             with database() as connection:
                 rows = connection.execute('SELECT at, actor, action, target FROM audit ORDER BY id DESC LIMIT 200').fetchall()

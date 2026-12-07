@@ -94,6 +94,11 @@ function postJSON(path, body) {
 
 async function refresh() {
   data = await (await request('data')).json();
+  const version = $('#app-version');
+  version.textContent = data.review ? 'Проверка правок · ' + data.review :
+    data.version ? 'Версия ' + data.version : '';
+  version.classList.toggle('review-mode', Boolean(data.review));
+  version.hidden = !version.textContent;
   rows = data.records.map(([id, ...values]) => ({
     id, values,
     search: normalize(values.join(' ')),

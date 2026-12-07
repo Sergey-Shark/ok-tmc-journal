@@ -2,6 +2,11 @@
 setlocal
 pushd "%~dp0.."
 if errorlevel 1 goto failed
+if exist ".updates\active.json" (
+    popd
+    call "%~dp0..\scripts\maintenance.bat" launch
+    exit /b
+)
 for %%F in (requirements-desktop.txt requirements.txt app\desktop.py app\server.py app\public\index.html app\public\app.js app\public\reports.js app\public\style.css) do (
     if not exist "%%F" (
         echo Missing: "%CD%\%%F"
