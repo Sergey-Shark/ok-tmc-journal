@@ -114,9 +114,9 @@ async function refresh() {
   $('#session-name').textContent = data.user?.name || '';
   if (section==='workflow') await refreshControl();
   const version = $('#app-version');
-  version.textContent = data.review ? 'Проверка правок · ' + data.review :
+  version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
     data.version ? 'Версия ' + data.version : '';
-  version.classList.toggle('review-mode', Boolean(data.review));
+  version.classList.toggle('review-mode', Boolean(data.review || data.demo));
   version.hidden = !version.textContent;
   rows = data.records.map(([id, ...values]) => ({
     id, values,

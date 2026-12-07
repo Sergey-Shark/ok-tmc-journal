@@ -247,7 +247,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == '/api/data':
             self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW'),
-                       'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
+                       'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
                 with database() as connection:
@@ -414,11 +414,66 @@ def initialize(source_path=None):
     return True
 
 
+def seed_example_tasks():
+    with database() as connection:
+        roles = {role:(id_,name,role) for id_,name,role in connection.execute(
+            "SELECT id,name,role FROM employees WHERE login LIKE 'review-%'")}
+    if not {'planner','inspector','engineer','executor','head'} <= roles.keys():
+        return
+
+    def action(role, operation, task, data):
+        with database() as connection:
+            return workflow.mutate(connection,roles[role],operation,task,data)
+
+    today = workflow.local_day()
+    due = (today + dt.timedelta(days=7)).isoformat()
+
+    def task(product, mtp):
+        return action('planner','task',None,dict(product=product,mtp=mtp,assignee=roles['inspector'][0],
+                      due=due,quantity=10,area='Учебный участок',operation='Токарная обработка',
+                      operation_no='25',control_no='30',instructions='Проверить размер и шероховатость'))['id']
+
+    def card(task_id, np):
+        action('inspector','card',task_id,dict(date=today.isoformat(),checked=5,np=np,
+               description='Шероховатость превышает требование КД' if np else '',
+               defects='Д1' if np else '',causes='П120' if np else '',
+               measurements=[dict(operation_no='25',parameter='Ra не более 0,4',tool='Профилометр',
+                                  first='№ 1',first_value='0,64' if np else '0,32')]))
+
+    task('Пример · Задание на контроль','УЧ-01')
+    card(task('Пример · Изделие соответствует','УЧ-02'),0)
+    card(task('Пример · Требуется акт ОК','УЧ-03'),2)
+    open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
+    card(open_act,1)
+    action('engineer','act',open_act,{})
+    action('engineer','measure',open_act,dict(assignee=roles['executor'][0],kind='technical',
+           due=due,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
+    approved = task('Пример · Акт утверждён','УЧ-05')
+    card(approved,1)
+    number = action('engineer','act',approved,{})['number']
+    action('head','approve',approved,dict(decision='Брак'))
+    with database() as connection:
+        connection.executemany('INSERT INTO stages(data) VALUES (?)', [
+            (encode([number, 'Учебный акт ОК', today.isoformat()+'T09:00', today.isoformat()+'T10:00',
+                     '', 'Учебный пример', 'На согласование', 'На согласовании', roles['engineer'][1], 0, 60, 0]),),
+            (encode([number, 'Учебный акт ОК', today.isoformat()+'T10:00', today.isoformat()+'T10:30',
+                     '', 'Учебный пример', 'Утвердить акт', 'Утверждён', roles['head'][1], 0, 30, 0]),),
+        ])
+
+
 if __name__ == '__main__':
-    if sys.argv[1:]==['--review-accounts']:
+    if sys.argv[1:2]==['--review-accounts']:
         if not (os.environ.get('JOURNAL_REVIEW') and DB.resolve().parent.name.startswith('review-')):
             raise SystemExit('Пробные сотрудники создаются только в папке временной базы проверки.')
         initialize()
+        examples = bool(sys.argv[2:])
+        if examples:
+            if len(sys.argv)!=4:
+                raise SystemExit('Для примеров требуются книга журнала и книга замечаний.')
+            print('Загружаю учебный журнал и замечания. Это может занять некоторое время.',flush=True)
+            for path in sys.argv[2:]:
+                with open(path,'rb') as source:
+                    print(import_file(source),flush=True)
         with database() as connection:
             if workflow.enabled(connection):
                 print('В проверке доступны учётные записи из копии рабочей базы.')
@@ -428,6 +483,8 @@ if __name__ == '__main__':
                     workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
                 print('Пробные логины: ' + ', '.join('review-'+role for role in workflow.ROLES))
                 print('Пароль пробных сотрудников: '+password)
+        if examples:
+            seed_example_tasks()
     elif len(sys.argv)>1 and sys.argv[1]=='--add-user':
         import argparse
         import getpass

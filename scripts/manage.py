@@ -149,11 +149,31 @@ class Maintenance:
             ready.touch()
         return executable
 
-    def start_window(self, folder, executable, db, *, review=None, wait=True):
+    def example_files(self, sha, directory):
+        names = ('Журнал ОК ТМЦ.xlsx','Замечания по производству. Качество производства.xlsx')
+        paths = []
+        print('Готовлю исходные данные для примеров…', flush=True)
+        for name in names:
+            target = directory / name
+            with target.open('wb') as stream:
+                subprocess.run(['git','--git-dir',str(self.repo),'show',f'{sha}:reference/{name}'],
+                               stdout=stream,check=True,timeout=60)
+            paths.append(str(target))
+        return paths
+
+    def prepare_review(self, folder, executable, db, sha, *, examples=False):
+        env = {**os.environ,'JOURNAL_DB':str(db),'JOURNAL_REVIEW':sha[:12],'PYTHONUTF8':'1'}
+        files = self.example_files(sha,db.parent) if examples else []
+        run([str(executable),str(folder/'app'/'server.py'),'--review-accounts',*files],cwd=folder,env=env)
+
+    def start_window(self, folder, executable, db, *, review=None, wait=True, demo=False):
         env = {**os.environ, 'JOURNAL_DB': str(db), 'PYTHONUTF8': '1'}
         env.pop('JOURNAL_REVIEW', None)
+        env.pop('JOURNAL_DEMO',None)
         if review:
             env['JOURNAL_REVIEW'] = review
+        if demo:
+            env['JOURNAL_DEMO'] = '1'
         args = [str(executable), str(folder / 'app' / 'desktop.py')]
         if wait:
             run(args, cwd=folder, env=env)
@@ -188,11 +208,17 @@ class Maintenance:
                 print(f'Копирую рабочую базу: {self.db}', flush=True)
                 copy_database(self.db, db)
             else:
-                print(f'Рабочая база не найдена: {self.db}. Проверка начнётся с пустой временной базы.', flush=True)
+                print(f'Рабочая база не найдена: {self.db}. Открою примеры.', flush=True)
             print(f'Версия {program_version(folder)["version"]}, коммит {sha[:12]}.', flush=True)
             executable = self.python(folder)
-            env = {**os.environ,'JOURNAL_DB':str(db),'JOURNAL_REVIEW':sha[:12],'PYTHONUTF8':'1'}
-            run([str(executable),str(folder/'app'/'server.py'),'--review-accounts'],cwd=folder,env=env)
+            has_rows = False
+            if db.is_file():
+                with sqlite3.connect(db) as copy:
+                    has_rows = copy.execute("SELECT 1 FROM sqlite_master WHERE name='records'").fetchone() is not None and copy.execute('SELECT 1 FROM records LIMIT 1').fetchone() is not None
+                copy.close()
+                if not has_rows:
+                    print('В копии рабочей базы нет записей ОК. Заполню её примерами.', flush=True)
+            self.prepare_review(folder,executable,db,sha,examples=not has_rows)
             print('Открываю окно «ПРОВЕРКА ПРАВОК»…', flush=True)
             self.start_window(folder, executable, db, review=sha[:12])
         if input('Проверку завершили? Введите ДА, чтобы записать результат: ').strip().casefold() == 'да':
@@ -200,6 +226,19 @@ class Maintenance:
             print('Коммит отмечен как проверенный. Для слияния запустите «Принять правки».')
         else:
             print('Результат проверки не сохранён.')
+
+    def demo(self):
+        main = self.sync()
+        candidates = self.git('for-each-ref','--no-merged',MAIN,'--sort=-committerdate',
+                              '--format=%(objectname)',BRANCHES).splitlines()
+        sha = candidates[0] if candidates else main
+        folder = self.snapshot(sha)
+        with tempfile.TemporaryDirectory(prefix='review-demo-',dir=self.state) as temp:
+            db = Path(temp)/'journal.sqlite3'
+            executable = self.python(folder)
+            self.prepare_review(folder,executable,db,sha,examples=True)
+            print('Открываю базу с примерами. После закрытия она будет удалена.',flush=True)
+            self.start_window(folder,executable,db,review=sha[:12],demo=True)
 
     def accept(self):
         checked = read_json(self.checked)
@@ -277,7 +316,7 @@ class Maintenance:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('review', 'accept', 'update', 'launch', 'release', 'test'))
+    parser.add_argument('action', choices=('review', 'demo', 'accept', 'update', 'launch', 'release', 'test'))
     parser.add_argument('--home', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--local', action='store_true', help=argparse.SUPPRESS)
     options = parser.parse_args()
