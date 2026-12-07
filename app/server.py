@@ -271,7 +271,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error': str(error)}, 400)
 
 
-if __name__ == '__main__':
+def initialize(source_path=None):
+    DB.parent.mkdir(parents=True, exist_ok=True)
     with database() as connection:
         connection.executescript('''
             CREATE TABLE IF NOT EXISTS audit(
@@ -284,6 +285,15 @@ if __name__ == '__main__':
         ''')
         initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
     if not initialized:
-        with open(sys.argv[1], 'rb') as source:
+        if not source_path:
+            return False
+        with open(source_path, 'rb') as source:
             print(import_file(source), flush=True)
-    ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('JOURNAL_PORT', '3000'))), Handler).serve_forever()
+    return True
+
+
+if __name__ == '__main__':
+    if not initialize(sys.argv[1] if len(sys.argv) > 1 else None):
+        raise SystemExit('Передайте путь к исходному Excel при первом запуске.')
+    with ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('JOURNAL_PORT', '3000'))), Handler) as http:
+        http.serve_forever()
