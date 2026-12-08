@@ -106,6 +106,7 @@ async function refresh() {
     data = {headers:[]};
     for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
     for (const id of ['operator','add','import','sign-out','session-name','app-version']) document.getElementById(id).hidden=true;
+    $('#main').classList.remove('analytics-page','journal-page');
     await sessionLogin();
     return;
   }
@@ -409,6 +410,12 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
+  if (section==='journal') {
+    navigation(false);
+    renderJournal();
+    return;
+  }
+  $('#main').classList.remove('journal-page');
   let [,title,description] = sections[section];
   const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
@@ -432,9 +439,6 @@ function render() {
     (description?'<p>'+description+'</p>':'') + '</div>' +
     (workflowPage || analytics ? '' : '<div class="period-label">' + icon('calendar') + '<span>' +
        day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div>') + '</div>';
-  const search = section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
-    '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' +
-    escape(filters.q || '') + '"></label><span>Найдено: ' + fmt(items.length) + '</span></div>' : '';
   const content = report ? report(items) : section==='overview' ?
     '<div class="chart-grid analytics-rankings">' + rankings(items) + '</div>' +
       recordTable(items,false) + '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + remarksOverview(items) :
@@ -447,7 +451,7 @@ function render() {
   $('#main').classList.toggle('analytics-page',analytics);
   $('#main').innerHTML = pageTitle + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
     '<div class="analytics-content">' + summary + content + info + '</div></div>' :
-    (workflowPage || section==='tools' ? '' : filterPanel()) + search + summary + content + info);
+    (workflowPage || section==='tools' ? '' : filterPanel()) + summary + content + info);
 
 }
 
@@ -573,10 +577,17 @@ $('#main').addEventListener('change', event => {
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
+$('#main').addEventListener('dblclick', event => {
+  const row = event.target.closest('[data-journal-record]');
+  if (row && !event.target.closest('button')) editRecord(Number(row.dataset.journalRecord));
+});
 $('#main').addEventListener('input', event => {
   const {id,value,selectionStart,selectionEnd} = event.target;
   if (id==='code-search') codeSearch = value;
-  else if (id==='search') filters.q = value;
+  else if (id==='search') {
+    filters.q = value;
+    $('.journal-sheet').scrollTop = 0;
+  }
   else return;
   page = 1;
   render();
@@ -588,6 +599,24 @@ $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
   if (!control) return;
   const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
+  const {journalGroup,journalFilter,journalReset} = control.dataset;
+  if (journalGroup !== undefined) {
+    const group = Number(journalGroup);
+    if (openJournalGroups.has(group)) openJournalGroups.delete(group);
+    else openJournalGroups.add(group);
+    renderJournal();
+    $('[data-journal-group="'+group+'"]').focus({preventScroll:true});
+    return;
+  }
+  if (journalFilter !== undefined) { journalFilterDialog(Number(journalFilter)); return; }
+  if (journalReset !== undefined) {
+    journalFilters.clear();
+    delete filters.q;
+    $('.journal-sheet').scrollTop = 0;
+    renderJournal();
+    $('#search').focus();
+    return;
+  }
   if (control.dataset.deskFilter) {
     deskFilter = control.dataset.deskFilter;
     render();
