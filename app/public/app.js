@@ -48,7 +48,7 @@ const primaryTabs = [['desk','Рабочий стол сотрудника'],['o
   ['workflow','Задания ОТК'],['journal','Журнал ОК'],['tools','Справочники']];
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
-  [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение'],
+  [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение производства'],
   [10,'Производственная партия'],[9,'№ МТП'],[13,'№ произв. операции'],
   [14,'№ контрольной операции'],[47,'Решение по акту'],[43,'Заключение']];
 const numeric = new Set([18,19,20,51,52]);
@@ -215,13 +215,13 @@ function distribution(stats) {
 function select(field, label) {
   const choices = [...new Set(rows.map(({values}) => String(values[field])).filter(Boolean))]
     .sort((a,b) => a.localeCompare(b,'ru',{numeric:true}));
-  return '<label>' + label + '<select data-filter="' + field + '"><option value="">Все</option>' +
+  return '<label>' + label + '<select aria-label="' + label + '" data-filter="' + field + '"><option value="">Все</option>' +
     choices.map(value => '<option' + (filters[field] === value ? ' selected' : '') + '>' + escape(value) + '</option>').join('') +
     '</select></label>';
 }
 
 function filterPanel(sidebar = false) {
-  const preferred = [2,17,12,9,10,44];
+  const preferred = section==='repeat' ? [2,17,12,11,9,10,44] : [2,17,12,9,10,44];
   const visible = sidebar ? preferred.map(key=>filterFields.find(([field])=>field===key)) : filterFields.slice(0,3);
   const extra = filterFields.filter(field=>!visible.includes(field));
   const moreCount = extra.filter(([key]) => filters[key]).length;
@@ -255,21 +255,8 @@ function legend(names, colors) {
 
 function donut(stats) {
   const values = distribution(stats);
-  const total = stats.checked;
-  let start = 0;
-  const stops = values.map((value,i) => {
-    const end = start + (total ? 100*value/total : 0);
-    const stop = reportColors[i] + ' ' + start + '% ' + end + '%';
-    start = end;
-    return stop;
-  });
-  return '<article class="card chart-card donut-card"><h2>Итоги контроля</h2><p>Распределение проверенных изделий</p>' +
-    '<div class="donut" role="img" aria-label="' + escape(results.map((name,i)=>name + ' ' + values[i]).join(', ')) + '" style="background:' +
-    (total ? 'conic-gradient(' + stops.join(',') + ')' : '#e8eef6') + '"><div><strong>' + fmt(total) +
-    '</strong><span>проверено, шт.</span></div></div><div class="donut-legend">' +
-    results.map((name,i) => '<div><span><i style="background:' + reportColors[i] + '"></i>' + name +
-    '</span><b>' + fmt(values[i]) + '</b><small>' + (total ? (100*values[i]/total).toLocaleString('ru',{maximumFractionDigits:1}) : '0') + '%</small></div>').join('') +
-    '</div></article>';
+  return reportCard('Итоги контроля','Распределение проверенных изделий',
+    categoricalChart(results.map((name,i)=>[name,values[i]]),reportColors,'проверено, шт.'));
 }
 
 function timeline(items) {
@@ -303,14 +290,15 @@ function timeline(items) {
     '<select aria-label="Показатель динамики" id="trend-mode"><option value="results"' + (split ? ' selected':'') + '>Итоги контроля</option><option value="np"' + (!split ? ' selected':'') + '>Все изделия с НП</option></select></div>' +
     legend(names,colors) + (bars.length ? '<div class="chart-area"><div class="axis">' +
       [1,.75,.5,.25,0].map(t => '<span>' + fmt(Math.round(top*t)) + '</span>').join('') +
-      '</div><div class="plot">' + bars.map(([key,values],i) => {
+      '</div><div class="plot-scroll" role="region" aria-label="График по месяцам" tabindex="0">' +
+      '<div class="plot" style="--months:' + bars.length + '">' + bars.map(([key,values],i) => {
         const [year, month] = key.split('-');
         const label = new Intl.DateTimeFormat('ru',{month:'short',timeZone:'UTC'}).format(new Date(key + '-01T00:00:00Z')).replace('.','');
         const title = month + '.' + year + ' · ' + names.map((name,j) => name + ': ' + fmt(values[j])).join(' · ');
         return '<div class="bar-slot"><div class="bar" tabindex="0" aria-label="' + escape(title) + '" title="' + escape(title) + '">' +
           values.map((value,j) => '<i style="height:' + Math.max(0, value/top*100) + '%;background:' + colors[j] + '"></i>').join('') +
           '</div><small>' + (i % Math.max(1,Math.ceil(bars.length/8)) === 0 ? label + ' ’' + year.slice(2) : '') + '</small></div>';
-      }).join('') + '</div></div>' : empty()) + '</article>';
+      }).join('') + '</div></div></div>' : empty()) + '</article>';
 }
 
 function byProduct(items) {
@@ -421,9 +409,14 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
-  const [,title,description] = sections[section];
+  let [,title,description] = sections[section];
   const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
+  const department = personalDesk && departmentDeskActive();
+  if (personalDesk) {
+    title = department ? 'Рабочий стол руководителя отдела' : 'Рабочий стол сотрудника';
+    description = '';
+  }
   const workflowPage = section==='workflow' || personalDesk;
   const items = filtered();
   const stats = quantities(items);
@@ -432,7 +425,8 @@ function render() {
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
-  const report = {desk:personalDesk ? employeeDesk : deskReport, workflow:controlReport,
+  const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : employeeDesk) :
+    ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
   const pageTitle = '<div class="page-heading' + (analytics?' analytics-heading':'') + '"><div><h1>' + title + '</h1>' +
     (description?'<p>'+description+'</p>':'') + '</div>' +
@@ -575,6 +569,7 @@ $('#main').addEventListener('change', event => {
     updated?.focus({preventScroll:true});
   }
   if (target.id==='remark-status') { remarkStatus = target.value; render(); }
+  if (target.id==='department-period') { departmentPeriod = target.value; render(); $('#department-period').focus(); }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
@@ -601,7 +596,7 @@ $('#main').addEventListener('click', event => {
   }
   if (control.hasAttribute('data-work-refresh')) {
     control.disabled = true;
-    refreshControl().then(()=>{if(section==='desk') render();}).catch(error=>notify(error.message,true))
+    refresh().catch(error=>notify(error.message,true))
       .finally(()=>{control.disabled=false;});
     return;
   }

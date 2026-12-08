@@ -196,7 +196,7 @@ def list_tasks(connection, user):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
-               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by
+               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by,c.author
         FROM control_tasks t JOIN employees e ON e.id=t.created_by
         JOIN employees assigned ON assigned.id=t.assignee
         LEFT JOIN control_cards c ON c.task=t.id LEFT JOIN employees ca ON ca.id=c.author
@@ -212,10 +212,10 @@ def list_tasks(connection, user):
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
-         status, decision, recheck, drafter, approver, creator_id) in connection.execute(sql):
+         status, decision, recheck, drafter, approver, creator_id, inspector_id) in connection.execute(sql):
         items.append(dict(id=id_, created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
                           due=due, quantity=qty, fields=json.loads(detail),
-                          card=json.loads(card) if card else None, entry=entry, inspector=author,
+                          card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute('SELECT id,name,role FROM employees ORDER BY name,id')]

@@ -105,13 +105,27 @@ function queueLink({task,kind,measure}) {
   return '#workflow/'+task.id+target;
 }
 
-function employeeQueueTable(items) {
+function employeeQueueTable(items, department = false) {
   if (!items.length) return empty('В этой очереди пока нет поручений');
-  return reportTable(['Поручение','ТМЦ и операция','Документ','Срок','Отметка','Действие'],items.map(item=>{
+  const headers = department ? ['ТМЦ и поручение','Срок','Действие'] :
+    ['Поручение','ТМЦ и операция','Документ','Срок','Отметка','Действие'];
+  return reportTable(headers,items.map(item=>{
     const {task,kind,due,measure} = item;
     const [label,action,glyph,tone] = queueTypes[kind];
     const [deadline,color] = deadlineTypes[queueDeadline(due)];
     const details = [task.fields.mtp && 'МТП '+task.fields.mtp,task.fields.operation].filter(Boolean).join(' · ');
+    if (department) {
+      const owner = measure?.name || (kind==='inspect' ? task.assignee_name : '');
+      const reference = task.act?.number || 'Задание № '+task.id;
+      const inspectOnly = kind==='inspect' && task.assignee!==controlData.user.id && !canControl();
+      return [
+        '<span class="queue-product">'+escape(task.fields.product)+'</span>' +
+          '<small class="queue-detail">'+escape([reference,label,owner].filter(Boolean).join(' · '))+'</small>',
+        due ? '<span class="queue-deadline '+color+'">'+day(due)+'</span>' : '—',
+        '<a class="text-button" href="'+(inspectOnly ? '#workflow/'+task.id : queueLink(item))+'">' +
+          (inspectOnly ? 'Открыть задание' : action) + '</a>'
+      ];
+    }
     return [
       '<span class="queue-kind ' + tone + '">' + icon(glyph) + escape(label) + '</span>',
       '<span class="queue-product">' + escape(task.fields.product) + '</span>' +
@@ -125,30 +139,147 @@ function employeeQueueTable(items) {
   }));
 }
 
+const departmentPeriods = {month:'Месяц',quarter:'Квартал',year:'Год',all:'Всё время'};
+let departmentPeriod = 'month';
+
+function departmentDeskActive() {
+  return canControl('head') && location.hash!=='#desk/employee';
+}
+
+function deskHeader(department) {
+  const {user,today} = controlData;
+  const initials = user.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase();
+  const tabs = canControl('head') ? '<nav class="desk-tabs" aria-label="Рабочие столы">' +
+    [['employee','Сотрудник'],['department','Руководитель отдела']].map(([key,label])=>{
+      const active = department === (key==='department');
+      return '<a class="button '+(active?'primary':'secondary')+'" href="#desk/'+key+'"'+
+        (active?' aria-current="page"':'')+'>'+label+'</a>';
+    }).join('') + '</nav>' : '';
+  const period = department ? '<label class="desk-period">Период показателей<select id="department-period">' +
+    Object.entries(departmentPeriods).map(([key,label])=>'<option value="'+key+'"'+
+      (departmentPeriod===key?' selected':'')+'>'+label+'</option>').join('')+'</select></label>' : '';
+  return '<div class="desk-identity"><span class="desk-avatar" aria-hidden="true">' + escape(initials) +
+    '</span><div><strong>' + escape(user.name) + '</strong><p>' + escape(user.role_label) + ' · ' + day(today) +
+    '</p></div><div class="actions">' + tabs + period + '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' +
+    '<a class="button secondary" href="#workflow">' + icon('journal') + 'Задания ОТК</a></div></div>';
+}
+
+function deskKpis(tiles) {
+  return '<div class="queue-kpis">' + tiles.map(([key,label,value,glyph,color,note])=>{
+    const start = key ? '<button class="queue-kpi ' + color + '" type="button" data-desk-filter="' + key +
+      '" aria-pressed="' + (deskFilter===key) + '">' : '<div class="queue-kpi ' + color + '">';
+    return start + '<span class="queue-kpi-icon">' + icon(glyph) + '</span><span class="queue-kpi-label">' +
+      label + '</span><strong>' + value + '</strong>' + (note ? '<small>' + note + '</small>' : '') + (key?'</button>':'</div>');
+  }).join('') + '</div>';
+}
+
+function deskPriority(item) {
+  if (!item) return reportCard('Следующее задание','',empty('Активных поручений пока нет'));
+  const {task,kind,measure,due} = item;
+  const [label,action] = queueTypes[kind];
+  const [deadline,color] = deadlineTypes[queueDeadline(due)];
+  const fields = task.fields;
+  const facts = [['Задание','№ '+task.id],['Операция',fields.operation],['Участок',fields.area],
+    ['В партии',fmt(task.quantity)+' шт.'],['Срок',due && day(due)]];
+  const instructions = measure?.description || (kind==='inspect' ? fields.instructions : '');
+  return '<article class="card chart-card desk-priority"><div class="desk-priority-label">' + icon('scan') +
+    'Следующее задание <span class="queue-deadline '+color+'">'+deadline+'</span></div><h2>'+escape(fields.product)+'</h2>' +
+    '<p>'+label+'</p><dl class="desk-facts">'+facts.filter(([,value])=>value).map(([name,value])=>
+      '<div><dt>'+name+'</dt><dd>'+escape(value)+'</dd></div>').join('')+'</dl>' +
+    (instructions ? '<p class="desk-instructions">' + escape(instructions) + '</p>' : '') +
+    '<div class="actions"><a class="button primary" href="'+queueLink(item)+'">'+action+' '+icon('arrow')+'</a></div></article>';
+}
+
 function employeeDesk() {
-  if (!controlData.user) return '<div class="loading">Загрузка рабочего стола…</div>';
+  const {user,tasks,today} = controlData;
   const items = employeeQueue();
   const buckets = Object.fromEntries(Object.keys(deadlineTypes).map(key=>[key,0]));
   for (const item of items) buckets[queueDeadline(item.due)]++;
   const tiles = [
-    ['all','Всего в очереди',items.length,'journal','lilac'],
-    ['late','Просрочено',buckets.late,'defects','red'],
-    ['today','На сегодня',buckets.today,'calendar','amber'],
-    ['later','Срок впереди',buckets.later,'clock','mint'],
-    ['undated','Без срока',buckets.undated,'scan','muted']
+    ['all','Всего в очереди',fmt(items.length),'journal','lilac'],
+    ['late','Просрочено',fmt(buckets.late),'defects','red'],
+    ['today','На сегодня',fmt(buckets.today),'calendar','amber'],
+    ['later','Срок впереди',fmt(buckets.later),'clock','mint'],
+    ['undated','Без срока',fmt(buckets.undated),'scan','muted']
   ];
   const filtered = deskFilter==='all' ? items : items.filter(item=>queueDeadline(item.due)===deskFilter);
-  const summary = '<div class="queue-kpis">' + tiles.map(([key,label,count,glyph,color])=>
-    '<button class="queue-kpi ' + color + '" type="button" data-desk-filter="' + key +
-    '" aria-pressed="' + (deskFilter===key) + '"><span class="queue-kpi-icon">' + icon(glyph) +
-    '</span><span class="queue-kpi-label">' + label + '</span><strong>' + fmt(count) + '</strong></button>').join('') + '</div>';
-  const initials = controlData.user.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('');
-  return '<div class="desk-identity"><span class="desk-avatar" aria-hidden="true">' + escape(initials) +
-    '</span><div><strong>' + escape(controlData.user.name) + '</strong><p>' + escape(controlData.user.role_label) +
-    '</p></div><div class="actions"><button type="button" class="button secondary" data-work-refresh>Обновить</button>' +
-    '<a class="button primary" href="#workflow">' + icon('journal') + 'Все задания ОТК</a></div></div>' + summary +
+  const completed = tasks.filter(task=>task.inspector_id===user.id && task.card?.date===today);
+  const open = items.filter(item=>item.kind==='inspect').length;
+  const measures = tasks.flatMap(task=>task.act?.measures || []).filter(measure=>measure.owner===user.id && measure.completed===today).length;
+  const workload = [['Карт оформлено',completed.length],['Проверено, шт.',completed.reduce((sum,task)=>sum+task.card.checked,0)],
+    ['Выявлено НП, шт.',completed.reduce((sum,task)=>sum+task.card.np,0)],['Мер выполнено',measures]];
+  const daySummary = '<dl class="desk-totals">'+workload.map(([name,count])=>
+    '<div><dt>'+name+'</dt><dd>'+fmt(count)+'</dd></div>').join('')+'</dl>' +
+    (completed.length || open ? categoricalChart([['Карты оформлены сегодня',completed.length],
+      ['Задания без карты',open]],['#63c7a6','#a69bfb'],'заданий') : '');
+  return deskHeader(false) + deskKpis(tiles) + '<div class="employee-desk-grid"><div>' +
+    deskPriority(items.find(item=>item.kind!=='issued') || items[0]) +
     reportCard('Мои задачи',fmt(filtered.length) + ' из ' + fmt(items.length) + ' · сначала ближайшие сроки',
-      employeeQueueTable(filtered));
+      employeeQueueTable(filtered)) + '</div>' + reportCard('Мой день',day(today),daySummary) + '</div>';
+}
+
+function departmentStart(today) {
+  const [year,month] = today.split('-').map(Number);
+  const first = {month,quarter:3*Math.floor((month-1)/3)+1,year:1}[departmentPeriod];
+  return first ? year+'-'+String(first).padStart(2,'0')+'-01' : '';
+}
+
+function departmentDesk() {
+  const {tasks,today} = controlData;
+  const start = departmentStart(today);
+  const inPeriod = date=>date && (!start || (date>=start && date<=today));
+  const checkedRows = rows.filter(row=>inPeriod(row.values[1]));
+  const stats = quantities(checkedRows);
+  const pct = new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1});
+  const inspections = tasks.filter(task=>!task.card);
+  const acts = tasks.filter(task=>task.act?.status==='open');
+  const decisions = acts.filter(task=>task.act.measures.every(measure=>measure.completed));
+  const pendingActs = tasks.filter(task=>task.card?.np && !task.act);
+  const openMeasures = acts.flatMap(task=>task.act.measures.filter(measure=>!measure.completed).map(measure=>({task,measure})));
+  const overdueInspections = inspections.filter(task=>queueDeadline(task.due)==='late');
+  const overdueMeasures = openMeasures.filter(({measure})=>queueDeadline(measure.due)==='late');
+  const closed = tasks.filter(task=>inPeriod(task.card?.date));
+  const kpis = [
+    [null,'Проверено, шт.',fmt(stats.checked),'scan','lilac','По записям контроля за период'],
+    [null,'Доля НП',stats.checked ? pct.format(stats.np/stats.checked) : '—','defects','amber',fmt(stats.np)+' шт. НП за период'],
+    [null,'Задания без карты',fmt(inspections.length),'journal','lilac',fmt(overdueInspections.length)+' просрочено'],
+    [null,'Акты в работе',fmt(acts.length),'check','mint',fmt(decisions.length)+' к утверждению'],
+    [null,'Просроченные меры',fmt(overdueMeasures.length),'clock','red',fmt(openMeasures.length)+' открыто всего']
+  ];
+  const byMonth = [...groupBy(checkedRows,row=>row.values[1].slice(0,7))].sort(([a],[b])=>b.localeCompare(a));
+  const monthly = byMonth.map(([month,items])=>{
+    const np = npSum(items);
+    const checked = items.reduce((sum,row)=>sum+number(row.values[19]),0);
+    return [day(month),[Math.max(0,checked-np),np]];
+  });
+  const waiting = [...decisions.map(task=>({task,kind:'approve',due:''})),
+    ...pendingActs.map(task=>({task,kind:'act',due:''}))];
+  const late = [...overdueInspections.map(task=>({task,kind:'inspect',due:task.due})),
+    ...overdueMeasures.map(({task,measure})=>({task,measure,kind:'measure',due:measure.due}))]
+    .sort((a,b)=>a.due.localeCompare(b.due) || a.task.id-b.task.id);
+  const openByInspector = groupBy(inspections,task=>task.assignee);
+  const cardsByInspector = groupBy(closed,task=>task.assignee);
+  const controllerRows = controlData.employees.filter(person=>person.role==='inspector').map(person=>[
+    escape(person.name),fmt(openByInspector.get(person.id)?.length || 0),
+    fmt(openByInspector.get(person.id)?.filter(task=>queueDeadline(task.due)==='late').length || 0),
+    fmt(cardsByInspector.get(person.id)?.length || 0)
+  ]);
+  const sites = [...groupBy(checkedRows,row=>String(row.values[17] || 'Участок не указан'))]
+    .map(([site,items])=>[site,[npSum(items)]]).filter(([,counts])=>counts[0]>0).sort((a,b)=>b[1][0]-a[1][0]).slice(0,10);
+  return deskHeader(true) + deskKpis(kpis) + '<div class="department-desk-grid">' +
+    reportCard('Результаты контроля по месяцам','Количество изделий по записям контроля за период',
+      legend(['Без выявленных НП','Выявлено НП'],reportColors) + reportRank(monthly,false,reportColors)) +
+    reportCard('Требует решения',fmt(waiting.length)+' · оформление или утверждение актов',
+      waiting.length ? employeeQueueTable(waiting,true) : empty('Акты к оформлению или утверждению отсутствуют')) +
+    reportCard('Просроченные задания и меры',fmt(late.length)+' · сначала самый ранний срок',
+      late.length ? employeeQueueTable(late,true) : empty('Просроченных заданий и мер нет')) +
+    reportCard('Загрузка контролёров','Открытые задания · карты за выбранный период',
+      reportTable(['Контролёр','Без карты','Просрочено','Карт оформлено'],controllerRows)) +
+    reportCard('НП по участкам','До десяти участков по количеству НП за выбранный период',reportRank(sites)) +
+    reportCard('Этапы работы с НП','Текущее состояние открытых документов',
+      '<dl class="desk-totals">'+[['Ожидают оформления акта',pendingActs.length],['Ожидают завершения мер',acts.length-decisions.length],
+        ['Готовы к утверждению',decisions.length]].map(([label,count])=>
+        '<div><dt>'+label+'</dt><dd>'+fmt(count)+'</dd></div>').join('')+'</dl>') + '</div>';
 }
 
 function employeeSelect(label,key,allowed) {

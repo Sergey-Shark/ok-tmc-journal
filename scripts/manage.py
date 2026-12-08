@@ -312,7 +312,7 @@ class Maintenance:
             package = Path(temp) / f'ok-tmc-journal-{tag}.zip'
             self.package(sha, package)
             run(['gh', 'release', 'create', tag, str(package), '--repo', REPO,
-                 '--target', sha, '--title', f'Журнал ОК ТМЦ {tag}', '--notes', version['notes']])
+                 '--target', sha, '--title', f'Операционный контроль продукции {tag}', '--notes', version['notes']])
 
     def test(self):
         run([str(self.python(self.home, desktop=False)), str(self.home / 'scripts' / 'smoke_test.py')],

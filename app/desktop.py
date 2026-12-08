@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from server import DB, Handler, VERSION, initialize
 
-TITLE = 'Журнал операционного контроля ТМЦ'
+TITLE = 'Операционный контроль продукции'
 
 
 def workplace_url():
