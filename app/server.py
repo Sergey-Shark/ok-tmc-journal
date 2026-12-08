@@ -456,10 +456,11 @@ def seed_example_tasks():
 
     today = workflow.local_day()
     due = (today + dt.timedelta(days=7)).isoformat()
+    overdue = (today - dt.timedelta(days=1)).isoformat()
 
-    def task(product, mtp):
+    def task(product, mtp, deadline=due):
         return action('planner','task',None,dict(product=product,mtp=mtp,assignee=roles['inspector'][0],
-                      due=due,quantity=10,area='Учебный участок',operation='Токарная обработка',
+                      due=deadline,quantity=10,area='Учебный участок',operation='Токарная обработка',
                       operation_no='25',control_no='30',instructions='Проверить размер и шероховатость'))['id']
 
     def card(task_id, np):
@@ -469,14 +470,18 @@ def seed_example_tasks():
                measurements=[dict(operation_no='25',parameter='Ra не более 0,4',tool='Профилометр',
                                   first='№ 1',first_value='0,64' if np else '0,32')]))
 
-    task('Пример · Задание на контроль','УЧ-01')
+    task('Пример · Задание на контроль','УЧ-01',overdue)
+    task('Пример · Контроль на сегодня','УЧ-06',today.isoformat())
     card(task('Пример · Изделие соответствует','УЧ-02'),0)
     card(task('Пример · Требуется акт ОК','УЧ-03'),2)
     open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
     card(open_act,1)
     action('engineer','act',open_act,{})
     action('engineer','measure',open_act,dict(assignee=roles['executor'][0],kind='technical',
-           due=due,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
+           due=overdue,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
+    ready = task('Пример · Акт готов к утверждению','УЧ-07')
+    card(ready,1)
+    action('engineer','act',ready,{})
     approved = task('Пример · Акт утверждён','УЧ-05')
     card(approved,1)
     number = action('engineer','act',approved,{})['number']

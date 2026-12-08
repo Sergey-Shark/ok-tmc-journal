@@ -192,7 +192,7 @@ def list_tasks(connection, user):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
-               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name
+               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by
         FROM control_tasks t JOIN employees e ON e.id=t.created_by
         JOIN employees assigned ON assigned.id=t.assignee
         LEFT JOIN control_cards c ON c.task=t.id LEFT JOIN employees ca ON ca.id=c.author
@@ -208,14 +208,15 @@ def list_tasks(connection, user):
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
-         status, decision, recheck, drafter, approver) in connection.execute(sql):
-        items.append(dict(id=id_, created=created, creator=creator, assignee=assignee, assignee_name=name,
+         status, decision, recheck, drafter, approver, creator_id) in connection.execute(sql):
+        items.append(dict(id=id_, created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
                           due=due, quantity=qty, fields=json.loads(detail),
                           card=json.loads(card) if card else None, entry=entry, inspector=author,
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute('SELECT id,name,role FROM employees ORDER BY name,id')]
-    return dict(tasks=items, employees=employees, user=dict(id=user[0], name=user[1], role=user[2]))
+    return dict(tasks=items, employees=employees, today=local_day().isoformat(),
+                user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 
 
 def create_task(connection, user, data):

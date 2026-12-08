@@ -15,6 +15,7 @@ const measurementFields = [
 let controlData = {tasks:[],employees:[],user:null};
 let controlView = 'all';
 let controlId = null;
+let deskFilter = 'all';
 
 async function sessionLogin() {
   const panel = $('#main');
@@ -56,6 +57,99 @@ function controlStatus(task) {
   return task.act.status==='approved' ? 'Акт утверждён' : 'Акт в работе';
 }
 
+const queueTypes = {
+  inspect: ['Карта контроля','Оформить карту','scan','lilac'],
+  act: ['Акт ОК','Оформить акт','journal','lilac'],
+  measure: ['Корректирующая мера','Внести результат','check','mint'],
+  approve: ['Утверждение акта','Открыть акт','check','mint'],
+  issued: ['Выданное задание','Открыть задание','box','muted']
+};
+const deadlineTypes = {
+  late:['Просрочено','red'],
+  today:['На сегодня','amber'],
+  later:['Срок впереди','mint'],
+  undated:['Без срока','muted']
+};
+
+function queueDeadline(due,today=controlData.today) {
+  if (!due) return 'undated';
+  if (due<today) return 'late';
+  return due===today ? 'today' : 'later';
+}
+
+function employeeQueue() {
+  const {user,tasks} = controlData;
+  if (!user) return [];
+  const isLead = ['head','admin'].includes(user.role);
+  const items = [];
+  for (const task of tasks) {
+    const own = task.assignee===user.id;
+    if (!task.card && own) items.push({task,kind:'inspect',due:task.due});
+    if (!task.card && !own && task.creator_id===user.id) items.push({task,kind:'issued',due:task.due});
+    if (task.card?.np && !task.act && (own || isLead || user.role==='engineer')) {
+      items.push({task,kind:'act',due:''});
+    }
+    if (task.act?.status!=='open') continue;
+    for (const measure of task.act.measures) {
+      if (measure.owner===user.id && !measure.completed) items.push({task,kind:'measure',due:measure.due,measure});
+    }
+    if (isLead && task.act.measures.every(measure=>measure.completed)) items.push({task,kind:'approve',due:''});
+  }
+  return items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') || b.task.id-a.task.id);
+}
+
+function queueLink({task,kind,measure}) {
+  const target = kind==='inspect' ? '/card' : kind==='measure' ? '/measure/'+measure.id :
+    ['act','approve'].includes(kind) ? '/act' : '';
+  return '#workflow/'+task.id+target;
+}
+
+function employeeQueueTable(items) {
+  if (!items.length) return empty('В этой очереди пока нет поручений');
+  return reportTable(['Поручение','ТМЦ и операция','Документ','Срок','Отметка','Действие'],items.map(item=>{
+    const {task,kind,due,measure} = item;
+    const [label,action,glyph,tone] = queueTypes[kind];
+    const [deadline,color] = deadlineTypes[queueDeadline(due)];
+    const details = [task.fields.mtp && 'МТП '+task.fields.mtp,task.fields.operation].filter(Boolean).join(' · ');
+    return [
+      '<span class="queue-kind ' + tone + '">' + icon(glyph) + escape(label) + '</span>',
+      '<span class="queue-product">' + escape(task.fields.product) + '</span>' +
+        (measure ? '<small class="queue-detail" title="' + escape(measure.description) + '">' + escape(measure.description) + '</small>'
+          : details ? '<small class="queue-detail">' + escape(details) + '</small>' : ''),
+      '<span class="queue-reference">' + escape(task.act ? task.act.number : 'Задание № '+task.id) + '</span>',
+      '<span class="queue-date">' + day(due) + '</span>',
+      '<span class="queue-deadline ' + color + '">' + deadline + '</span>',
+      '<a class="text-button queue-go" href="' + queueLink(item) + '">' + action + ' ' + icon('arrow') + '</a>'
+    ];
+  }));
+}
+
+function employeeDesk() {
+  if (!controlData.user) return '<div class="loading">Загрузка рабочего стола…</div>';
+  const items = employeeQueue();
+  const buckets = Object.fromEntries(Object.keys(deadlineTypes).map(key=>[key,0]));
+  for (const item of items) buckets[queueDeadline(item.due)]++;
+  const tiles = [
+    ['all','Всего в очереди',items.length,'journal','lilac'],
+    ['late','Просрочено',buckets.late,'defects','red'],
+    ['today','На сегодня',buckets.today,'calendar','amber'],
+    ['later','Срок впереди',buckets.later,'clock','mint'],
+    ['undated','Без срока',buckets.undated,'scan','muted']
+  ];
+  const filtered = deskFilter==='all' ? items : items.filter(item=>queueDeadline(item.due)===deskFilter);
+  const summary = '<div class="queue-kpis">' + tiles.map(([key,label,count,glyph,color])=>
+    '<button class="queue-kpi ' + color + '" type="button" data-desk-filter="' + key +
+    '" aria-pressed="' + (deskFilter===key) + '"><span class="queue-kpi-icon">' + icon(glyph) +
+    '</span><span class="queue-kpi-label">' + label + '</span><strong>' + fmt(count) + '</strong></button>').join('') + '</div>';
+  const initials = controlData.user.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('');
+  return '<div class="desk-identity"><span class="desk-avatar" aria-hidden="true">' + escape(initials) +
+    '</span><div><strong>' + escape(controlData.user.name) + '</strong><p>' + escape(controlData.user.role_label) +
+    '</p></div><div class="actions"><button type="button" class="button secondary" data-work-refresh>Обновить</button>' +
+    '<a class="button primary" href="#workflow">' + icon('journal') + 'Все задания ОТК</a></div></div>' + summary +
+    reportCard('Мои задачи',fmt(filtered.length) + ' из ' + fmt(items.length) + ' · сначала ближайшие сроки',
+      employeeQueueTable(filtered));
+}
+
 function employeeSelect(label,key,allowed) {
   return '<label>' + label + '<select required name="' + key + '"><option value="">Выберите сотрудника</option>' +
     controlData.employees.filter(allowed).map(item=>'<option value="' + item.id + '">' + escape(item.name) +
@@ -73,15 +167,19 @@ function controlReport() {
     return reportCard('Задания ОТК','Для работы с заданиями нужны именные учётные записи',
       empty('Администратор создаёт сотрудников на сервере. Порядок указан в README.'));
   }
-  const people = controlData.user;
-  const visible = controlData.tasks.filter(task=>controlView==='all' || (people &&
-    (task.assignee===people.id || task.act?.measures.some(measure=>measure.owner===people.id && !measure.completed))));
+  if (!controlData.user) return '<div class="loading">Загрузка заданий…</div>';
+  const visible = controlData.tasks;
   const selected = controlData.tasks.find(task=>task.id===controlId);
   const worktabs = [
     ['all','Все задания'],
-    ['mine','Мои задания и меры']
+    ['mine','Мои задачи']
   ].map(([mode,label])=>controlButton(mode,label,'',mode===controlView)).join('');
-  return '<div class="report-switch">' + worktabs + '</div>' +
+  const tabs = '<div class="report-switch">' + worktabs + '</div>';
+  if (controlView==='mine' && !selected) {
+    const queue = employeeQueue();
+    return tabs + reportCard('Мои задачи',fmt(queue.length) + ' поручений по вашей роли',employeeQueueTable(queue));
+  }
+  return tabs +
     reportCard('Задания ОТК','Задание, карта результатов контроля и акт связаны в общей базе',
       reportTable(['Задание','ТМЦ','МТП','Производственная операция','Контролёр','Срок','Этап','Акт ОК'],
         visible.map(task=>[
@@ -135,9 +233,10 @@ function taskDetail(task) {
       (act.recheck ? '<div class="card-note">Повторный контроль: ' + escape(act.recheck) + '</div>' : '') + measures,
       '<div class="actions">' + actions + '</div>');
   }
-  return '<div id="task-detail">' + reportCard('Задание № ' + task.id,'Контролёр: ' + escape(task.assignee_name) +
+  return '<div id="task-detail" tabindex="-1">' + reportCard('Задание № ' + task.id,'Контролёр: ' + escape(task.assignee_name) +
     ' · Срок: ' + day(task.due) + ' · В партии: ' + fmt(task.quantity),values) +
-    reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls) + actCard + '</div>';
+    '<div id="task-card" tabindex="-1">' + reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls) +
+    '</div>' + (actCard ? '<div id="task-act" tabindex="-1">' + actCard + '</div>' : '') + '</div>';
 }
 
 function createControlTask() {
@@ -194,8 +293,27 @@ function controlMutation(title,task,action,body,extras={}) {
   });
 }
 
+function focusControlRoute() {
+  if (!controlId) return;
+  const [, ,step, measureId] = location.hash.slice(1).split('/');
+  const measure = step==='measure' && /^[1-9]\d*$/.test(measureId)
+    ? $('[data-control="measure-result"][data-id="'+controlId+'-'+measureId+'"]') : null;
+  const target = measure || (step==='card' ? $('#task-card') : step==='act' || step==='measure' ? $('#task-act') : null)
+    || $('#task-detail');
+  if (target) {
+    target.scrollIntoView({block:'start'});
+    target.focus({preventScroll:true});
+  }
+}
+
 function handleControl(action, id) {
-  if (action==='all' || action==='mine') { controlView=action; controlId=null; render(); return; }
+  if (action==='all' || action==='mine') {
+    controlView=action;
+    controlId=null;
+    if (location.hash!=='#workflow') location.hash='workflow';
+    else render();
+    return;
+  }
   if (action==='new') { createControlTask(); return; }
   const [taskId,measure] = String(id).split('-').map(Number);
   const task = controlData.tasks.find(item=>item.id===taskId);

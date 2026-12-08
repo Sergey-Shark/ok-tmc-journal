@@ -112,7 +112,8 @@ async function refresh() {
   $('#sign-out').hidden = !data.shared;
   $('#session-name').hidden = !data.shared;
   $('#session-name').textContent = data.user?.name || '';
-  if (section==='workflow') await refreshControl();
+  if (data.shared && !location.hash) section = 'desk';
+  if (section==='workflow' || section==='desk') await refreshControl();
   const version = $('#app-version');
   version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
     data.version ? 'Версия ' + data.version : '';
@@ -128,6 +129,7 @@ async function refresh() {
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
   if (section==='tools') await refreshAudit();
   else render();
+  if (section==='workflow') focusControlRoute();
 }
 
 function codes(values) {
@@ -139,7 +141,7 @@ function codes(values) {
 }
 
 function route() {
-  const next = location.hash.slice(1);
+  const [next,id] = location.hash.slice(1).split('/');
   if (next !== 'journal') delete filters.q;
   section = Object.hasOwn(sections, next) ? next : 'overview';
   selectedCode = '';
@@ -147,10 +149,16 @@ function route() {
   reportChoice = '';
   remarkStatus = '';
   if (section==='tools') refreshAudit();
-  if (section==='workflow' && data.headers.length) {
-    refreshControl().then(()=>{if(section==='workflow') render();}).catch(error=>notify(error.message,true));
+  controlId = section==='workflow' && /^[1-9]\d*$/.test(id) ? Number(id) : null;
+  if (section==='desk') deskFilter = 'all';
+  if ((section==='workflow' || section==='desk') && data.headers.length) {
+    const hash = location.hash;
+    refreshControl().then(()=>{
+      if (location.hash!==hash) return;
+      render();
+      if (section==='workflow') focusControlRoute();
+    }).catch(error=>notify(error.message,true));
   }
-  controlId = null;
   page = 1;
   sort = [1,-1];
   render();
@@ -381,6 +389,9 @@ function recordTable(items, analysis) {
 function render() {
   if (!data.headers.length) return;
   const [name,title,description] = sections[section];
+  const personalDesk = section==='desk' && data.shared;
+  const workflowPage = section==='workflow' || personalDesk;
+  document.body.classList.toggle('control-theme',workflowPage);
   const items = filtered();
   const stats = quantities(items);
   const analysis = section === 'defects' || section === 'causes';
@@ -396,16 +407,16 @@ function render() {
         key==='tools' ? '<div class="nav-caption report-nav">ДАННЫЕ</div>' : '') + '<a href="#' + key +
       '" class="' + (key===section?'active':'') + '"' + (key===section?' aria-current="page"':'') + '>' + icon(glyphs[key] || key) +
       '<span>' + sections[key][0] + '</span></a>').join('');
-  const report = {desk:deskReport,workflow:controlReport,acts:actReport,actions:actionsReport,repeat:repeatReport,operations:operationReport,tools:toolsReport}[section];
+  const report = {desk:personalDesk ? employeeDesk : deskReport,workflow:controlReport,acts:actReport,actions:actionsReport,repeat:repeatReport,operations:operationReport,tools:toolsReport}[section];
   $('#main').innerHTML = '<div class="page-heading"><div><h1>' + title + '</h1><p>' + description + '</p></div>' +
-    '<div class="period-label">' + icon('calendar') + '<span>' + day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div></div>' +
-    (['tools','workflow'].includes(section) ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
+    (workflowPage ? '' : '<div class="period-label">' + icon('calendar') + '<span>' + day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div>') + '</div>' +
+    (workflowPage || section==='tools' ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
       '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' + escape(filters.q || '') +
-      '"></label><span>Найдено: ' + count + '</span></div>' : '') + (['tools','workflow','acts','actions'].includes(section) ? '' : metrics(stats)) +
+      '"></label><span>Найдено: ' + count + '</span></div>' : '') + (workflowPage || ['tools','acts','actions'].includes(section) ? '' : metrics(stats)) +
     (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) + remarksOverview(items) :
       analysis ? codeReport(items,stats) + recordTable(details,true) + relatedRemarks(details,section==='defects' ? selectedCode : '') :
         recordTable(items,false)) +
-    (['tools','workflow'].includes(section) ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
+    (workflowPage || section==='tools' ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
     '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
 }
@@ -526,6 +537,18 @@ $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
   if (!control) return;
   const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
+  if (control.dataset.deskFilter) {
+    deskFilter = control.dataset.deskFilter;
+    render();
+    $('[data-desk-filter="'+deskFilter+'"]').focus();
+    return;
+  }
+  if (control.hasAttribute('data-work-refresh')) {
+    control.disabled = true;
+    refreshControl().then(()=>{if(section==='desk') render();}).catch(error=>notify(error.message,true))
+      .finally(()=>{control.disabled=false;});
+    return;
+  }
   if (control.dataset.control) { handleControl(control.dataset.control,control.dataset.id); return; }
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }
