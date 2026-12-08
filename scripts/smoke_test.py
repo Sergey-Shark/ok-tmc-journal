@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -73,6 +74,8 @@ class JournalSmokeTest(unittest.TestCase):
                 for login, name, role in [('planner','Постановщик','planner'),('inspector','Контролёр','inspector'),
                                           ('head','Начальник','head')]:
                     workflow.create_user(connection,login,name,role,'Test-only-password')
+            with self.assertRaises(sqlite3.ProgrammingError):
+                connection.execute('SELECT 1')
 
             def action(user, operation, task, data):
                 with server.database() as connection:

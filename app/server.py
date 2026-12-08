@@ -1,6 +1,7 @@
 import datetime as dt
 import os
 from collections import Counter
+from contextlib import closing, contextmanager
 from xml.etree.ElementTree import ParseError
 import io
 import json
@@ -117,10 +118,11 @@ def production_remarks(sheet):
     return records
 
 
+@contextmanager
 def database():
-    connection = sqlite3.connect(DB)
-    connection.execute("PRAGMA foreign_keys=ON")
-    return connection
+    with closing(sqlite3.connect(DB)) as connection, connection:
+        connection.execute("PRAGMA foreign_keys=ON")
+        yield connection
 
 
 def encode(data):
@@ -286,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             with tempfile.TemporaryDirectory() as directory:
                 backup = Path(directory) / 'journal.sqlite3'
-                with sqlite3.connect(backup) as target, database() as source:
+                with closing(sqlite3.connect(backup)) as target, database() as source:
                     source.backup(target)
                 self.send(backup.read_bytes(), 'application/octet-stream', filename='journal-ok.sqlite3')
         elif self.path in static:

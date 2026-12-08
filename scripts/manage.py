@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 REPO = 'Sergey-Shark/ok-tmc-journal'
@@ -57,8 +58,8 @@ def program_version(folder):
 
 def copy_database(source, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True) as db:
-        with sqlite3.connect(destination) as backup:
+    with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        with closing(sqlite3.connect(destination)) as backup:
             db.backup(backup)
             if backup.execute('PRAGMA quick_check').fetchone() != ('ok',):
                 raise RuntimeError(f'Не удалось проверить резервную копию: {destination}')
@@ -218,9 +219,8 @@ class Maintenance:
             executable = self.python(folder)
             has_rows = False
             if db.is_file():
-                with sqlite3.connect(db) as copy:
+                with closing(sqlite3.connect(db)) as copy:
                     has_rows = copy.execute("SELECT 1 FROM sqlite_master WHERE name='records'").fetchone() is not None and copy.execute('SELECT 1 FROM records LIMIT 1').fetchone() is not None
-                copy.close()
                 if not has_rows:
                     print('В копии рабочей базы нет записей ОК. Заполню её примерами.', flush=True)
             self.prepare_review(folder,executable,db,sha,examples=not has_rows)
@@ -334,7 +334,7 @@ def main():
                 run([sys.executable, str(script), options.action, '--home', str(maintenance.home), '--local'])
                 return
         maintenance.state.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(maintenance.state / 'maintenance.sqlite3', timeout=0) as lock:
+        with closing(sqlite3.connect(maintenance.state / 'maintenance.sqlite3', timeout=0)) as lock, lock:
             try:
                 lock.execute('BEGIN IMMEDIATE')
             except sqlite3.OperationalError as error:
