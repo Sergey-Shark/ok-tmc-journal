@@ -42,7 +42,7 @@ def run_window(source_path=None):
             title += ' · БАЗА С ПРИМЕРАМИ'
         elif os.environ.get('JOURNAL_REVIEW'):
             title += ' · ПРОВЕРКА ПРАВОК · ' + os.environ['JOURNAL_REVIEW']
-        webview.create_window(title,url,width=1440,height=920,min_size=(760,550))
+        webview.create_window(title,url,width=1440,height=920,min_size=(720,500),maximized=True)
         webview.start(gui='edgechromium' if sys.platform=='win32' else None)
 
     address = '' if os.environ.get('JOURNAL_REVIEW') else workplace_url()
