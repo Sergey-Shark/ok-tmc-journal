@@ -192,10 +192,15 @@ class Maintenance:
         for i, branch in enumerate(branches, 1):
             summary = self.git('log', '-1', '--format=%s', branch)
             print(f'{i}. {branch.removeprefix(BRANCHES)} — {summary}')
-        index = 1 if len(branches) == 1 else int(input('Номер ветки для проверки: '))
-        if not 1 <= index <= len(branches):
-            raise RuntimeError('Выберите номер из списка.')
-        ref = branches[index - 1]
+        choices = {str(index): ref for index, ref in enumerate(branches, 1)}
+        ref = branches[0]
+        if len(branches) > 1:
+            while True:
+                answer = input('Номер ветки для проверки [1]: ').strip() or '1'
+                if answer in choices:
+                    ref = choices[answer]
+                    break
+                print(f'Введите номер от 1 до {len(branches)} или нажмите Enter для выбора 1.')
         sha = self.git('rev-parse', ref)
         if self.git('merge-base', main, sha) != main:
             raise RuntimeError('Ветка отстаёт от main. Сначала обновите ветку и проверьте её заново.')
