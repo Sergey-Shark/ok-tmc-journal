@@ -88,7 +88,7 @@ class JournalSmokeTest(unittest.TestCase):
             record = next(row for row in server.load()['records'] if row[0]==entry)
             self.assertEqual(record[45],number)
             self.assertEqual(record[48],'Допустить')
-            for kind, address, value in [('card','F15','0,64'),('act','G4',number),('act','D89','Допустить')]:
+            for kind, address, value in [('card','E16','0,64'),('act','G4',number),('act','D89','Допустить')]:
                 book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(item,kind,{})),read_only=True)
                 try:
                     self.assertEqual(book.active[address].value,value)

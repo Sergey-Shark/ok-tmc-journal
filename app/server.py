@@ -17,6 +17,7 @@ from pathlib import Path
 import openpyxl
 
 import workflow
+from print_forms import PrintError, render_pdf
 
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 
@@ -256,17 +257,24 @@ class Handler(BaseHTTPRequestHandler):
                     if self.path == '/api/workflow':
                         self.json(data)
                         return
-                    match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.xlsx',self.path)
+                    match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.(xlsx|pdf)',self.path)
                     if not match:
                         raise workflow.WorkflowError('Документ не найден',404)
                     task = next((item for item in data['tasks'] if item['id']==int(match[1])),None)
                     if task is None:
                         raise workflow.WorkflowError('Задание не найдено',404)
-                    self.send(workflow.workbook_document(task,match[2],load()),
-                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                              filename=f'{match[2]}-OK-{task["id"]}.xlsx')
+                payload = workflow.workbook_document(task,match[2],load())
+                extension = match[3]
+                if extension=='pdf':
+                    payload = render_pdf(payload)
+                    content_type = 'application/pdf'
+                else:
+                    content_type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                self.send(payload,content_type,filename=f'{match[2]}-OK-{task["id"]}.{extension}')
             except workflow.WorkflowError as error:
                 self.json({'error':str(error)},error.status)
+            except PrintError as error:
+                self.json({'error':str(error)},503)
         elif self.path == '/api/audit':
             with database() as connection:
                 rows = connection.execute('SELECT at, actor, action, target FROM audit ORDER BY id DESC LIMIT 200').fetchall()

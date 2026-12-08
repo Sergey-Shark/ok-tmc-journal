@@ -531,16 +531,32 @@ function editRecord(id) {
   dialog.showModal();
 }
 
+async function downloadFile(response,filename) {
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 async function exportSelection() {
   try {
     const response = await request('export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:exportRows.map(row=>row.id)})});
-    const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'Журнал ОК ТМЦ.xlsx';
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    await downloadFile(response,'Журнал ОК ТМЦ.xlsx');
   } catch (issue) { notify(issue.message,true); }
+}
+
+async function printDocument(button) {
+  const {print:kind,task} = button.dataset;
+  button.disabled = true;
+  notify('Формирую печатную форму PDF…');
+  try {
+    const response = await request('workflow/' + task + '/' + kind + '.pdf');
+    await downloadFile(response,(kind==='card'?'Карта результатов контроля':'Акт ОК')+' '+task+'.pdf');
+    notify('PDF готов к печати');
+  } catch (issue) { notify(issue.message,true); }
+  finally { button.disabled = false; }
 }
 
 $('#main').addEventListener('change', event => {
@@ -589,6 +605,7 @@ $('#main').addEventListener('click', event => {
       .finally(()=>{control.disabled=false;});
     return;
   }
+  if (control.dataset.print) { printDocument(control); return; }
   if (control.dataset.control) { handleControl(control.dataset.control,control.dataset.id); return; }
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }

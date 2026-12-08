@@ -10,7 +10,8 @@ const taskFields = {
 const measurementFields = [
   ['operation_no','№ операции'],['parameter','Параметр'],['tool','Инструмент'],['first','Первая деталь'],
   ['first_value','Первое значение'],['middle','Промежуточная деталь'],['middle_value','Промежуточное значение'],
-  ['last','Последняя деталь'],['last_value','Последнее значение'],['note','Примечание']
+  ['last','Последняя деталь'],['last_value','Последнее значение'],['np_parts','№ негодных деталей'],
+  ['np_decisions','Заключение по негодным деталям'],['note','Примечание']
 ];
 let controlData = {tasks:[],employees:[],user:null};
 let controlView = 'all';
@@ -208,7 +209,9 @@ function taskDetail(task) {
     reportTable(measurementFields.map(([,label])=>label),
       card.measurements.map(line=>measurementFields.map(([key])=>escape(line[key] || '—')))) +
     (card.notes ? '<p class="card-note">' + escape(card.notes) + '</p>' : '') : empty('Ожидает оформления контролёром');
-  const controls = card ? download('card','Карта Excel') :
+  const pdf = (kind,label)=>'<button type="button" class="button secondary" data-print="' + kind +
+    '" data-task="' + task.id + '">' + icon('download') + label + '</button>';
+  const controls = card ? '<div class="actions">' + pdf('card','Карта PDF') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl() ? controlButton('card','Оформить карту',task.id,true) : '';
   let actCard = '';
   if (card?.np && !act) {
@@ -217,7 +220,7 @@ function taskDetail(task) {
         controlButton('act','Оформить акт ОК',task.id,true) : '');
   } else if (act) {
     const isOpen = act.status==='open';
-    let actions = download('act','Акт Excel');
+    let actions = pdf('act','Акт PDF') + download('act','Акт Excel');
     if (isOpen && canControl('engineer','head')) actions += controlButton('measure','Назначить меру',task.id);
     if (isOpen && (ownsTask || canControl('engineer','head'))) actions += controlButton('recheck','Повторный контроль',task.id);
     if (isOpen && canControl('head')) actions += controlButton('approve','Утвердить акт',task.id,true);
@@ -255,8 +258,12 @@ function createControlTask() {
 
 function controlMeasurement(index,operation='') {
   return '<fieldset class="measurement-line"><legend>Параметр ' + (index+1) + '</legend><div class="form-grid">' +
-    measurementFields.map(([key,label])=>textField(label,key+'-'+index,{required:key==='parameter',
-      value:key==='operation_no' ? operation : '',limit:1000})).join('') + '</div></fieldset>';
+    measurementFields.map(([key,label])=>{
+      const multiple = ['middle','middle_value'].includes(key);
+      return textField(label + (multiple ? ' (по одному на строку)' : ''),key+'-'+index,{
+        required:key==='parameter',type:multiple || ['np_parts','np_decisions','note'].includes(key) ? 'textarea' : 'text',
+        value:key==='operation_no' ? operation : '',limit:1000});
+    }).join('') + '</div></fieldset>';
 }
 
 function createControlCard(task) {
