@@ -33,7 +33,7 @@ const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 const sections = {
   workflow: ['Задания ОТК', 'Задания и результаты контроля', 'Операционный контроль от задания до акта'],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
-  overview: ['Обзор контроля', 'Операционный контроль', 'Результаты проверок товарно-материальных ценностей'],
+  overview: ['Проверенные ТМЦ', 'Количество проверенных ТМЦ по результатам операционного контроля', ''],
   journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
   defects: ['Дефекты НП', 'Анализ дефектов НП', 'Несоответствующая продукция по кодам дефектов'],
   causes: ['Причины НП', 'Анализ причин НП', 'Несоответствующая продукция по кодам причин'],
@@ -41,8 +41,11 @@ const sections = {
   actions: ['Корректирующие действия', 'Корректирующие действия', 'Причины отклонений, мероприятия и сроки'],
   repeat: ['Повторяемость', 'Повторяемость несоответствий', 'Коды причин и дефектов, операции и назначения'],
   operations: ['Операции и участки', 'НП по операциям и участкам', 'Количество несоответствующей продукции в производственных разрезах'],
-  tools: ['Справочники и журнал', 'Справочники и журнал изменений', 'Коды причин и дефектов, действия операторов и резервное копирование']
+  tools: ['Справочники', 'Справочники и журнал изменений', 'Коды причин и дефектов, действия операторов и резервное копирование']
 };
+const analyticsTabs = ['overview','acts','defects','causes','actions','repeat','operations'];
+const primaryTabs = [['desk','Рабочий стол сотрудника'],['overview','Аналитика'],
+  ['workflow','Задания ОТК'],['journal','Журнал ОК'],['tools','Справочники']];
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
   [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение'],
@@ -50,7 +53,7 @@ const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'
   [14,'№ контрольной операции'],[47,'Решение по акту'],[43,'Заключение']];
 const numeric = new Set([18,19,20,51,52]);
 const pageSize = 20;
-const reportColors = ['#2866dd','#ee734d','#e9a43c','#7d89a6'];
+const reportColors = ['#a69bfb','#eeba61','#a4b8db','#7594aa'];
 const results = ['Соответствующая продукция','Брак','На согласовании','Прочая НП'];
 let data = {records: [], headers: []};
 let rows = [];
@@ -101,7 +104,7 @@ async function refresh() {
   } catch (issue) {
     if (issue.status!==401) throw issue;
     data = {headers:[]};
-    $('#nav').innerHTML = '';
+    for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
     for (const id of ['operator','add','import','sign-out','session-name','app-version']) document.getElementById(id).hidden=true;
     await sessionLogin();
     return;
@@ -127,6 +130,7 @@ async function refresh() {
   }));
   indexRemarks(data.production_remarks || [],rows);
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
+  $('#source-count').hidden = false;
   if (section==='tools') await refreshAudit();
   else render();
   if (section==='workflow') focusControlRoute();
@@ -216,14 +220,19 @@ function select(field, label) {
     '</select></label>';
 }
 
-function filterPanel() {
-  const moreCount = filterFields.slice(3).filter(([key]) => filters[key]).length;
-  return '<form class="filter-panel" id="filters"><div class="filter-row">' +
+function filterPanel(sidebar = false) {
+  const preferred = [2,17,12,9,10,44];
+  const visible = sidebar ? preferred.map(key=>filterFields.find(([field])=>field===key)) : filterFields.slice(0,3);
+  const extra = filterFields.filter(field=>!visible.includes(field));
+  const moreCount = extra.filter(([key]) => filters[key]).length;
+  return '<form class="filter-panel' + (sidebar?' analytics-filters':'') + '" id="filters">' +
+    (sidebar ? '<h2>' + icon('filter') + 'Фильтры</h2>' : '') + '<div class="filter-row">' +
     '<label class="period">Период контроля<span class="date-pair"><input type="date" aria-label="Начало периода" data-filter="from" value="' + (filters.from || '') + '"><span>—</span><input type="date" aria-label="Конец периода" data-filter="to" value="' + (filters.to || '') + '"></span></label>' +
-    filterFields.slice(0,3).map(([field,label]) => select(field,label)).join('') +
-    '<button type="button" class="button secondary filter-more" data-action="filters" aria-expanded="' + expanded + '">' + icon('filter') + 'Фильтры' + (moreCount ? ' · ' + moreCount : '') + '</button></div>' +
-    (expanded ? '<div class="filter-extra">' + filterFields.slice(3).map(([field,label])=>select(field,label)).join('') + '</div>' : '') +
-    (Object.values(filters).some(Boolean) ? '<button type="button" class="text-button reset" data-action="reset">Сбросить фильтры</button>' : '') +
+    visible.map(([field,label]) => select(field,label)).join('') +
+    '<button type="button" class="button secondary filter-more" data-action="filters" aria-expanded="' + expanded + '">' +
+    icon('filter') + (sidebar?'Дополнительные фильтры':'Фильтры') + (moreCount ? ' · ' + moreCount : '') + '</button></div>' +
+    (expanded ? '<div class="filter-extra">' + extra.map(([field,label])=>select(field,label)).join('') + '</div>' : '') +
+    (sidebar || Object.values(filters).some(Boolean) ? '<button type="button" class="button primary reset" data-action="reset">Сбросить фильтры</button>' : '') +
     '</form>';
 }
 
@@ -314,16 +323,40 @@ function byProduct(items) {
   return [...products].map(([name,group]) => [name,series(group)]).sort((a,b) => b[1].reduce((x,y)=>x+y,0)-a[1].reduce((x,y)=>x+y,0)).slice(0,12);
 }
 
-function ranking(items) {
+function rankings(items) {
   const products = byProduct(items);
-  const highest = products[0]?.[1].reduce((a,b)=>a+b,0) || 1;
-  return '<article class="card chart-card"><div class="card-heading"><div><h2>Результаты по наименованиям ТМЦ</h2><p>Изделия с наибольшим объёмом проверок</p></div><a class="text-button" href="#journal">К журналу ' + icon('arrow') + '</a></div>' +
-    (products.length ? '<div class="ranking">' + products.map(([name,values]) => {
+  const maximum = products[0]?.[1].reduce((a,b)=>a+b,0) || 1;
+  const percent = new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1});
+  return [[false,'Количество проверенных изделий по ТМЦ'],[true,'Соотношение результатов по ТМЦ']].map(([relative,title])=>{
+    const bars = products.map(([name,raw])=>{
+      const values = raw.map(v=>Math.max(0,v));
       const total = values.reduce((a,b)=>a+b,0);
-      return '<button class="rank-row" data-product="' + escape(name) + '"><span title="' + escape(name) + '">' + escape(name) +
-        '</span><span class="rank-track">' + values.map((v,i)=>'<i style="width:' + Math.max(0,100*v/highest) + '%;background:' + reportColors[i] + '"></i>').join('') +
-        '</span><b>' + fmt(total) + '</b></button>';
-    }).join('') + '</div>' : empty()) + '</article>';
+      const denominator = (relative ? total : maximum) || 1;
+      const segments = values.map((value,i)=>{
+        if (!value) return '';
+        const width = Math.min(100,value/denominator*100);
+        const label = relative ? percent.format(value/denominator) : fmt(value);
+        return '<i style="width:' + width + '%;background:' + reportColors[i] + '" title="' + results[i] +
+          ' · ' + label + '">' + (width >= 12 ? label : '') + '</i>';
+      }).join('');
+      const unavailable = name==='Без наименования';
+      return '<button class="rank-row" data-product="' + escape(name) + '" aria-pressed="' +
+        (filters[2]===name) + '"' + (unavailable?' disabled':'') + '><span title="' + escape(name) + '">' + escape(name) +
+        '</span><span class="rank-track">' + segments + '</span>' +
+        (relative?'':'<b>' + fmt(total) + '</b>') + '</button>';
+    }).join('');
+    return reportCard(title,'Двенадцать наименований с наибольшим объёмом проверок',
+      legend(results,reportColors) + (bars?'<div class="ranking' + (relative?' relative':'') + '">' + bars + '</div>':empty()));
+  }).join('');
+}
+
+function navigation(analytics) {
+  const links = (entries,active,label)=>entries.map(([key,name])=>
+    '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
+  $('#nav').innerHTML = links(primaryTabs,analytics?'overview':section,analytics?'location':'page');
+  $('#nav').hidden = false;
+  $('#subnav').hidden = !analytics;
+  if (analytics) $('#subnav').innerHTML = links(analyticsTabs.map(key=>[key,sections[key][0]]),section,'page');
 }
 
 function empty(message = 'По выбранным фильтрам данных нет') {
@@ -367,7 +400,7 @@ function recordTable(items, analysis) {
   const start = (page-1)*pageSize;
   const stats = quantities(items);
   return '<article class="card chart-card records-card"><div class="card-heading table-heading"><div><h2>' +
-    (analysis ? 'Детализация несоответствий' : 'Записи журнала') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
+    (analysis ? 'Детализация несоответствий' : section==='overview' ? 'Детализация по проверенным ТМЦ' : 'Записи журнала') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
     '</h2><p>' + fmt(items.length) + ' записей по текущим фильтрам</p></div><div class="actions">' +
     (selectedCode ? '<button class="button secondary" data-action="clear-code">Снять выбор кода</button>' : '') +
     '<button class="button secondary" data-action="columns">' + (wideColumns ? 'Краткий вид' : 'Все поля') + '</button>' +
@@ -388,37 +421,40 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
-  const [name,title,description] = sections[section];
+  const [,title,description] = sections[section];
+  const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
   const workflowPage = section==='workflow' || personalDesk;
-  document.body.classList.toggle('control-theme',workflowPage);
   const items = filtered();
   const stats = quantities(items);
-  const analysis = section === 'defects' || section === 'causes';
-  const details = analysis ? items.filter(row=>number(row.values[20])>0 &&
+  const codePage = section==='defects' || section==='causes';
+  const details = codePage ? items.filter(row=>number(row.values[20])>0 &&
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
-  const count = fmt(items.length);
-  $('#crumb').textContent = name;
-  const glyphs = {workflow:'scan',desk:'home',acts:'journal',actions:'check',repeat:'clock',operations:'box',tools:'database'};
-  $('#nav').innerHTML = '<div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>' +
-    ['desk','workflow','overview','journal','defects','causes','acts','actions','repeat','operations','tools'].map(key =>
-      (key==='defects' ? '<div class="nav-caption report-nav">АНАЛИТИКА НП</div>' :
-        key==='tools' ? '<div class="nav-caption report-nav">ДАННЫЕ</div>' : '') + '<a href="#' + key +
-      '" class="' + (key===section?'active':'') + '"' + (key===section?' aria-current="page"':'') + '>' + icon(glyphs[key] || key) +
-      '<span>' + sections[key][0] + '</span></a>').join('');
-  const report = {desk:personalDesk ? employeeDesk : deskReport,workflow:controlReport,acts:actReport,actions:actionsReport,repeat:repeatReport,operations:operationReport,tools:toolsReport}[section];
-  $('#main').innerHTML = '<div class="page-heading"><div><h1>' + title + '</h1><p>' + description + '</p></div>' +
-    (workflowPage ? '' : '<div class="period-label">' + icon('calendar') + '<span>' + day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div>') + '</div>' +
-    (workflowPage || section==='tools' ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
-      '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' + escape(filters.q || '') +
-      '"></label><span>Найдено: ' + count + '</span></div>' : '') + (workflowPage || ['tools','acts','actions'].includes(section) ? '' : metrics(stats)) +
-    (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) + remarksOverview(items) :
-      analysis ? codeReport(items,stats) + recordTable(details,true) + relatedRemarks(details,section==='defects' ? selectedCode : '') :
-        recordTable(items,false)) +
-    (workflowPage || section==='tools' ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
+  navigation(analytics);
+  const report = {desk:personalDesk ? employeeDesk : deskReport, workflow:controlReport,
+    acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
+  const pageTitle = '<div class="page-heading' + (analytics?' analytics-heading':'') + '"><div><h1>' + title + '</h1>' +
+    (description?'<p>'+description+'</p>':'') + '</div>' +
+    (workflowPage || analytics ? '' : '<div class="period-label">' + icon('calendar') + '<span>' +
+       day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div>') + '</div>';
+  const search = section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
+    '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' +
+    escape(filters.q || '') + '"></label><span>Найдено: ' + fmt(items.length) + '</span></div>' : '';
+  const content = report ? report(items) : section==='overview' ?
+    '<div class="chart-grid analytics-rankings">' + rankings(items) + '</div>' +
+      recordTable(items,false) + '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + remarksOverview(items) :
+    codePage ? codeReport(items,stats) + recordTable(details,true) + relatedRemarks(details,section==='defects'?selectedCode:'') :
+      recordTable(items,false);
+  const summary = workflowPage || ['tools','acts','actions'].includes(section) ? '' : metrics(stats);
+  const info = (workflowPage || section==='tools' ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
     '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
+  $('#main').classList.toggle('analytics-page',analytics);
+  $('#main').innerHTML = pageTitle + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
+    '<div class="analytics-content">' + summary + content + info + '</div></div>' :
+    (workflowPage || section==='tools' ? '' : filterPanel()) + search + summary + content + info);
+
 }
 
 function editRecord(id) {
@@ -511,12 +547,16 @@ $('#main').addEventListener('change', event => {
   const target = event.target;
   const key = target.dataset.filter;
   if (key) {
+    const filterScroll = $('#filters')?.scrollTop || 0;
     filters[key] = target.value;
     page = 1;
     selectedCode = '';
     reportChoice = '';
     remarkStatus = '';
     render();
+    $('#filters').scrollTop = filterScroll;
+    const updated = [...$('#filters').querySelectorAll('[data-filter]')].find(input=>input.dataset.filter===key);
+    updated?.focus({preventScroll:true});
   }
   if (target.id==='remark-status') { remarkStatus = target.value; render(); }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
@@ -579,8 +619,10 @@ $('#main').addEventListener('click', event => {
   if (column!==undefined) { sort = [Number(column), sort[0]===Number(column) ? -sort[1] : 1]; page=1; }
   if (code) { selectedCode = selectedCode===code ? '' : code; page=1; }
   if (product) {
-    if (product === 'Без наименования') { notify('У этих записей не заполнено наименование ТМЦ'); return; }
-    filters[2]=product; location.hash='journal'; return;
+    filters[2]=filters[2]===product ? '' : product;
+    page=1;
+    render();
+    return;
   }
   if (action || column!==undefined || code) render();
   if (code && selectedCode) $('.records-card').scrollIntoView({block:'start',behavior:'smooth'});
