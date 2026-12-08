@@ -4,6 +4,8 @@ const pdmFields = ['№ акта НП','Имя файла','Начало эта�
   'Комментарий','Переход','Состояние','Пользователь','Дней на этапе','Минут на этапе','Дней согласования'];
 const decisionNames = ['Допустить','Брак','На согласовании','Прочие решения','Без решения'];
 const decisionColors = ['#289474','#e36b53','#e5a645','#6682bf','#a9b5c8'];
+const categoryColors = ['#a69bfb','#eeba61','#63c7a6','#77a9ef','#e58880','#c487bf',
+  '#71c9d6','#d2a27c','#a5c67b','#9c9baf','#667696'];
 const operationFields = [[12,'Вид производственной операции'],[13,'№ производственной операции'],
   [17,'Участок'],[11,'Назначение'],[2,'Наименование ТМЦ']];
 const codeGroups = ['Код дефекта НП','Код причины НП'];
@@ -44,7 +46,7 @@ function reportCard(title, subtitle, content, action = '') {
     '</p></div>' + action + '</div>' + content + '</article>';
 }
 
-function reportRank(entries, links = false) {
+function reportRank(entries, links = false, colors = decisionColors) {
   const max = Math.max(1,...entries.map(([,parts])=>parts.reduce((a,b)=>a+b,0)));
   return entries.length ? '<div class="report-ranks">' + entries.map(([name,parts,key]) => {
     const total = parts.reduce((a,b)=>a+b,0);
@@ -52,25 +54,28 @@ function reportRank(entries, links = false) {
     return '<div class="report-rank">' + (links ? '<button class="text-button" data-report-choice="' + escape(key) +
       '" title="' + escape(name) + '">' + label + '</button>' : label) +
       '<span class="rank-track">' + parts.map((value,i)=>'<i title="' + fmt(value) + '" style="width:' +
-      100*value/max + '%;background:' + (parts.length===1 ? reportColors[0] : decisionColors[i]) + '"></i>').join('') +
+      100*value/max + '%;background:' + (parts.length===1 ? reportColors[0] : colors[i]) + '"></i>').join('') +
       '</span><b>' + fmt(total) + '</b></div>';
   }).join('') + '</div>' : empty();
 }
 
 function categoricalChart(entries, colors, unit) {
+  if (!entries.length) return empty();
   const total = entries.reduce((sum,[,count])=>sum+count,0);
+  const positive = entries.reduce((sum,[,count])=>sum+Math.max(count,0),0);
+  const pct = new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1});
   let progress = 0;
   const gradient = entries.map(([,count],i)=>{
     const from = progress;
-    progress += total ? 100*count/total : 0;
+    progress += positive ? 100*Math.max(count,0)/positive : 0;
     return colors[i%colors.length] + ' ' + from + '% ' + progress + '%';
   });
   const labels = entries.map(([name,count],i)=>'<div title="' + escape(name) + '"><span><i style="background:' +
-    colors[i%colors.length] + '"></i>' + escape(name) + '</span><b>' + fmt(count) + '</b><small>' +
-    (total ? Math.round(100*count/total) : 0) + '%</small></div>');
-  return '<div class="donut" role="img" aria-label="' + escape(entries.map(([n,v])=>n + ' ' + fmt(v)).join(', ')) +
-    '" style="background:' + (total ? 'conic-gradient(' + gradient.join(',') + ')' : '#e8eef6') + '"><div><strong>' +
-    fmt(total) + '</strong><span>' + unit + '</span></div></div><div class="donut-legend">' + labels.join('') + '</div>';
+    colors[i%colors.length] + '"></i>' + '<em>' + escape(name) + '</em></span><b>' + fmt(count) + '</b><small>' +
+    pct.format(total ? count/total : 0) + '</small></div>');
+  return '<div class="donut-chart"><div class="donut-composition"><div class="donut" role="img" aria-label="' + escape(entries.map(([n,v])=>n + ' ' + fmt(v)).join(', ')) +
+    '" style="background:' + (positive ? 'conic-gradient(' + gradient.join(',') + ')' : 'var(--border)') + '"><div><strong>' +
+    fmt(total) + '</strong><span>' + unit + '</span></div></div><div class="donut-legend">' + labels.join('') + '</div></div></div>';
 }
 
 function categoryTop(entries, limit) {
@@ -166,12 +171,13 @@ function repeatReport(items) {
   ]);
   const selected = repeated.find(group=>group.key===reportChoice);
   const details = selected ? selected.records : [...new Map(repeated.flatMap(group=>group.records).map(row=>[row.id,row])).values()];
-  const charts = '<div class="chart-grid">' + reportCard(field==='operation' ? 'Повторения по № операции' : 'Повторяющиеся коды',
-    'Топ-10 по количеству записей',categoricalChart(categoryTop(top(repeated),10),decisionColors,'записей с повторами')) +
+  const charts = '<div class="chart-grid repeat-charts">' + reportCard(field==='operation' ? 'Повторения по № операции' : 'Повторяющиеся коды',
+    'Топ-10 по количеству записей',categoricalChart(categoryTop(top(repeated),10),categoryColors,'записей с повторами')) +
     (field==='operation' ? reportCard('ТМЦ с повторами','Группы по ТМЦ, назначению и номеру операции',
       reportTable(['ТМЦ','№ операции','Назначение','Записей'],rows)) :
       reportCard('Повторения в разных назначениях','В группе указано минимум два разных назначения',
-        categoricalChart(categoryTop(top(different),10),decisionColors,'записей с повторами'))) + '</div>';
+        filters[11] ? empty('Выбрано одно назначение производства') :
+          categoricalChart(categoryTop(top(different),10),categoryColors,'записей с повторами'))) + '</div>';
   return reportOptions([['defects','Коды дефектов'],['causes','Коды причин'],['operation','Операции и назначения']],field) +
     charts + (field==='operation' ? '' : reportCard('ТМЦ с повторами',
       'Повторение — минимум две записи с тем же ТМЦ и кодом. В детализации запись учитывается один раз.',
@@ -189,7 +195,7 @@ function operationReport(items) {
     reportCard('Количество НП по группам','Нажмите на группу для детализации',
       reportRank(entries.map(([name,count,key])=>[name,[count],key]),true)) +
     reportCard('Распределение НП','Пять крупнейших групп и прочие',
-      categoricalChart(categoryTop(entries,5),decisionColors,'изделий с НП')) + '</div>' +
+      categoricalChart(categoryTop(entries,5),categoryColors,'изделий с НП')) + '</div>' +
     (reportChoice ? '<div class="report-selection">' + escape(reportChoice==='~' ? 'Не указано' : reportChoice) +
       '<button class="button secondary" data-report-choice="">Сбросить выбор</button></div>' : '') + recordTable(details,true);
 }

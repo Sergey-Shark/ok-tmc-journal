@@ -16,6 +16,8 @@ import openpyxl
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 import server
 import workflow
+from print_forms import render_pdf
+from reportlab.lib.pagesizes import A4, landscape
 
 
 class JournalSmokeTest(unittest.TestCase):
@@ -88,12 +90,19 @@ class JournalSmokeTest(unittest.TestCase):
             record = next(row for row in server.load()['records'] if row[0]==entry)
             self.assertEqual(record[45],number)
             self.assertEqual(record[48],'Допустить')
-            for kind, address, value in [('card','F15','0,64'),('act','G4',number),('act','D89','Допустить')]:
+            for kind, address, value in [('card','E16','0,64'),('act','G4',number),('act','D89','Допустить')]:
                 book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(item,kind,{})),read_only=True)
                 try:
                     self.assertEqual(book.active[address].value,value)
                 finally:
                     book.close()
+            for kind, pages, size in [('card',1,landscape(A4)),('act',4,A4)]:
+                with self.subTest(pdf=kind):
+                    payload = render_pdf(workflow.workbook_document(item,kind,{}))
+                    self.assertTrue(payload.startswith(b'%PDF-'))
+                    self.assertEqual(payload.count(b'/Type /Page\n'),pages)
+                    width, height = (f'{dimension:.4f}'.rstrip('0') for dimension in size)
+                    self.assertEqual(payload.count(f'/MediaBox [ 0 0 {width} {height} ]'.encode()),pages)
             good = action(planner,'task',None,dict(product='Годная деталь',assignee=2,due='2026-12-10',quantity=3))['id']
             action(inspector,'card',good,{**card,'np':0,'defects':'','description':''})
             with self.assertRaises(workflow.WorkflowError) as outcome:

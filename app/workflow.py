@@ -6,11 +6,15 @@ import io
 import json
 import re
 import secrets
+from copy import deepcopy
 from http.cookies import SimpleCookie
+from itertools import groupby
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import openpyxl
+from openpyxl.drawing.image import Image
+from openpyxl.utils import get_column_letter
 
 FORMS = Path(__file__).resolve().parent / 'forms'
 ROLES = {'planner': 'Постановщик задания', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
@@ -23,7 +27,7 @@ TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наи�
                'direction': 'Направление производства', 'standard': 'НД на контроль', 'supplier': 'Поставщик',
                'instructions': 'Что проверить'}
 MEASUREMENT_FIELDS = ('operation_no', 'parameter', 'tool', 'first', 'first_value',
-                      'middle', 'middle_value', 'last', 'last_value', 'note')
+                      'middle', 'middle_value', 'last', 'last_value', 'np_parts', 'np_decisions', 'note')
 DECISIONS = ('Допустить','Доработать','Брак','Решение факультативно')
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS employees(
@@ -192,7 +196,7 @@ def list_tasks(connection, user):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
-               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name
+               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by,c.author
         FROM control_tasks t JOIN employees e ON e.id=t.created_by
         JOIN employees assigned ON assigned.id=t.assignee
         LEFT JOIN control_cards c ON c.task=t.id LEFT JOIN employees ca ON ca.id=c.author
@@ -208,14 +212,15 @@ def list_tasks(connection, user):
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
-         status, decision, recheck, drafter, approver) in connection.execute(sql):
-        items.append(dict(id=id_, created=created, creator=creator, assignee=assignee, assignee_name=name,
+         status, decision, recheck, drafter, approver, creator_id, inspector_id) in connection.execute(sql):
+        items.append(dict(id=id_, created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
                           due=due, quantity=qty, fields=json.loads(detail),
-                          card=json.loads(card) if card else None, entry=entry, inspector=author,
+                          card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute('SELECT id,name,role FROM employees ORDER BY name,id')]
-    return dict(tasks=items, employees=employees, user=dict(id=user[0], name=user[1], role=user[2]))
+    return dict(tasks=items, employees=employees, today=local_day().isoformat(),
+                user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 
 
 def create_task(connection, user, data):
@@ -256,6 +261,8 @@ def submit_card(connection, user, task_id, data, task):
         if not isinstance(measurement,dict):
             raise WorkflowError('Проверьте строки результатов')
         line = {key: text(measurement,key,1000,key=='parameter') for key in MEASUREMENT_FIELDS}
+        if max(map(len,[line['middle'].splitlines(),line['middle_value'].splitlines()]))>15:
+            raise WorkflowError('В форме предусмотрено до 15 промежуточных деталей на параметр')
         if not any(line[key] for key in ('first_value','middle_value','last_value','note')):
             raise WorkflowError('Укажите фактические результаты или примечание по каждому параметру')
         parsed.append(line)
@@ -402,20 +409,69 @@ def workbook_document(task, kind, dictionaries):
         cell.value = value
         if isinstance(value,str):
             cell.data_type='s'
+        elif isinstance(value,dt.date):
+            cell.number_format = 'dd.mm.yyyy'
 
     def assign(values):
         for address, value in values.items():
             put(address,value)
 
     if kind=='card':
-        assign({'I1':f'№ ОК-КРК-{task["id"]}','E2':' / '.join(filter(None,[data['product'],data['designation']])),
-                'E3':data['serial'],'E4':task['quantity'],'E5':data['melt'],'E6':data['standard'],
-                'E7':data['supplier'],'I2':dt.date.fromisoformat(card['date']),'I3':task['inspector'],
-                'E12':card['notes'],'E13':'Несоответствует' if card['np'] else 'Соответствует'})
-        for index, result in enumerate(card['measurements'], 15):
-            values = [index-14, *(result[k] for k in MEASUREMENT_FIELDS)]
-            for column, value in enumerate(values,1):
-                put(f'{chr(64+column)}{index}',value)
+        def operation(line):
+            return line['operation_no'] or data['operation_no'] or data['control_no']
+
+        templates = {sheet.title.removeprefix('КРК '):sheet for sheet in book.worksheets}
+        image_sources = {code:[(image._data(),deepcopy(image.anchor)) for image in template._images]
+                         for code,template in templates.items()}
+        task_codes = (data['control_no'],data['operation_no'])
+        batches = []
+        for operation_no,measurements in groupby(enumerate(card['measurements'],1),lambda pair: operation(pair[1])):
+            form_code = next((str(value).lstrip('0') for value in (operation_no,*task_codes)
+                              if str(value).lstrip('0') in templates),'15')
+            group = list(measurements)
+            batches.extend((form_code,group[offset:offset+2]) for offset in range(0,len(group),2))
+        issued_sheets = []
+        for page,(form_code,lines) in enumerate(batches,1):
+            template = templates[form_code]
+            sheet = book.copy_worksheet(template)
+            sheet.title = f'Печать {page}'
+            issued_sheets.append((sheet,template.title))
+            reference_note = template['E12'].value or ''
+            sheet.print_area = 'A1:AC23'
+            for payload,anchor in image_sources[form_code]:
+                logo = Image(io.BytesIO(payload))
+                logo.anchor = deepcopy(anchor)
+                sheet.add_image(logo)
+            identifier = f'№ ОК-КРК-{task["id"]}'
+            if len(batches)>1:
+                identifier += f' · {page}/{len(batches)}'
+            notes = [reference_note, card['notes']]
+            notes.extend(f'Параметр {sequence}: {line["note"]}' for sequence,line in lines if line.get('note'))
+            assign({'X1':identifier,'D2':' / '.join(filter(None,[data['product'],data['designation']])),
+                    'D3':data['serial'],'D4':task['quantity'],'D5':data['melt'],'D6':data['standard'],
+                    'D7':data['supplier'],'X2':dt.date.fromisoformat(card['date']),'X3':task['inspector'],
+                    'E12':'\n'.join(filter(None,notes)),
+                    'E13':'Заключение по результатам контроля: ' +
+                           ('Несоответствует' if card['np'] else 'Соответствует')})
+            put('B15',operation(lines[0][1]))
+            for index,(sequence,result) in enumerate(lines):
+                line = 15+index*2
+                assign({f'A{line}':sequence,
+                        f'C{line}':result['parameter'],f'D{line}':result['tool'],
+                        f'E{line}':result['first'],f'E{line+1}':result['first_value'],
+                        f'X{line}':result['last'],f'X{line+1}':result['last_value'],
+                        f'AB{line}':result.get('np_parts',''),f'AC{line}':result.get('np_decisions','')})
+                for field,row in [('middle',line),('middle_value',line+1)]:
+                    for col,value in enumerate(result[field].splitlines(),9):
+                        if col>23:
+                            raise WorkflowError('В карте более 15 промежуточных деталей. Разбейте измерения по параметрам.')
+                        put(f'{get_column_letter(col)}{row}',value)
+
+        for template in templates.values():
+            book.remove(template)
+        for page,(issued_sheet,title) in enumerate(issued_sheets,1):
+            issued_sheet.title = title if page==1 else f'{title} л{page}'
+        book.active = 0
     else:
         issued = dt.date.fromisoformat(act['issued'])
         assign({'G4':act['number'],'I4':issued,'L4':'Лист: 1','N4':'Листов: 3',
@@ -426,6 +482,11 @@ def workbook_document(task, kind, dictionaries):
                 'E51':act['number'],'H51':issued,'L51':'Лист: 2','M51':'Листов: 3','D89':act['decision'],
                 'E90':act['number'],'H90':issued,'L90':'Лист: 3','M90':'Листов: 3',
                 'F93':act['recheck'],'G131':act['number'],'I131':issued,'D127':act['approver'] or ''})
+        put('B12',f'Результаты ВИК смотри в картах результатов контроля № ОК-КРК-{task["id"]}')
+        for i,(code,description) in enumerate(dictionaries.get('Код причины НП',{}).items(),133):
+            if i>189:
+                break
+            put(f'A{i}',f'{code} — {description}')
         if act['approver']:
             put('H2',act['approver'])
         for column, desc_column, codes, name in [('B','C',card['causes'],'Код причины НП'),

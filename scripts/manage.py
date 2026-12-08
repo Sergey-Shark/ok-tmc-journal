@@ -19,7 +19,7 @@ REMOTE = f'https://github.com/{REPO}.git'
 MAIN = 'refs/remotes/origin/main'
 BRANCHES = 'refs/remotes/origin/codex/'
 FORM_TEMPLATES = {'app/forms/inspection-card.xlsx','app/forms/nonconformity-act.xlsx'}
-PROGRAM_FILES = FORM_TEMPLATES | {'app/workflow.py','app/forms/journal-headers.json','app/public/workflow.js','app/desktop.py', 'app/server.py', 'app/run.bat',
+PROGRAM_FILES = FORM_TEMPLATES | {'app/workflow.py','app/print_forms.py','app/forms/journal-headers.json','app/public/workflow.js','app/desktop.py', 'app/server.py', 'app/run.bat',
                  'app/public/index.html', 'app/public/app.js', 'app/public/reports.js',
                  'app/public/style.css', 'requirements.txt', 'requirements-desktop.txt',
                  'version.json', 'scripts/manage.py', 'scripts/smoke_test.py', 'scripts/maintenance.bat'}
@@ -192,10 +192,15 @@ class Maintenance:
         for i, branch in enumerate(branches, 1):
             summary = self.git('log', '-1', '--format=%s', branch)
             print(f'{i}. {branch.removeprefix(BRANCHES)} — {summary}')
-        index = 1 if len(branches) == 1 else int(input('Номер ветки для проверки: '))
-        if not 1 <= index <= len(branches):
-            raise RuntimeError('Выберите номер из списка.')
-        ref = branches[index - 1]
+        choices = {str(index): ref for index, ref in enumerate(branches, 1)}
+        ref = branches[0]
+        if len(branches) > 1:
+            while True:
+                answer = input('Номер ветки для проверки [1]: ').strip() or '1'
+                if answer in choices:
+                    ref = choices[answer]
+                    break
+                print(f'Введите номер от 1 до {len(branches)} или нажмите Enter для выбора 1.')
         sha = self.git('rev-parse', ref)
         if self.git('merge-base', main, sha) != main:
             raise RuntimeError('Ветка отстаёт от main. Сначала обновите ветку и проверьте её заново.')
@@ -307,7 +312,7 @@ class Maintenance:
             package = Path(temp) / f'ok-tmc-journal-{tag}.zip'
             self.package(sha, package)
             run(['gh', 'release', 'create', tag, str(package), '--repo', REPO,
-                 '--target', sha, '--title', f'Журнал ОК ТМЦ {tag}', '--notes', version['notes']])
+                 '--target', sha, '--title', f'Операционный контроль продукции {tag}', '--notes', version['notes']])
 
     def test(self):
         run([str(self.python(self.home, desktop=False)), str(self.home / 'scripts' / 'smoke_test.py')],

@@ -33,7 +33,7 @@ const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 const sections = {
   workflow: ['Задания ОТК', 'Задания и результаты контроля', 'Операционный контроль от задания до акта'],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
-  overview: ['Обзор контроля', 'Операционный контроль', 'Результаты проверок товарно-материальных ценностей'],
+  overview: ['Проверенные ТМЦ', 'Количество проверенных ТМЦ по результатам операционного контроля', ''],
   journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
   defects: ['Дефекты НП', 'Анализ дефектов НП', 'Несоответствующая продукция по кодам дефектов'],
   causes: ['Причины НП', 'Анализ причин НП', 'Несоответствующая продукция по кодам причин'],
@@ -41,16 +41,19 @@ const sections = {
   actions: ['Корректирующие действия', 'Корректирующие действия', 'Причины отклонений, мероприятия и сроки'],
   repeat: ['Повторяемость', 'Повторяемость несоответствий', 'Коды причин и дефектов, операции и назначения'],
   operations: ['Операции и участки', 'НП по операциям и участкам', 'Количество несоответствующей продукции в производственных разрезах'],
-  tools: ['Справочники и журнал', 'Справочники и журнал изменений', 'Коды причин и дефектов, действия операторов и резервное копирование']
+  tools: ['Справочники', 'Справочники и журнал изменений', 'Коды причин и дефектов, действия операторов и резервное копирование']
 };
+const analyticsTabs = ['overview','acts','defects','causes','actions','repeat','operations'];
+const primaryTabs = [['desk','Рабочий стол сотрудника'],['overview','Аналитика'],
+  ['workflow','Задания ОТК'],['journal','Журнал ОК'],['tools','Справочники']];
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
-  [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение'],
+  [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение производства'],
   [10,'Производственная партия'],[9,'№ МТП'],[13,'№ произв. операции'],
   [14,'№ контрольной операции'],[47,'Решение по акту'],[43,'Заключение']];
 const numeric = new Set([18,19,20,51,52]);
 const pageSize = 20;
-const reportColors = ['#2866dd','#ee734d','#e9a43c','#7d89a6'];
+const reportColors = ['#a69bfb','#eeba61','#a4b8db','#7594aa'];
 const results = ['Соответствующая продукция','Брак','На согласовании','Прочая НП'];
 let data = {records: [], headers: []};
 let rows = [];
@@ -101,8 +104,9 @@ async function refresh() {
   } catch (issue) {
     if (issue.status!==401) throw issue;
     data = {headers:[]};
-    $('#nav').innerHTML = '';
+    for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
     for (const id of ['operator','add','import','sign-out','session-name','app-version']) document.getElementById(id).hidden=true;
+    $('#main').classList.remove('analytics-page','journal-page');
     await sessionLogin();
     return;
   }
@@ -112,7 +116,8 @@ async function refresh() {
   $('#sign-out').hidden = !data.shared;
   $('#session-name').hidden = !data.shared;
   $('#session-name').textContent = data.user?.name || '';
-  if (section==='workflow') await refreshControl();
+  if (data.shared && !location.hash) section = 'desk';
+  if (section==='workflow' || section==='desk') await refreshControl();
   const version = $('#app-version');
   version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
     data.version ? 'Версия ' + data.version : '';
@@ -126,8 +131,10 @@ async function refresh() {
   }));
   indexRemarks(data.production_remarks || [],rows);
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
+  $('#source-count').hidden = false;
   if (section==='tools') await refreshAudit();
   else render();
+  if (section==='workflow') focusControlRoute();
 }
 
 function codes(values) {
@@ -139,7 +146,7 @@ function codes(values) {
 }
 
 function route() {
-  const next = location.hash.slice(1);
+  const [next,id] = location.hash.slice(1).split('/');
   if (next !== 'journal') delete filters.q;
   section = Object.hasOwn(sections, next) ? next : 'overview';
   selectedCode = '';
@@ -147,10 +154,16 @@ function route() {
   reportChoice = '';
   remarkStatus = '';
   if (section==='tools') refreshAudit();
-  if (section==='workflow' && data.headers.length) {
-    refreshControl().then(()=>{if(section==='workflow') render();}).catch(error=>notify(error.message,true));
+  controlId = section==='workflow' && /^[1-9]\d*$/.test(id) ? Number(id) : null;
+  if (section==='desk') deskFilter = 'all';
+  if ((section==='workflow' || section==='desk') && data.headers.length) {
+    const hash = location.hash;
+    refreshControl().then(()=>{
+      if (location.hash!==hash) return;
+      render();
+      if (section==='workflow') focusControlRoute();
+    }).catch(error=>notify(error.message,true));
   }
-  controlId = null;
   page = 1;
   sort = [1,-1];
   render();
@@ -203,19 +216,24 @@ function distribution(stats) {
 function select(field, label) {
   const choices = [...new Set(rows.map(({values}) => String(values[field])).filter(Boolean))]
     .sort((a,b) => a.localeCompare(b,'ru',{numeric:true}));
-  return '<label>' + label + '<select data-filter="' + field + '"><option value="">Все</option>' +
+  return '<label>' + label + '<select aria-label="' + label + '" data-filter="' + field + '"><option value="">Все</option>' +
     choices.map(value => '<option' + (filters[field] === value ? ' selected' : '') + '>' + escape(value) + '</option>').join('') +
     '</select></label>';
 }
 
-function filterPanel() {
-  const moreCount = filterFields.slice(3).filter(([key]) => filters[key]).length;
-  return '<form class="filter-panel" id="filters"><div class="filter-row">' +
+function filterPanel(sidebar = false) {
+  const preferred = section==='repeat' ? [2,17,12,11,9,10,44] : [2,17,12,9,10,44];
+  const visible = sidebar ? preferred.map(key=>filterFields.find(([field])=>field===key)) : filterFields.slice(0,3);
+  const extra = filterFields.filter(field=>!visible.includes(field));
+  const moreCount = extra.filter(([key]) => filters[key]).length;
+  return '<form class="filter-panel' + (sidebar?' analytics-filters':'') + '" id="filters">' +
+    (sidebar ? '<h2>' + icon('filter') + 'Фильтры</h2>' : '') + '<div class="filter-row">' +
     '<label class="period">Период контроля<span class="date-pair"><input type="date" aria-label="Начало периода" data-filter="from" value="' + (filters.from || '') + '"><span>—</span><input type="date" aria-label="Конец периода" data-filter="to" value="' + (filters.to || '') + '"></span></label>' +
-    filterFields.slice(0,3).map(([field,label]) => select(field,label)).join('') +
-    '<button type="button" class="button secondary filter-more" data-action="filters" aria-expanded="' + expanded + '">' + icon('filter') + 'Фильтры' + (moreCount ? ' · ' + moreCount : '') + '</button></div>' +
-    (expanded ? '<div class="filter-extra">' + filterFields.slice(3).map(([field,label])=>select(field,label)).join('') + '</div>' : '') +
-    (Object.values(filters).some(Boolean) ? '<button type="button" class="text-button reset" data-action="reset">Сбросить фильтры</button>' : '') +
+    visible.map(([field,label]) => select(field,label)).join('') +
+    '<button type="button" class="button secondary filter-more" data-action="filters" aria-expanded="' + expanded + '">' +
+    icon('filter') + (sidebar?'Дополнительные фильтры':'Фильтры') + (moreCount ? ' · ' + moreCount : '') + '</button></div>' +
+    (expanded ? '<div class="filter-extra">' + extra.map(([field,label])=>select(field,label)).join('') + '</div>' : '') +
+    (sidebar || Object.values(filters).some(Boolean) ? '<button type="button" class="button primary reset" data-action="reset">Сбросить фильтры</button>' : '') +
     '</form>';
 }
 
@@ -238,21 +256,8 @@ function legend(names, colors) {
 
 function donut(stats) {
   const values = distribution(stats);
-  const total = stats.checked;
-  let start = 0;
-  const stops = values.map((value,i) => {
-    const end = start + (total ? 100*value/total : 0);
-    const stop = reportColors[i] + ' ' + start + '% ' + end + '%';
-    start = end;
-    return stop;
-  });
-  return '<article class="card chart-card donut-card"><h2>Итоги контроля</h2><p>Распределение проверенных изделий</p>' +
-    '<div class="donut" role="img" aria-label="' + escape(results.map((name,i)=>name + ' ' + values[i]).join(', ')) + '" style="background:' +
-    (total ? 'conic-gradient(' + stops.join(',') + ')' : '#e8eef6') + '"><div><strong>' + fmt(total) +
-    '</strong><span>проверено, шт.</span></div></div><div class="donut-legend">' +
-    results.map((name,i) => '<div><span><i style="background:' + reportColors[i] + '"></i>' + name +
-    '</span><b>' + fmt(values[i]) + '</b><small>' + (total ? (100*values[i]/total).toLocaleString('ru',{maximumFractionDigits:1}) : '0') + '%</small></div>').join('') +
-    '</div></article>';
+  return reportCard('Итоги контроля','Распределение проверенных изделий',
+    categoricalChart(results.map((name,i)=>[name,values[i]]),reportColors,'проверено, шт.'));
 }
 
 function timeline(items) {
@@ -286,14 +291,15 @@ function timeline(items) {
     '<select aria-label="Показатель динамики" id="trend-mode"><option value="results"' + (split ? ' selected':'') + '>Итоги контроля</option><option value="np"' + (!split ? ' selected':'') + '>Все изделия с НП</option></select></div>' +
     legend(names,colors) + (bars.length ? '<div class="chart-area"><div class="axis">' +
       [1,.75,.5,.25,0].map(t => '<span>' + fmt(Math.round(top*t)) + '</span>').join('') +
-      '</div><div class="plot">' + bars.map(([key,values],i) => {
+      '</div><div class="plot-scroll" role="region" aria-label="График по месяцам" tabindex="0">' +
+      '<div class="plot" style="--months:' + bars.length + '">' + bars.map(([key,values],i) => {
         const [year, month] = key.split('-');
         const label = new Intl.DateTimeFormat('ru',{month:'short',timeZone:'UTC'}).format(new Date(key + '-01T00:00:00Z')).replace('.','');
         const title = month + '.' + year + ' · ' + names.map((name,j) => name + ': ' + fmt(values[j])).join(' · ');
         return '<div class="bar-slot"><div class="bar" tabindex="0" aria-label="' + escape(title) + '" title="' + escape(title) + '">' +
           values.map((value,j) => '<i style="height:' + Math.max(0, value/top*100) + '%;background:' + colors[j] + '"></i>').join('') +
           '</div><small>' + (i % Math.max(1,Math.ceil(bars.length/8)) === 0 ? label + ' ’' + year.slice(2) : '') + '</small></div>';
-      }).join('') + '</div></div>' : empty()) + '</article>';
+      }).join('') + '</div></div></div>' : empty()) + '</article>';
 }
 
 function byProduct(items) {
@@ -306,16 +312,40 @@ function byProduct(items) {
   return [...products].map(([name,group]) => [name,series(group)]).sort((a,b) => b[1].reduce((x,y)=>x+y,0)-a[1].reduce((x,y)=>x+y,0)).slice(0,12);
 }
 
-function ranking(items) {
+function rankings(items) {
   const products = byProduct(items);
-  const highest = products[0]?.[1].reduce((a,b)=>a+b,0) || 1;
-  return '<article class="card chart-card"><div class="card-heading"><div><h2>Результаты по наименованиям ТМЦ</h2><p>Изделия с наибольшим объёмом проверок</p></div><a class="text-button" href="#journal">К журналу ' + icon('arrow') + '</a></div>' +
-    (products.length ? '<div class="ranking">' + products.map(([name,values]) => {
+  const maximum = products[0]?.[1].reduce((a,b)=>a+b,0) || 1;
+  const percent = new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1});
+  return [[false,'Количество проверенных изделий по ТМЦ'],[true,'Соотношение результатов по ТМЦ']].map(([relative,title])=>{
+    const bars = products.map(([name,raw])=>{
+      const values = raw.map(v=>Math.max(0,v));
       const total = values.reduce((a,b)=>a+b,0);
-      return '<button class="rank-row" data-product="' + escape(name) + '"><span title="' + escape(name) + '">' + escape(name) +
-        '</span><span class="rank-track">' + values.map((v,i)=>'<i style="width:' + Math.max(0,100*v/highest) + '%;background:' + reportColors[i] + '"></i>').join('') +
-        '</span><b>' + fmt(total) + '</b></button>';
-    }).join('') + '</div>' : empty()) + '</article>';
+      const denominator = (relative ? total : maximum) || 1;
+      const segments = values.map((value,i)=>{
+        if (!value) return '';
+        const width = Math.min(100,value/denominator*100);
+        const label = relative ? percent.format(value/denominator) : fmt(value);
+        return '<i style="width:' + width + '%;background:' + reportColors[i] + '" title="' + results[i] +
+          ' · ' + label + '">' + (width >= 12 ? label : '') + '</i>';
+      }).join('');
+      const unavailable = name==='Без наименования';
+      return '<button class="rank-row" data-product="' + escape(name) + '" aria-pressed="' +
+        (filters[2]===name) + '"' + (unavailable?' disabled':'') + '><span title="' + escape(name) + '">' + escape(name) +
+        '</span><span class="rank-track">' + segments + '</span>' +
+        (relative?'':'<b>' + fmt(total) + '</b>') + '</button>';
+    }).join('');
+    return reportCard(title,'Двенадцать наименований с наибольшим объёмом проверок',
+      legend(results,reportColors) + (bars?'<div class="ranking' + (relative?' relative':'') + '">' + bars + '</div>':empty()));
+  }).join('');
+}
+
+function navigation(analytics) {
+  const links = (entries,active,label)=>entries.map(([key,name])=>
+    '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
+  $('#nav').innerHTML = links(primaryTabs,analytics?'overview':section,analytics?'location':'page');
+  $('#nav').hidden = false;
+  $('#subnav').hidden = !analytics;
+  if (analytics) $('#subnav').innerHTML = links(analyticsTabs.map(key=>[key,sections[key][0]]),section,'page');
 }
 
 function empty(message = 'По выбранным фильтрам данных нет') {
@@ -359,7 +389,7 @@ function recordTable(items, analysis) {
   const start = (page-1)*pageSize;
   const stats = quantities(items);
   return '<article class="card chart-card records-card"><div class="card-heading table-heading"><div><h2>' +
-    (analysis ? 'Детализация несоответствий' : 'Записи журнала') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
+    (analysis ? 'Детализация несоответствий' : section==='overview' ? 'Детализация по проверенным ТМЦ' : 'Записи журнала') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
     '</h2><p>' + fmt(items.length) + ' записей по текущим фильтрам</p></div><div class="actions">' +
     (selectedCode ? '<button class="button secondary" data-action="clear-code">Снять выбор кода</button>' : '') +
     '<button class="button secondary" data-action="columns">' + (wideColumns ? 'Краткий вид' : 'Все поля') + '</button>' +
@@ -380,34 +410,49 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
-  const [name,title,description] = sections[section];
+  if (section==='journal') {
+    navigation(false);
+    renderJournal();
+    return;
+  }
+  $('#main').classList.remove('journal-page');
+  let [,title,description] = sections[section];
+  const analytics = analyticsTabs.includes(section);
+  const personalDesk = section==='desk' && data.shared;
+  const department = personalDesk && departmentDeskActive();
+  if (personalDesk) {
+    title = department ? 'Рабочий стол руководителя отдела' : 'Рабочий стол сотрудника';
+    description = '';
+  }
+  const workflowPage = section==='workflow' || personalDesk;
   const items = filtered();
   const stats = quantities(items);
-  const analysis = section === 'defects' || section === 'causes';
-  const details = analysis ? items.filter(row=>number(row.values[20])>0 &&
+  const codePage = section==='defects' || section==='causes';
+  const details = codePage ? items.filter(row=>number(row.values[20])>0 &&
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
-  const count = fmt(items.length);
-  $('#crumb').textContent = name;
-  const glyphs = {workflow:'scan',desk:'home',acts:'journal',actions:'check',repeat:'clock',operations:'box',tools:'database'};
-  $('#nav').innerHTML = '<div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>' +
-    ['desk','workflow','overview','journal','defects','causes','acts','actions','repeat','operations','tools'].map(key =>
-      (key==='defects' ? '<div class="nav-caption report-nav">АНАЛИТИКА НП</div>' :
-        key==='tools' ? '<div class="nav-caption report-nav">ДАННЫЕ</div>' : '') + '<a href="#' + key +
-      '" class="' + (key===section?'active':'') + '"' + (key===section?' aria-current="page"':'') + '>' + icon(glyphs[key] || key) +
-      '<span>' + sections[key][0] + '</span></a>').join('');
-  const report = {desk:deskReport,workflow:controlReport,acts:actReport,actions:actionsReport,repeat:repeatReport,operations:operationReport,tools:toolsReport}[section];
-  $('#main').innerHTML = '<div class="page-heading"><div><h1>' + title + '</h1><p>' + description + '</p></div>' +
-    '<div class="period-label">' + icon('calendar') + '<span>' + day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div></div>' +
-    (['tools','workflow'].includes(section) ? '' : filterPanel()) + (section==='journal' ? '<div class="journal-search"><label>' + icon('causes') +
-      '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по наименованию, номеру акта, коду…" value="' + escape(filters.q || '') +
-      '"></label><span>Найдено: ' + count + '</span></div>' : '') + (['tools','workflow','acts','actions'].includes(section) ? '' : metrics(stats)) +
-    (report ? report(items) : section==='overview' ? '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + ranking(items) + remarksOverview(items) :
-      analysis ? codeReport(items,stats) + recordTable(details,true) + relatedRemarks(details,section==='defects' ? selectedCode : '') :
-        recordTable(items,false)) +
-    (['tools','workflow'].includes(section) ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
+  navigation(analytics);
+  const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : employeeDesk) :
+    ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport,
+    acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
+  const pageTitle = '<div class="page-heading' + (analytics?' analytics-heading':'') + '"><div><h1>' + title + '</h1>' +
+    (description?'<p>'+description+'</p>':'') + '</div>' +
+    (workflowPage || analytics ? '' : '<div class="period-label">' + icon('calendar') + '<span>' +
+       day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div>') + '</div>';
+  const content = report ? report(items) : section==='overview' ?
+    '<div class="chart-grid analytics-rankings">' + rankings(items) + '</div>' +
+      recordTable(items,false) + '<div class="chart-grid">' + timeline(items) + donut(stats) + '</div>' + remarksOverview(items) :
+    codePage ? codeReport(items,stats) + recordTable(details,true) + relatedRemarks(details,section==='defects'?selectedCode:'') :
+      recordTable(items,false);
+  const summary = workflowPage || ['tools','acts','actions'].includes(section) ? '' : metrics(stats);
+  const info = (workflowPage || section==='tools' ? '' : '<details class="calculation"><summary>' + icon('info') + 'Как рассчитываются показатели</summary>' +
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
     '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
+  $('#main').classList.toggle('analytics-page',analytics);
+  $('#main').innerHTML = pageTitle + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
+    '<div class="analytics-content">' + summary + content + info + '</div></div>' :
+    (workflowPage || section==='tools' ? '' : filterPanel()) + summary + content + info);
+
 }
 
 function editRecord(id) {
@@ -484,37 +529,65 @@ function editRecord(id) {
   dialog.showModal();
 }
 
+async function downloadFile(response,filename) {
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
 async function exportSelection() {
   try {
     const response = await request('export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:exportRows.map(row=>row.id)})});
-    const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'Журнал ОК ТМЦ.xlsx';
-    link.click();
-    setTimeout(()=>URL.revokeObjectURL(url),1000);
+    await downloadFile(response,'Журнал ОК ТМЦ.xlsx');
   } catch (issue) { notify(issue.message,true); }
+}
+
+async function printDocument(button) {
+  const {print:kind,task} = button.dataset;
+  button.disabled = true;
+  notify('Формирую печатную форму PDF…');
+  try {
+    const response = await request('workflow/' + task + '/' + kind + '.pdf');
+    await downloadFile(response,(kind==='card'?'Карта результатов контроля':'Акт ОК')+' '+task+'.pdf');
+    notify('PDF готов к печати');
+  } catch (issue) { notify(issue.message,true); }
+  finally { button.disabled = false; }
 }
 
 $('#main').addEventListener('change', event => {
   const target = event.target;
   const key = target.dataset.filter;
   if (key) {
+    const filterScroll = $('#filters')?.scrollTop || 0;
     filters[key] = target.value;
     page = 1;
     selectedCode = '';
     reportChoice = '';
     remarkStatus = '';
     render();
+    $('#filters').scrollTop = filterScroll;
+    const updated = [...$('#filters').querySelectorAll('[data-filter]')].find(input=>input.dataset.filter===key);
+    updated?.focus({preventScroll:true});
   }
   if (target.id==='remark-status') { remarkStatus = target.value; render(); }
+  if (target.id==='department-period') { departmentPeriod = target.value; render(); $('#department-period').focus(); }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
+$('#main').addEventListener('dblclick', event => {
+  const row = event.target.closest('[data-journal-record]');
+  if (row && !event.target.closest('button')) editRecord(Number(row.dataset.journalRecord));
+});
 $('#main').addEventListener('input', event => {
   const {id,value,selectionStart,selectionEnd} = event.target;
   if (id==='code-search') codeSearch = value;
-  else if (id==='search') filters.q = value;
+  else if (id==='search') {
+    filters.q = value;
+    $('.journal-sheet').scrollTop = 0;
+  }
   else return;
   page = 1;
   render();
@@ -526,6 +599,37 @@ $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
   if (!control) return;
   const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
+  const {journalGroup,journalFilter,journalReset} = control.dataset;
+  if (journalGroup !== undefined) {
+    const group = Number(journalGroup);
+    if (openJournalGroups.has(group)) openJournalGroups.delete(group);
+    else openJournalGroups.add(group);
+    renderJournal();
+    $('[data-journal-group="'+group+'"]').focus({preventScroll:true});
+    return;
+  }
+  if (journalFilter !== undefined) { journalFilterDialog(Number(journalFilter)); return; }
+  if (journalReset !== undefined) {
+    journalFilters.clear();
+    delete filters.q;
+    $('.journal-sheet').scrollTop = 0;
+    renderJournal();
+    $('#search').focus();
+    return;
+  }
+  if (control.dataset.deskFilter) {
+    deskFilter = control.dataset.deskFilter;
+    render();
+    $('[data-desk-filter="'+deskFilter+'"]').focus();
+    return;
+  }
+  if (control.hasAttribute('data-work-refresh')) {
+    control.disabled = true;
+    refresh().catch(error=>notify(error.message,true))
+      .finally(()=>{control.disabled=false;});
+    return;
+  }
+  if (control.dataset.print) { printDocument(control); return; }
   if (control.dataset.control) { handleControl(control.dataset.control,control.dataset.id); return; }
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }
@@ -556,8 +660,10 @@ $('#main').addEventListener('click', event => {
   if (column!==undefined) { sort = [Number(column), sort[0]===Number(column) ? -sort[1] : 1]; page=1; }
   if (code) { selectedCode = selectedCode===code ? '' : code; page=1; }
   if (product) {
-    if (product === 'Без наименования') { notify('У этих записей не заполнено наименование ТМЦ'); return; }
-    filters[2]=product; location.hash='journal'; return;
+    filters[2]=filters[2]===product ? '' : product;
+    page=1;
+    render();
+    return;
   }
   if (action || column!==undefined || code) render();
   if (code && selectedCode) $('.records-card').scrollIntoView({block:'start',behavior:'smooth'});

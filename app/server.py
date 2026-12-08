@@ -17,6 +17,7 @@ from pathlib import Path
 import openpyxl
 
 import workflow
+from print_forms import PrintError, render_pdf
 
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 
@@ -238,7 +239,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript')}
+                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
+                  '/journal.js': ('journal.js','text/javascript')}
         shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
         if self.path == '/api/session':
             self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
@@ -256,17 +258,24 @@ class Handler(BaseHTTPRequestHandler):
                     if self.path == '/api/workflow':
                         self.json(data)
                         return
-                    match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.xlsx',self.path)
+                    match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.(xlsx|pdf)',self.path)
                     if not match:
                         raise workflow.WorkflowError('Документ не найден',404)
                     task = next((item for item in data['tasks'] if item['id']==int(match[1])),None)
                     if task is None:
                         raise workflow.WorkflowError('Задание не найдено',404)
-                    self.send(workflow.workbook_document(task,match[2],load()),
-                              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                              filename=f'{match[2]}-OK-{task["id"]}.xlsx')
+                payload = workflow.workbook_document(task,match[2],load())
+                extension = match[3]
+                if extension=='pdf':
+                    payload = render_pdf(payload)
+                    content_type = 'application/pdf'
+                else:
+                    content_type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                self.send(payload,content_type,filename=f'{match[2]}-OK-{task["id"]}.{extension}')
             except workflow.WorkflowError as error:
                 self.json({'error':str(error)},error.status)
+            except PrintError as error:
+                self.json({'error':str(error)},503)
         elif self.path == '/api/audit':
             with database() as connection:
                 rows = connection.execute('SELECT at, actor, action, target FROM audit ORDER BY id DESC LIMIT 200').fetchall()
@@ -456,10 +465,11 @@ def seed_example_tasks():
 
     today = workflow.local_day()
     due = (today + dt.timedelta(days=7)).isoformat()
+    overdue = (today - dt.timedelta(days=1)).isoformat()
 
-    def task(product, mtp):
+    def task(product, mtp, deadline=due):
         return action('planner','task',None,dict(product=product,mtp=mtp,assignee=roles['inspector'][0],
-                      due=due,quantity=10,area='Учебный участок',operation='Токарная обработка',
+                      due=deadline,quantity=10,area='Учебный участок',operation='Токарная обработка',
                       operation_no='25',control_no='30',instructions='Проверить размер и шероховатость'))['id']
 
     def card(task_id, np):
@@ -469,14 +479,18 @@ def seed_example_tasks():
                measurements=[dict(operation_no='25',parameter='Ra не более 0,4',tool='Профилометр',
                                   first='№ 1',first_value='0,64' if np else '0,32')]))
 
-    task('Пример · Задание на контроль','УЧ-01')
+    task('Пример · Задание на контроль','УЧ-01',overdue)
+    task('Пример · Контроль на сегодня','УЧ-06',today.isoformat())
     card(task('Пример · Изделие соответствует','УЧ-02'),0)
     card(task('Пример · Требуется акт ОК','УЧ-03'),2)
     open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
     card(open_act,1)
     action('engineer','act',open_act,{})
     action('engineer','measure',open_act,dict(assignee=roles['executor'][0],kind='technical',
-           due=due,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
+           due=overdue,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
+    ready = task('Пример · Акт готов к утверждению','УЧ-07')
+    card(ready,1)
+    action('engineer','act',ready,{})
     approved = task('Пример · Акт утверждён','УЧ-05')
     card(approved,1)
     number = action('engineer','act',approved,{})['number']
