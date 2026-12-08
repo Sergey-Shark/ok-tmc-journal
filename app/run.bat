@@ -26,11 +26,14 @@ if not exist ".venv\Scripts\pythonw.exe" (
     %PYTHON% -m venv .venv
     if errorlevel 1 goto failed
 )
-if not exist ".venv\ok-desktop-ready" (
-    ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r "%CD%\requirements-desktop.txt"
-    if errorlevel 1 goto failed
-    type nul > ".venv\ok-desktop-ready"
-)
+if not exist ".venv\ok-desktop-ready" goto install
+".venv\Scripts\python.exe" -c "import reportlab" >nul 2>&1
+if not errorlevel 1 goto launch
+:install
+".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r "%CD%\requirements-desktop.txt"
+if errorlevel 1 goto failed
+type nul > ".venv\ok-desktop-ready"
+:launch
 start "" ".venv\Scripts\pythonw.exe" "%CD%\app\desktop.py" %*
 popd
 exit /b 0
