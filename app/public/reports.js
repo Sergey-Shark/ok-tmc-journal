@@ -333,25 +333,26 @@ function toolsReport() {
       '<a class="button secondary" href="/api/backup">' + icon('download') + 'Резервная копия SQLite</a>');
 }
 
-function auxiliaryDialog(title, body, save) {
+function auxiliaryDialog(title, body, save, {submitLabel='Сохранить',secondarySubmit=''}={}) {
   const dialog = $('#dialog');
   dialog.innerHTML = '<form><div class="dialog-heading"><h2>' + title +
     '</h2><button class="icon-button" type="button" aria-label="Закрыть">' + icon('close') +
     '</button></div><div class="dialog-body">' + body + '<div class="form-error" role="alert"></div></div>' +
     '<div class="dialog-foot"><button type="button" class="button secondary cancel">Отмена</button>' +
-    '<button type="submit" class="button primary">Сохранить</button></div></form>';
+    (secondarySubmit?'<button type="submit" value="draft" class="button secondary">'+secondarySubmit+'</button>':'')+
+    '<button type="submit" class="button primary">'+submitLabel+'</button></div></form>';
   dialog.querySelector('.icon-button').onclick = dialog.querySelector('.cancel').onclick = () => dialog.close();
   dialog.querySelector('form').onsubmit = async event=>{
     event.preventDefault();
-    const button = event.target.querySelector('[type=submit]');
-    button.disabled = true;
+    const buttons = [...event.target.querySelectorAll('[type=submit]')];
+    buttons.forEach(button=>{button.disabled=true;});
     try {
-      await save(new FormData(event.target));
+      await save(new FormData(event.target),event.submitter?.value);
       dialog.close();
       await refresh();
       notify('Изменения сохранены');
     } catch (issue) { dialog.querySelector('.form-error').textContent = issue.message; }
-    finally { button.disabled = false; }
+    finally { buttons.forEach(button=>{button.disabled=false;}); }
   };
   dialog.showModal();
 }
