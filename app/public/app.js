@@ -31,6 +31,7 @@ const icons = {
 };
 const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
 const sections = {
+  requests: ['Заявки на контроль','Заявки на операционный контроль',''],
   workflow: ['Задания ОТК', 'Задания и результаты контроля', 'Операционный контроль от задания до акта'],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
   overview: ['Проверенные ТМЦ', 'Количество проверенных ТМЦ по результатам операционного контроля', ''],
@@ -45,7 +46,7 @@ const sections = {
 };
 const analyticsTabs = ['overview','acts','defects','causes','actions','repeat','operations'];
 const primaryTabs = [['desk','Рабочий стол сотрудника'],['overview','Аналитика'],
-  ['workflow','Задания ОТК'],['journal','Журнал ОК'],['tools','Справочники']];
+  ['requests','Заявки на контроль'],['workflow','Задания ОТК'],['journal','Журнал ОК'],['tools','Справочники']];
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
   [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение производства'],
@@ -117,7 +118,7 @@ async function refresh() {
   $('#session-name').hidden = !data.shared;
   $('#session-name').textContent = data.user?.name || '';
   if (data.shared && !location.hash) section = 'desk';
-  if (section==='workflow' || section==='desk') await refreshControl();
+  if (['requests','workflow','desk'].includes(section)) await refreshControl();
   const version = $('#app-version');
   version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
     data.version ? 'Версия ' + data.version : '';
@@ -156,7 +157,7 @@ function route() {
   if (section==='tools') refreshAudit();
   controlId = section==='workflow' && /^[1-9]\d*$/.test(id) ? Number(id) : null;
   if (section==='desk') deskFilter = 'all';
-  if ((section==='workflow' || section==='desk') && data.headers.length) {
+  if (['requests','workflow','desk'].includes(section) && data.headers.length) {
     const hash = location.hash;
     refreshControl().then(()=>{
       if (location.hash!==hash) return;
@@ -425,7 +426,7 @@ function render() {
     title = department ? 'Рабочий стол руководителя отдела' : 'Рабочий стол сотрудника';
     description = '';
   }
-  const workflowPage = section==='workflow' || personalDesk;
+  const workflowPage = ['requests','workflow'].includes(section) || personalDesk;
   const items = filtered();
   const stats = quantities(items);
   const codePage = section==='defects' || section==='causes';
@@ -434,7 +435,7 @@ function render() {
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
   const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : employeeDesk) :
-    ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport,
+    ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
   const pageTitle = '<div class="page-heading' + (analytics?' analytics-heading':'') + '"><div><h1>' + title + '</h1>' +
     (description?'<p>'+description+'</p>':'') + '</div>' +
@@ -647,6 +648,12 @@ $('#main').addEventListener('click', event => {
     return;
   }
   if (control.dataset.print) { printDocument(control); return; }
+  if (control.dataset.requestAction) {
+    control.disabled = true;
+    handleRequest(control.dataset.requestAction,Number(control.dataset.requestId))
+      .catch(error=>notify(error.message,true)).finally(()=>{control.disabled=false;});
+    return;
+  }
   if (control.dataset.control) { handleControl(control.dataset.control,control.dataset.id); return; }
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }

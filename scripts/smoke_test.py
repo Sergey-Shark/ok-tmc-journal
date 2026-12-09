@@ -84,15 +84,62 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as connection:
                     return workflow.mutate(connection,user,operation,task,data)
 
+            def request_action(user, operation, request_id, data):
+                with server.database() as connection:
+                    return workflow.mutate_request(connection,user,operation,request_id,data)
+
+            def state(request_id):
+                with server.database() as connection:
+                    data = workflow.list_tasks(connection,planner)
+                return next(request for request in data['requests'] if request['id']==request_id)
+
             planner, inspector, head = (1,'Постановщик','planner'), (2,'Контролёр','inspector'), (3,'Начальник','head')
-            task = action(planner,'task',None,dict(product='Деталь',assignee=2,due='2026-12-10',quantity=3))['id']
+            due = '2026-12-10'
+            details = dict(due=due,note='',items=[
+                dict(product='Деталь',designation='ДСЕ-1',operation='Токарная',operation_no='25',quantity=3),
+                dict(product='Годная деталь',operation_no='30',quantity=3)
+            ])
+            request_id = request_action(planner,'save',None,details)['id']
+            self.assertEqual(state(request_id)['stage'],'draft')
+            request_action(planner,'submit',request_id,details)
+            self.assertEqual(state(request_id)['stage'],'submitted')
+            with self.assertRaises(workflow.WorkflowError) as forbidden:
+                request_action(inspector,'accept',request_id,{})
+            self.assertEqual(forbidden.exception.status,403)
+            request_action(head,'return',request_id,{'review_note':'Уточните реквизиты'})
+            self.assertEqual(state(request_id)['review_note'],'Уточните реквизиты')
+            request_action(planner,'submit',request_id,details)
+            request_action(head,'accept',request_id,{})
+            self.assertEqual(state(request_id)['stage'],'assigning')
+            first, second = [position['id'] for position in state(request_id)['items']]
+            assigned = dict(assignee=2,due=due,check_quantity=2)
+            with self.assertRaises(workflow.WorkflowError) as forbidden:
+                action(planner,'task',None,dict(assigned,item=first))
+            self.assertEqual(forbidden.exception.status,403)
+            task = action(head,'task',None,dict(assigned,item=first))['id']
+            self.assertEqual(state(request_id)['stage'],'in_progress')
             card = dict(date='2026-12-07',checked=2,np=1,defects='Д1',description='Шероховатость',
                         measurements=[dict(parameter='Ra',first_value='0,64')])
+            with self.assertRaises(workflow.WorkflowError):
+                action(inspector,'card',task,dict(card,checked=3))
             entry = action(inspector,'card',task,card)['entry']
+            self.assertEqual(state(request_id)['stage'],'assigning')
+            good = action(head,'task',None,dict(assigned,item=second))['id']
+            action(inspector,'card',good,{**card,'np':0,'defects':'','description':''})
+            with self.assertRaises(workflow.WorkflowError) as outcome:
+                action(inspector,'act',good,{})
+            self.assertEqual(outcome.exception.status,409)
+            self.assertEqual(state(request_id)['stage'],'awaiting_decision')
             number = action(inspector,'act',task,{})['number']
+            self.assertEqual(state(request_id)['stage'],'awaiting_decision')
             action(head,'approve',task,dict(decision='Допустить'))
+            self.assertEqual(state(request_id)['stage'],'closed')
+            with self.assertRaises(workflow.WorkflowError) as closed:
+                action(head,'task',None,dict(assigned,item=first))
+            self.assertEqual(closed.exception.status,409)
             with server.database() as connection:
-                item = workflow.list_tasks(connection,head)['tasks'][0]
+                item = next(item for item in workflow.list_tasks(connection,head)['tasks'] if item['id']==task)
+            self.assertEqual((item['request_id'],item['quantity'],item['check_quantity']), (request_id,3,2))
             record = next(row for row in server.load()['records'] if row[0]==entry)
             self.assertEqual(record[45],number)
             self.assertEqual(record[48],'Допустить')
@@ -109,12 +156,6 @@ class JournalSmokeTest(unittest.TestCase):
                     self.assertEqual(payload.count(b'/Type /Page\n'),pages)
                     width, height = (f'{dimension:.4f}'.rstrip('0') for dimension in size)
                     self.assertEqual(payload.count(f'/MediaBox [ 0 0 {width} {height} ]'.encode()),pages)
-            good = action(planner,'task',None,dict(product='Годная деталь',assignee=2,due='2026-12-10',quantity=3))['id']
-            action(inspector,'card',good,{**card,'np':0,'defects':'','description':''})
-            with self.assertRaises(workflow.WorkflowError) as outcome:
-                action(inspector,'act',good,{})
-            self.assertEqual(outcome.exception.status,409)
-
 
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):

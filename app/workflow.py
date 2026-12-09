@@ -17,7 +17,7 @@ from openpyxl.drawing.image import Image
 from openpyxl.utils import get_column_letter
 
 FORMS = Path(__file__).resolve().parent / 'forms'
-ROLES = {'planner': 'Постановщик задания', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
+ROLES = {'planner': 'Постановщик заявки', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
          'executor': 'Исполнитель мер', 'head': 'Начальник ОТК', 'admin': 'Администратор'}
 TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наименование по КД', 'designation': 'Обозначение ТМЦ',
                'mtp': '№ МТП', 'operation': 'Производственная операция', 'operation_no': '№ производственной операции',
@@ -41,6 +41,19 @@ CREATE TABLE IF NOT EXISTS control_tasks(
  id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  created_by INTEGER NOT NULL REFERENCES employees(id), assignee INTEGER NOT NULL REFERENCES employees(id),
  due TEXT NOT NULL, quantity INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS control_requests(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ created_by INTEGER NOT NULL REFERENCES employees(id), due TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('draft','submitted','returned','accepted')),
+ note TEXT NOT NULL, review_note TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS control_request_items(
+ id INTEGER PRIMARY KEY AUTOINCREMENT, request INTEGER NOT NULL REFERENCES control_requests(id),
+ quantity INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS control_request_items_by_request ON control_request_items(request);
+CREATE TABLE IF NOT EXISTS control_request_tasks(
+ task INTEGER PRIMARY KEY REFERENCES control_tasks(id), item INTEGER NOT NULL REFERENCES control_request_items(id),
+ check_quantity INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS control_request_tasks_by_item ON control_request_tasks(item);
 CREATE TABLE IF NOT EXISTS control_cards(
  task INTEGER PRIMARY KEY REFERENCES control_tasks(id), author INTEGER NOT NULL REFERENCES employees(id),
  entry INTEGER NOT NULL UNIQUE REFERENCES records(id), data TEXT NOT NULL);
@@ -196,12 +209,14 @@ def list_tasks(connection, user):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
-               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by,c.author
+               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by,c.author,ri.request,rt.item,rt.check_quantity
         FROM control_tasks t JOIN employees e ON e.id=t.created_by
         JOIN employees assigned ON assigned.id=t.assignee
         LEFT JOIN control_cards c ON c.task=t.id LEFT JOIN employees ca ON ca.id=c.author
         LEFT JOIN control_acts a ON a.task=t.id LEFT JOIN employees ap ON ap.id=a.author
-        LEFT JOIN employees approved ON approved.id=a.approved_by ORDER BY t.id DESC
+        LEFT JOIN employees approved ON approved.id=a.approved_by
+        LEFT JOIN control_request_tasks rt ON rt.task=t.id
+        LEFT JOIN control_request_items ri ON ri.id=rt.item ORDER BY t.id DESC
     '''
     measures = {}
     for id_, task, owner, name, kind, cause, desc, due, result, completed, defect in connection.execute('''
@@ -212,26 +227,138 @@ def list_tasks(connection, user):
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
-         status, decision, recheck, drafter, approver, creator_id, inspector_id) in connection.execute(sql):
+         status, decision, recheck, drafter, approver, creator_id, inspector_id,
+         request_id, item_id, check_quantity) in connection.execute(sql):
         items.append(dict(id=id_, created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
-                          due=due, quantity=qty, fields=json.loads(detail),
+                          due=due, quantity=qty, fields=json.loads(detail), request_id=request_id, item_id=item_id,
+                          check_quantity=check_quantity if check_quantity is not None else qty,
                           card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute('SELECT id,name,role FROM employees ORDER BY name,id')]
-    return dict(tasks=items, employees=employees, today=local_day().isoformat(),
+    return dict(tasks=items, requests=list_requests(connection,user,items),
+                employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 
 
-def create_task(connection, user, data):
-    authorize(user, ('planner','engineer','head'))
-    assignee = employee(connection, positive(data,'assignee'), ('inspector',))
-    fields = {key: text(data, key, 4000, key == 'product') for key in TASK_FIELDS}
-    task = connection.execute('INSERT INTO control_tasks(created_by,assignee,due,quantity,data) VALUES (?,?,?,?,?)',
-                              (user[0], assignee[0], iso_date(data,'due'), positive(data,'quantity'), json_text(fields)))
-    audit(connection,user,'Создано задание ОТК',f'Задание № {task.lastrowid}')
-    return task.lastrowid
+def request_stage(state, positions, tasks):
+    if state != 'accepted':
+        return state
+    if not tasks:
+        return 'assigning'
+    if any(not task['card'] for task in tasks):
+        return 'in_progress'
+    if {task['item_id'] for task in tasks} != {item['id'] for item in positions}:
+        return 'assigning'
+    if any(task['card']['np'] and (not task['act'] or task['act']['status'] != 'approved') for task in tasks):
+        return 'awaiting_decision'
+    return 'closed'
 
+
+def list_requests(connection, user, tasks):
+    positions = {}
+    for id_, request_id, qty, detail in connection.execute(
+            'SELECT id,request,quantity,data FROM control_request_items ORDER BY id'):
+        positions.setdefault(request_id, []).append(dict(id=id_, quantity=qty, fields=json.loads(detail)))
+    linked = {}
+    for task in tasks:
+        if task['request_id'] is not None:
+            linked.setdefault(task['request_id'], []).append(task)
+    result = []
+    for id_, created, owner, author, due, state, note, review_note in connection.execute('''
+        SELECT r.id,r.created_at,r.created_by,e.name,r.due,r.state,r.note,r.review_note
+        FROM control_requests r JOIN employees e ON e.id=r.created_by ORDER BY r.id DESC
+    '''):
+        if state in ('draft','returned') and owner != user[0] and user[2] not in ('engineer','head','admin'):
+            continue
+        items = positions.get(id_, [])
+        assigned = linked.get(id_, [])
+        result.append(dict(id=id_, created=created, owner=owner, author=author, due=due, state=state,
+                           note=note, review_note=review_note, items=items,
+                           stage=request_stage(state,items,assigned),
+                           task_count=len(assigned), card_count=sum(bool(task['card']) for task in assigned)))
+    return result
+
+
+def edit_request(connection, user, operation, request_id, data):
+    if request_id is None:
+        authorize(user, ('planner',))
+        state = 'draft'
+    else:
+        existing = connection.execute('SELECT created_by,state FROM control_requests WHERE id=?',(request_id,)).fetchone()
+        if existing is None:
+            raise WorkflowError('Заявка не найдена',404)
+        owner, state = existing
+        if operation in ('accept','return'):
+            authorize(user, ('engineer','head'))
+            if state != 'submitted':
+                raise WorkflowError('На рассмотрение поступают только поданные заявки',409)
+            accepted = operation == 'accept'
+            note = '' if accepted else text(data,'review_note',3000,True)
+            connection.execute('UPDATE control_requests SET state=?,review_note=? WHERE id=?',
+                               ('accepted' if accepted else 'returned',note,request_id))
+            audit(connection,user,'Заявка принята ОТК' if accepted else 'Заявка возвращена на уточнение',f'Заявка № {request_id}')
+            return {'id':request_id}
+        authorize(user, (), owner)
+        if state not in ('draft','returned'):
+            raise WorkflowError('Можно изменить черновик или возвращённую заявку',409)
+
+    items = data.get('items')
+    if not isinstance(items,list) or not 1 <= len(items) <= 30 or any(not isinstance(item,dict) for item in items):
+        raise WorkflowError('В заявке должно быть от 1 до 30 позиций')
+    positions = []
+    for item in items:
+        fields = {key:text(item,key,4000,key=='product') for key in TASK_FIELDS}
+        if not (fields['operation'] or fields['operation_no']):
+            raise WorkflowError('Укажите наименование или номер операции для каждой позиции')
+        positions.append((positive(item,'quantity'),json_text(fields)))
+    due, note = iso_date(data,'due'), text(data,'note',3000)
+    if operation == 'submit':
+        state = 'submitted'
+    if request_id is None:
+        request_id = connection.execute(
+            'INSERT INTO control_requests(created_by,due,state,note) VALUES (?,?,?,?)',
+            (user[0],due,state,note)).lastrowid
+    else:
+        connection.execute('UPDATE control_requests SET due=?,state=?,note=? WHERE id=?',(due,state,note,request_id))
+        connection.execute('DELETE FROM control_request_items WHERE request=?',(request_id,))
+    connection.executemany('INSERT INTO control_request_items(request,quantity,data) VALUES (?,?,?)',
+                           ((request_id,qty,fields) for qty,fields in positions))
+    audit(connection,user,'Подана заявка на контроль' if operation=='submit' else 'Сохранена заявка',f'Заявка № {request_id}')
+    return {'id':request_id}
+
+
+def mutate_request(connection, user, operation, request_id, data):
+    if not isinstance(data,dict):
+        raise WorkflowError('Некорректные данные формы')
+    connection.execute('BEGIN IMMEDIATE')
+    return edit_request(connection,user,operation,request_id,data)
+
+
+def create_task(connection, user, data):
+    authorize(user, ('engineer','head'))
+    assignee = employee(connection, positive(data,'assignee'), ('inspector',))
+    item_id = positive(data,'item')
+    position = connection.execute('SELECT request,quantity,data FROM control_request_items WHERE id=?',(item_id,)).fetchone()
+    if position is None:
+        raise WorkflowError('Позиция заявки не найдена',404)
+    request_id, quantity, details = position
+    request = next((request for request in list_tasks(connection,user)['requests'] if request['id']==request_id),None)
+    if not request or request['state']!='accepted' or request['stage']=='closed':
+        raise WorkflowError('Назначайте задания по принятой заявке, пока она открыта',409)
+    check_quantity = positive(data,'check_quantity')
+    if check_quantity > quantity:
+        raise WorkflowError('Объём контроля не может превышать количество изделий в позиции')
+    fields = json.loads(details)
+    for key in ('control_no','standard','instructions'):
+        if key in data:
+            fields[key] = text(data,key,4000)
+    task = connection.execute('INSERT INTO control_tasks(created_by,assignee,due,quantity,data) VALUES (?,?,?,?,?)',
+                              (user[0],assignee[0],iso_date(data,'due'),quantity,json_text(fields))).lastrowid
+    connection.execute('INSERT INTO control_request_tasks(task,item,check_quantity) VALUES (?,?,?)',
+                       (task,item_id,check_quantity))
+    audit(connection,user,'Назначено задание ОТК',f'Задание № {task} · заявка № {request_id}')
+    return task
 
 def split_codes(value):
     codes = list(dict.fromkeys(token.upper() for token in re.split(r'[\s,;]+',value) if token))
@@ -241,13 +368,13 @@ def split_codes(value):
 
 
 def submit_card(connection, user, task_id, data, task):
-    assignee, quantity, fields = task
+    assignee, quantity, fields, check_quantity = task
     authorize(user, (), assignee)
     if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
         raise WorkflowError('Карта уже оформлена',409)
     checked = positive(data,'checked')
     rejected = positive(data,'np',0)
-    if not rejected <= checked <= quantity:
+    if not rejected <= checked <= check_quantity:
         raise WorkflowError('Количество НП не может превышать проверенное, а проверенное — объём задания')
     control_day = iso_date(data,'date')
     description = text(data,'description',16000, bool(rejected))
@@ -300,10 +427,13 @@ def mutate(connection, user, operation, task_id, data):
     connection.execute('BEGIN IMMEDIATE')
     if operation=='task':
         return {'id':create_task(connection,user,data)}
-    record = connection.execute('SELECT assignee,quantity,data FROM control_tasks WHERE id=?',(task_id,)).fetchone()
+    record = connection.execute('''
+        SELECT t.assignee,t.quantity,t.data,COALESCE(rt.check_quantity,t.quantity)
+        FROM control_tasks t LEFT JOIN control_request_tasks rt ON rt.task=t.id WHERE t.id=?
+    ''',(task_id,)).fetchone()
     if record is None:
         raise WorkflowError('Задание не найдено',404)
-    task = (*record[:2],json.loads(record[2]))
+    task = (*record[:2],json.loads(record[2]),record[3])
     if operation=='card':
         return {'entry':submit_card(connection,user,task_id,data,task)}
     saved = connection.execute('SELECT entry,data FROM control_cards WHERE task=?',(task_id,)).fetchone()

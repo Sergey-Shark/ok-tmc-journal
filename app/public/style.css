@@ -555,3 +555,19 @@ main.journal-page { padding: 14px var(--page-gutter) 18px; }
 @media (max-width: 700px) {
   .journal-sheet { height: 64dvh; }
 }
+
+.request-stage { white-space: normal; }
+.request-note { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.operation-risk {
+  margin: 12px 0; padding: 12px 14px; background: var(--control-base);
+  border: 1px solid var(--border); border-inline-start: 3px solid var(--control-amber); border-radius: 9px;
+}
+.operation-risk h3 { margin: 0 0 5px; font-size: var(--ui-text); color: var(--control-amber); }
+.operation-risk h4 { margin: 0 0 5px; font-size: var(--ui-small); color: var(--control-lilac); }
+.operation-risk p { font-size: var(--ui-small); color: var(--muted); line-height: 1.4; }
+.operation-risk-metrics { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0; }
+.operation-risk-metrics span { border-radius: 6px; background: var(--control-surface); padding: 5px 8px; }
+.operation-risk-types { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 12px; margin-bottom: 8px; }
+.operation-risk-types ul { list-style: none; padding: 0; margin: 0; max-height: 215px; overflow: auto; }
+.operation-risk-types li { display: flex; justify-content: space-between; gap: 9px; padding: 4px 8px; border-bottom: 1px solid var(--border); }
+#request-positions [data-remove-position] { margin-top: 6px; }

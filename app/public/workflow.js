@@ -13,7 +13,7 @@ const measurementFields = [
   ['last','Последняя деталь'],['last_value','Последнее значение'],['np_parts','№ негодных деталей'],
   ['np_decisions','Заключение по негодным деталям'],['note','Примечание']
 ];
-let controlData = {tasks:[],employees:[],user:null};
+let controlData = {tasks:[],requests:[],employees:[],user:null};
 let controlView = 'all';
 let controlId = null;
 let deskFilter = 'all';
@@ -161,6 +161,7 @@ function deskHeader(department) {
   return '<div class="desk-identity"><span class="desk-avatar" aria-hidden="true">' + escape(initials) +
     '</span><div><strong>' + escape(user.name) + '</strong><p>' + escape(user.role_label) + ' · ' + day(today) +
     '</p></div><div class="actions">' + tabs + period + '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' +
+    '<a class="button secondary" href="#requests">Заявки на контроль</a>'+
     '<a class="button secondary" href="#workflow">' + icon('journal') + 'Задания ОТК</a></div></div>';
 }
 
@@ -288,8 +289,9 @@ function employeeSelect(label,key,allowed) {
     '</option>').join('') + '</select></label>';
 }
 
-function textField(label,name,{type='text',required=false,value='',limit=500}={}) {
-  const props = ' name="' + name + '"' + (required?' required':'') + ' maxlength="' + limit + '"';
+function textField(label,name,{type='text',required=false,value='',limit=500,min,max}={}) {
+  const props = ' name="' + name + '"' + (required?' required':'') + ' maxlength="' + limit + '"' +
+    (min===undefined?'':' min="'+min+'"') + (max===undefined?'':' max="'+max+'"');
   return '<label>' + label + (type==='textarea' ? '<textarea' + props + '>' + escape(value) + '</textarea>' :
     '<input type="' + type + '"' + props + ' value="' + escape(value) + '">') + '</label>';
 }
@@ -313,12 +315,14 @@ function controlReport() {
   }
   return tabs +
     reportCard('Задания ОТК','Задание, карта результатов контроля и акт связаны в общей базе',
-      reportTable(['Задание','ТМЦ','МТП','Производственная операция','Контролёр','Срок','Этап','Акт ОК'],
+      reportTable(['Задание','Заявка','ТМЦ','МТП','Производственная операция','Контролёр','Срок','Этап','Акт ОК'],
         visible.map(task=>[
-          controlButton('open','№ ' + task.id,task.id),escape(task.fields.product),escape(task.fields.mtp || '—'),
+          controlButton('open','№ ' + task.id,task.id),
+          task.request_id ? '<a class="text-button" href="#requests/'+task.request_id+'">№ '+task.request_id+'</a>' : '—',
+          escape(task.fields.product),escape(task.fields.mtp || '—'),
           escape(task.fields.operation || '—'),escape(task.assignee_name),day(task.due),outcome(controlStatus(task)),
           escape(task.act?.number || '—')
-        ])), canControl('planner','engineer','head') ? controlButton('new','Создать задание','',true) : '') +
+        ])), canControl('planner','engineer','head') ? '<a class="button secondary" href="#requests">К заявкам</a>' : '') +
     (selected ? taskDetail(selected) : '');
 }
 
@@ -368,23 +372,11 @@ function taskDetail(task) {
       '<div class="actions">' + actions + '</div>');
   }
   return '<div id="task-detail" tabindex="-1">' + reportCard('Задание № ' + task.id,'Контролёр: ' + escape(task.assignee_name) +
-    ' · Срок: ' + day(task.due) + ' · В партии: ' + fmt(task.quantity),values) +
+    ' · Срок: ' + day(task.due) + ' · В партии: ' + fmt(task.quantity) + ' · Проверить: ' + fmt(task.check_quantity),
+    values + operationRisk(fields,task.entry), task.request_id ?
+      '<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>' : '') +
     '<div id="task-card" tabindex="-1">' + reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls) +
     '</div>' + (actCard ? '<div id="task-act" tabindex="-1">' + actCard + '</div>' : '') + '</div>';
-}
-
-function createControlTask() {
-  const fields = Object.entries(taskFields).map(([key,label])=>textField(label,key,
-    {required:key==='product',type:key==='instructions'?'textarea':'text',limit:4000})).join('');
-  auxiliaryDialog('Новое задание ОТК','<div class="form-grid">' +
-    employeeSelect('Назначить контролёра','assignee',item=>item.role==='inspector') +
-    textField('Срок','due',{type:'date',required:true}) +
-    textField('Количество изделий в партии','quantity',{type:'number',required:true}) + fields + '</div>',
-    async form=>{
-      const values=Object.fromEntries(form);
-      const result=await postJSON('workflow/task',{...values,assignee:Number(values.assignee),quantity:Number(values.quantity)});
-      controlId=result.id;
-    });
 }
 
 function controlMeasurement(index,operation='') {
@@ -402,9 +394,9 @@ function createControlCard(task) {
   let count=1;
   auxiliaryDialog('Карта результатов контроля по заданию № ' + task.id,
     '<div class="entry-form"><p class="entry-task">'+escape(task.fields.product)+
-    (task.fields.operation?' · '+escape(task.fields.operation):'')+'</p>'+
+    (task.fields.operation?' · '+escape(task.fields.operation):'')+'</p>'+operationRisk(task.fields)+
     entrySection('Объём и результаты контроля','quantity',textField('Дата контроля','date',{type:'date',required:true,value:today}) +
-    textField('Проверено, шт.','checked',{type:'number',required:true,value:task.quantity}) +
+    textField('Проверено, шт.','checked',{type:'number',required:true,min:1,max:task.check_quantity,value:task.check_quantity}) +
     textField('Количество НП, шт.','np',{type:'number',required:true,value:0}))+
     entrySection('Несоответствия','act',textField('Коды дефектов через запятую','defects') +
     textField('Коды причин через запятую','causes') +
@@ -457,7 +449,6 @@ function handleControl(action, id) {
     else render();
     return;
   }
-  if (action==='new') { createControlTask(); return; }
   const [taskId,measure] = String(id).split('-').map(Number);
   const task = controlData.tasks.find(item=>item.id===taskId);
   if (!task) return;
