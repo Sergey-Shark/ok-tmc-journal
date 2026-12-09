@@ -31,7 +31,10 @@ const icons = {
 };
 const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
 const sections = {
-  workflow: ['Задания ОТК', 'Задания и результаты контроля', 'Операционный контроль от задания до акта'],
+  requests: ['Заявки на контроль','Заявки на операционный контроль',''],
+  workflow: ['Задания ОТК', 'Задания на операционный контроль', ''],
+  controlResults: ['Результаты контроля', 'Результаты операционного контроля', ''],
+  controlActs: ['Акты несоответствия', 'Акты о несоответствии', ''],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
   overview: ['Проверенные ТМЦ', 'Количество проверенных ТМЦ по результатам операционного контроля', ''],
   journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
@@ -44,8 +47,9 @@ const sections = {
   tools: ['Справочники', 'Справочники и журнал изменений', 'Коды причин и дефектов, действия операторов и резервное копирование']
 };
 const analyticsTabs = ['overview','acts','defects','causes','actions','repeat','operations'];
+const controlTabs = ['requests','workflow','controlResults','controlActs'];
 const primaryTabs = [['desk','Рабочий стол сотрудника'],['overview','Аналитика'],
-  ['workflow','Задания ОТК'],['journal','Журнал ОК'],['tools','Справочники']];
+  ['requests','Операционный контроль'],['journal','Журнал ОК'],['tools','Справочники']];
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
   [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение производства'],
@@ -117,10 +121,10 @@ async function refresh() {
   $('#session-name').hidden = !data.shared;
   $('#session-name').textContent = data.user?.name || '';
   if (data.shared && !location.hash) section = 'desk';
-  if (section==='workflow' || section==='desk') await refreshControl();
+  if ((controlTabs.includes(section) || section==='desk')) await refreshControl();
   const version = $('#app-version');
   version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
-    data.version ? 'Версия ' + data.version : '';
+    data.version ? 'Версия ' + (data.display_version || data.version) : '';
   version.classList.toggle('review-mode', Boolean(data.review || data.demo));
   version.hidden = !version.textContent;
   rows = data.records.map(([id, ...values]) => ({
@@ -156,7 +160,7 @@ function route() {
   if (section==='tools') refreshAudit();
   controlId = section==='workflow' && /^[1-9]\d*$/.test(id) ? Number(id) : null;
   if (section==='desk') deskFilter = 'all';
-  if ((section==='workflow' || section==='desk') && data.headers.length) {
+  if ((controlTabs.includes(section) || section==='desk') && data.headers.length) {
     const hash = location.hash;
     refreshControl().then(()=>{
       if (location.hash!==hash) return;
@@ -342,10 +346,11 @@ function rankings(items) {
 function navigation(analytics) {
   const links = (entries,active,label)=>entries.map(([key,name])=>
     '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
-  $('#nav').innerHTML = links(primaryTabs,analytics?'overview':section,analytics?'location':'page');
+  const tabs = analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
+  $('#nav').innerHTML = links(primaryTabs,analytics?'overview':tabs.length?'requests':section,tabs.length?'location':'page');
   $('#nav').hidden = false;
-  $('#subnav').hidden = !analytics;
-  if (analytics) $('#subnav').innerHTML = links(analyticsTabs.map(key=>[key,sections[key][0]]),section,'page');
+  $('#subnav').hidden = !tabs.length;
+  if (tabs.length) $('#subnav').innerHTML = links(tabs.map(key=>[key,sections[key][0]]),section,'page');
 }
 
 function empty(message = 'По выбранным фильтрам данных нет') {
@@ -410,12 +415,14 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
+  $('#add').hidden = data.shared || section==='journal';
   if (section==='journal') {
     navigation(false);
     renderJournal();
     return;
   }
   $('#main').classList.remove('journal-page');
+  $('#main').classList.toggle('control-page', controlTabs.includes(section));
   let [,title,description] = sections[section];
   const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
@@ -424,7 +431,7 @@ function render() {
     title = department ? 'Рабочий стол руководителя отдела' : 'Рабочий стол сотрудника';
     description = '';
   }
-  const workflowPage = section==='workflow' || personalDesk;
+  const workflowPage = controlTabs.includes(section) || personalDesk;
   const items = filtered();
   const stats = quantities(items);
   const codePage = section==='defects' || section==='causes';
@@ -433,7 +440,8 @@ function render() {
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
   const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : employeeDesk) :
-    ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport,
+    ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
+    controlResults:controlResultsReport, controlActs:controlActsReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
   const pageTitle = '<div class="page-heading' + (analytics?' analytics-heading':'') + '"><div><h1>' + title + '</h1>' +
     (description?'<p>'+description+'</p>':'') + '</div>' +
@@ -455,13 +463,25 @@ function render() {
 
 }
 
+function entrySection(title,tone,controls) {
+  return '<section class="entry-section entry-'+tone+'"><h3>'+title+'</h3>'+
+    '<div class="form-grid">'+controls+'</div></section>';
+}
+
 function editRecord(id) {
   const row = rows.find(item=>item.id===id);
   const values = row ? row.values : Array(62).fill('');
   const dialog = $('#dialog');
-  const essentials = [0,1,2,3,4,5,9,10,11,12,13,14,17,18,19,20,43,44,46,47,48,49];
-  const corrective = Array.from({length:8},(_,i)=>54+i);
-  const optional = Array.from({length:54},(_,i)=>i).filter(i=>!essentials.includes(i) && (i<21 || i>42));
+  const sections = [
+    ['Идентификация ТМЦ','identity',[0,1,2,3,4,5,6,9,10,11,48,49]],
+    ['Материал и партия','material',[7,8,53]],
+    ['Операция и документы контроля','control',[12,13,14,15,16,17,46,51,52]],
+    ['Количество и заключение','quantity',[18,19,20,43]],
+    ['Акт, решение и коды НП','act',[44,47,45]],
+    ['Корректирующие действия','corrective',[54,55,56,57,58,59,60,61]],
+    ['Примечание','notes',[50]]
+  ];
+  const long = new Set([45,50,54,55,56,59]);
   const field = i => {
     const label = escape(data.headers[i]);
     const value = escape(values[i]);
@@ -473,7 +493,7 @@ function editRecord(id) {
         options.map(v=>'<option' + (v===values[i]?' selected':'') + '>' + escape(v) + '</option>').join('') + '</select></label>';
     }
     const suggestions = filterFields.some(([key])=>key===i) ? [...new Set(rows.map(({values:v})=>String(v[i])).filter(Boolean))] : [];
-    return '<label>' + label + ([45,50,54,55,56,59].includes(i) ? '<textarea name="f' + i + '">' + value + '</textarea>' :
+    return '<label'+(long.has(i)?' class="entry-wide"':'')+'>' + label + (long.has(i) ? '<textarea name="f' + i + '">' + value + '</textarea>' :
       '<input name="f' + i + '" type="' + type + '" value="' + value + '"' + (i===1 || i===2 ? ' required' : '') +
       (numeric.has(i) ? ' min="0" step="' + (i>=51 ? 'any' : '1') + '"' : '') + (suggestions.length ? ' list="options-' + i + '"' : '') + '>' +
       (suggestions.length ? '<datalist id="options-' + i + '">' + suggestions.map(v=>'<option value="' + escape(v) + '">').join('') + '</datalist>' : '')) + '</label>';
@@ -484,23 +504,27 @@ function editRecord(id) {
       escape(values.slice(first,first+11).filter(Boolean).join(', ')) + '" list="code-' + first + '"></label><datalist id="code-' +
       first + '">' + suggestions.map(([code,desc])=>'<option value="' + escape(code) + '">' + escape(desc) + '</option>').join('') + '</datalist>';
   };
-  dialog.innerHTML = '<form id="record-form"><div class="dialog-heading"><div><h2>' + (row ? 'Запись контроля' : 'Новая запись') +
-    '</h2><p>Поля с датой и наименованием обязательны</p></div><button type="button" class="icon-button" aria-label="Закрыть">' +
-    icon('close') + '</button></div><div class="dialog-body"><div class="form-grid">' + essentials.map(field).join('') +
-    codeFields('Код причины НП',21) + codeFields('Код дефекта НП',32) + '</div><details class="form-details"><summary>Дополнительные поля журнала</summary>' +
-    '<div class="form-grid">' + optional.map(field).join('') + '</div></details><details class="form-details"' + (section==='actions' ? ' open' : '') +
-    '><summary>Корректирующие действия</summary><div class="form-grid">' + corrective.map(field).join('') +
-    '</div></details><div class="form-error" role="alert"></div></div>' +
-    '<div class="dialog-foot"><button type="button" class="button secondary cancel">Отмена</button><button class="button primary">Сохранить</button></div></form>';
+  const blocks = sections.map(([title,tone,fields])=>entrySection(title,tone,fields.map(field).join('')+
+    (tone==='act'?codeFields('Код причины НП',21)+codeFields('Код дефекта НП',32):''))).join('');
+  dialog.innerHTML = '<form id="record-form" class="entry-form"><div class="dialog-heading"><div><h2>' +
+    (row ? 'Запись контроля' : 'Новая запись') + '</h2><p>' + (row ?
+      escape([values[2], values[1] && day(values[1])].filter(Boolean).join(' · ')) +
+      (data.shared?' · Просмотр':'') : 'Укажите дату контроля и наименование ТМЦ') +
+    '</p></div><button type="button" class="icon-button" aria-label="Закрыть">' +
+    icon('close') + '</button></div><div class="dialog-body">'+blocks+'<div class="form-error" role="alert"></div></div>' +
+    '<div class="dialog-foot"><button type="button" class="button secondary cancel">'+
+    (data.shared?'Закрыть запись':'Отмена')+'</button>'+
+    (data.shared?'':'<button type="submit" class="button primary">Сохранить</button>')+'</div></form>';
   dialog.querySelector('.icon-button').onclick = dialog.querySelector('.cancel').onclick = () => dialog.close();
   dialog.querySelector('form').onsubmit = async event => {
     event.preventDefault();
+    if (data.shared) return;
     const form = event.target;
     const error = form.querySelector('.form-error');
     const save = form.querySelector('button[type="submit"], .dialog-foot .primary');
     const fields = new FormData(form);
     const updated = [...values];
-    for (const i of [...essentials,...optional,...corrective]) {
+    for (const i of sections.flatMap(([, ,fields])=>fields)) {
       const value = String(fields.get('f'+i)).trim();
       updated[i] = numeric.has(i) && value ? Number(value) : value;
     }
@@ -523,8 +547,8 @@ function editRecord(id) {
     finally { save.disabled = false; }
   };
   if (data.shared) {
-    dialog.querySelector('.dialog-foot .primary').hidden = true;
-    dialog.querySelectorAll('input,textarea,select').forEach(field=>{field.disabled=true;});
+    dialog.querySelectorAll('input,textarea').forEach(field=>{field.readOnly=true;});
+    dialog.querySelectorAll('select').forEach(field=>{field.disabled=true;});
   }
   dialog.showModal();
 }
@@ -577,10 +601,6 @@ $('#main').addEventListener('change', event => {
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
-$('#main').addEventListener('dblclick', event => {
-  const row = event.target.closest('[data-journal-record]');
-  if (row && !event.target.closest('button')) editRecord(Number(row.dataset.journalRecord));
-});
 $('#main').addEventListener('input', event => {
   const {id,value,selectionStart,selectionEnd} = event.target;
   if (id==='code-search') codeSearch = value;
@@ -597,17 +617,22 @@ $('#main').addEventListener('input', event => {
 });
 $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
-  if (!control) return;
-  const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
-  const {journalGroup,journalFilter,journalReset} = control.dataset;
-  if (journalGroup !== undefined) {
-    const group = Number(journalGroup);
-    if (openJournalGroups.has(group)) openJournalGroups.delete(group);
-    else openJournalGroups.add(group);
-    renderJournal();
-    $('[data-journal-group="'+group+'"]').focus({preventScroll:true});
+  if (!control) {
+    const row = event.target.closest('[data-journal-record]');
+    if (row && !window.getSelection()?.toString()) editRecord(Number(row.dataset.journalRecord));
     return;
   }
+  if (handleControlRegistryClick(control)) return;
+  const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
+  const {journalFilter,journalReset} = control.dataset;
+  if (control.hasAttribute('data-journal-layout')) {
+    journalAllFields = !journalAllFields;
+    $('.journal-sheet').scrollLeft = 0;
+    renderJournal();
+    $('[data-journal-layout]').focus({preventScroll:true});
+    return;
+  }
+  if (control.hasAttribute('data-journal-add')) { editRecord(); return; }
   if (journalFilter !== undefined) { journalFilterDialog(Number(journalFilter)); return; }
   if (journalReset !== undefined) {
     journalFilters.clear();
@@ -630,6 +655,12 @@ $('#main').addEventListener('click', event => {
     return;
   }
   if (control.dataset.print) { printDocument(control); return; }
+  if (control.dataset.requestAction) {
+    control.disabled = true;
+    handleRequest(control.dataset.requestAction,Number(control.dataset.requestId))
+      .catch(error=>notify(error.message,true)).finally(()=>{control.disabled=false;});
+    return;
+  }
   if (control.dataset.control) { handleControl(control.dataset.control,control.dataset.id); return; }
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }

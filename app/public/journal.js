@@ -1,31 +1,26 @@
 'use strict';
 
-// Sheet «Журнал ОК», columns A–BB in the source workbook, at its saved 85% zoom.
-const journalWidths = [
-  7.855,14,30.141,33.855,23.711,19.285,15.141,14.570,14.711,11.570,12,23.855,23.141,15.855,15.285,12.855,
-  16.711,18.285,15,15,12,...Array(11).fill(10.285),9.285,...Array(8).fill(10.426),10.855,11.426,
-  20.426,15.570,64,17.711,21.285,48.711,22,42.426,16.855,16.855,22
+const journalCompact = [
+  {fields:[1],width:7,label:'Дата контроля'},
+  {fields:[2,4],width:19,label:'Наименование ТМЦ'},
+  {fields:[48],width:10,label:'Проект'},
+  {fields:[17],width:7,label:'Участок'},
+  {fields:[12],width:10,label:'Операция'},
+  {fields:[10],width:7,label:'Партия'},
+  {fields:[18,19,20],width:10,label:'Партия / проверено / НП'},
+  {fields:[43],width:9,label:'Заключение'},
+  {fields:[44,47],width:13,label:'Акт и решение'},
+  {fields:[46],width:8,label:'Контролёр'}
 ];
-const journalGroups = new Map([[21,{end:31,label:'Дополнительные коды причин НП'}],
-  [32,{end:42,label:'Дополнительные коды дефектов НП'}]]);
-const journalTitles = {7:'№ плавки/\nпартии',18:'Кол-во  изделий в партии, шт.',47:'Решение по \nАкту о НП'};
-const journalLeft = new Set([2,3,4,11,45,48,49,50,51,52]);
+const journalTextFields = new Set([2,3,4,11,45,48,49,50]);
 const journalResultColors = new Map([
   [43, {'соответствует':'admit','несоответствует':'reject'}],
   [47, {'допустить':'admit','брак':'reject','доработать':'rework',
     'на согласовании':'pending','решение факультативно':'optional'}]
 ]);
-const openJournalGroups = new Set();
 const journalFilters = new Map();
-let journalSort = null;
-
-function journalLetter(col) {
-  return (col>=26 ? String.fromCharCode(64+Math.floor(col/26)) : '') + String.fromCharCode(65+col%26);
-}
-
-function journalTitle(col) {
-  return journalTitles[col] || data.headers[col];
-}
+let journalSort = [1,-1];
+let journalAllFields = false;
 
 function journalValue(values,col) {
   return col===1 ? (values[col] ? day(values[col]) : '') : String(values[col] ?? '');
@@ -50,42 +45,72 @@ function journalSelection() {
   return items;
 }
 
+function journalBadge(col,value) {
+  if (!value) return '—';
+  const tone = journalResultColors.get(col)[normalize(value)];
+  return '<span class="journal-badge'+(typeof tone==='string'?' journal-'+tone:'')+'">'+escape(value)+'</span>';
+}
+
+function journalCell({fields},row) {
+  const [col] = fields;
+  const value = journalValue(row.values,col);
+  if (!journalAllFields && col===18) {
+    return '<span class="journal-counts">'+fields.map(index=>{
+      const amount = index===20 ? number(row.values[index]) : journalValue(row.values,index);
+      return '<b'+(index===20 && amount>0?' class="journal-np"':'')+'>'+escape(amount || (index===20?'0':'—'))+'</b>';
+    }).join('<span aria-hidden="true"> / </span>')+'</span>';
+  }
+  if (!journalAllFields && col===44) {
+    const decision = journalValue(row.values,47);
+    return value || decision ? '<span class="journal-act">'+(value?'<b>'+escape(value)+'</b>':'')+
+      (decision?journalBadge(47,decision):'')+'</span>' : '—';
+  }
+  if (col===2 || (journalAllFields && col===0)) {
+    const designation = !journalAllFields && journalValue(row.values,4);
+    return '<button class="journal-record-link" data-edit="'+row.id+'" title="Открыть запись">'+escape(value || 'Открыть')+
+      '</button>'+(designation?'<small>'+escape(designation)+'</small>':'');
+  }
+  return journalResultColors.has(col) ? journalBadge(col,value) : escape(value || '—');
+}
+
+function journalFilterButton(col,label) {
+  const active = journalFilters.get(col);
+  const title = data.headers[col];
+  const sorted = journalSort?.[0]===col;
+  return '<button type="button" class="journal-filter-button'+(active?' enabled':'')+'" data-journal-filter="'+col+
+    '" aria-label="Фильтр: '+escape(title)+'" title="'+escape(title)+'">'+
+    (active ? fmt(active.size)+' выбрано' : escape(label || 'Все'))+
+    (sorted ? '<span aria-hidden="true">'+(journalSort[1]===1?'↑':'↓')+'</span>' : icon('filter'))+'</button>';
+}
+
 function journalSheet(items) {
-  const columns = journalWidths.flatMap((width,col)=>{
-    const hidden = [...journalGroups].some(([start,group])=>col>start && col<=group.end && !openJournalGroups.has(start));
-    return hidden ? [] : [{col,width:Math.round(width*7*.85)}];
-  });
-  const letters = columns.map(({col})=>{
-    const group = journalGroups.get(col);
-    const expanded = openJournalGroups.has(col);
-    return '<th class="journal-letter"><span aria-hidden="true">'+journalLetter(col)+'</span>' +
-      (group ? '<button data-journal-group="'+col+'" aria-label="'+group.label+'" aria-expanded="'+expanded+'">'+
-        (expanded?'−':'+')+'</button>' : '')+'</th>';
+  const columns = journalAllFields ? data.headers.slice(0,54).map((label,col)=>({
+    fields:[col],label,width:journalTextFields.has(col)?210:(col>=21 && col<=42?112:145)
+  })) : journalCompact;
+  const filterLabels = {2:'ТМЦ',4:'Обозн.',18:'Партия',19:'Пров.',20:'НП',44:'№ акта',47:'Решение'};
+  const headers = columns.map(({fields,label})=>{
+    const sorted = fields.includes(journalSort?.[0]);
+    return '<th scope="col"'+(sorted?' aria-sort="'+(journalSort[1]===1?'ascending':'descending')+'"':'')+
+      '>'+escape(label)+'</th>';
   }).join('');
-  const headers = columns.map(({col})=>{
-    const sorted = journalSort?.[0]===col;
-    const active = journalFilters.has(col);
-    const type = col>=32 && col<=42 ? ' journal-defects' : col>=21 && col<=31 ? ' journal-causes' : '';
-    return '<th scope="col" class="journal-column'+type+'"'+
-      (sorted ? ' aria-sort="'+(journalSort[1]===1?'ascending':'descending')+'"' : '')+'>'+
-      '<span>'+escape(journalTitle(col))+'</span><button data-journal-filter="'+col+'" aria-label="Фильтр: '+
-      escape(journalTitle(col).replace(/\s+/g,' '))+'"'+(active?' class="enabled"':'')+'>' +
-      (sorted?(journalSort[1]===1?'▴':'▾'):(active?icon('filter'):'▾'))+'</button></th>';
+  const headerFilters = columns.map(({fields})=>'<td><div class="journal-filters">'+fields.map(col=>
+    journalFilterButton(col,fields.length>1 ? filterLabels[col] : '')).join('')+'</div></td>').join('');
+  const body = items.map(row=>{
+    const conclusion = normalize(row.values[43]);
+    const tone = conclusion==='несоответствует' || number(row.values[20])>0 ? 'issue' :
+      conclusion==='соответствует' ? 'passed' : '';
+    return '<tr class="'+tone+'" data-journal-record="'+row.id+'">'+columns.map(column=>{
+      const col = column.fields[0];
+      const text = journalValue(row.values,col);
+      return '<td'+(journalTextFields.has(col)?' class="journal-text"':'')+' title="'+escape(text)+'">'+journalCell(column,row)+'</td>';
+    }).join('')+'</tr>';
   }).join('');
-  // Keep the worksheet row numbers stable when a filter or sort changes.
-  const positions = new Map(rows.map(({id},index)=>[id,index+2]));
-  const body = items.map(({id,values})=>'<tr data-journal-record="'+id+'"><th scope="row" class="journal-row-number">'+
-    '<button data-edit="'+id+'" aria-label="Открыть запись № '+escape(values[0] || positions.get(id))+'">'+positions.get(id)+'</button></th>'+
-    columns.map(({col})=>{
-      const value = journalValue(values,col);
-      const color = journalResultColors.get(col)?.[normalize(value)] || '';
-      return '<td class="'+(journalLeft.has(col)?'journal-text ':'')+(color?'journal-'+color:'')+'">'+escape(value)+'</td>';
-    }).join('')+'</tr>').join('');
-  return '<div class="journal-sheet" tabindex="0" role="region" aria-label="Таблица листа Журнал ОК">'+
-    '<table style="width:'+(42+columns.reduce((sum,{width})=>sum+width,0))+'px"><colgroup><col style="width:42px">'+
-    columns.map(({width})=>'<col style="width:'+width+'px">').join('')+'</colgroup>'+
-    '<thead><tr class="journal-letters" aria-label="Буквы столбцов"><th class="journal-corner"></th>'+letters+'</tr>'+
-    '<tr><th scope="col" class="journal-row-number">1</th>'+headers+'</tr></thead>'+
+  const width = columns.reduce((sum,column)=>sum+column.width,0);
+  return '<div class="journal-sheet" tabindex="0" role="region" aria-label="Таблица журнала ОК">'+
+    '<table class="'+(journalAllFields?'journal-wide':'journal-compact')+
+    '"'+(journalAllFields?' style="width:'+width+'px"':'')+'><colgroup>'+
+    columns.map(({width})=>'<col style="width:'+width+(journalAllFields?'px':'%')+'">').join('')+'</colgroup>'+
+    '<thead><tr>'+headers+'</tr><tr class="journal-filter-row">'+headerFilters+'</tr></thead>'+
     '<tbody>'+body+'</tbody></table>'+(items.length?'':'<p class="journal-empty">Записей нет</p>')+'</div>';
 }
 
@@ -99,9 +124,14 @@ function renderJournal() {
   $('#main').classList.add('journal-page');
   $('#main').innerHTML = '<header class="journal-toolbar"><h1>Журнал ОК</h1><div class="actions">'+
     '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по журналу" value="'+escape(filters.q || '')+'">'+
+    '<span class="journal-found">Найдено <b>'+fmt(items.length)+'</b> из '+fmt(rows.length)+'</span>'+
     (journalFilters.size || filters.q ? '<button class="button secondary" data-journal-reset>Сбросить фильтры</button>' : '')+
-    '<button class="button secondary" data-action="export">'+icon('download')+'Выгрузить Excel</button></div></header>'+
-    journalSheet(items)+'<div class="journal-status"><span>Журнал ОК</span><span>Записей: '+fmt(items.length)+' из '+fmt(rows.length)+'</span></div>';
+    '</div><div class="actions"><button type="button" class="button secondary" data-journal-layout aria-pressed="'+
+    journalAllFields+'">'+(journalAllFields?'Основные поля':'Все поля')+'</button>'+
+    '<button class="button secondary" data-action="export">'+icon('download')+'Выгрузить Excel</button>'+
+    (!data.shared?'<button class="button primary" data-journal-add>'+icon('plus')+'Добавить запись</button>':'')+
+    '</div></header>'+journalSheet(items);
+
   $('.journal-sheet').scrollTo(left,top);
 }
 
@@ -109,7 +139,7 @@ function journalFilterDialog(column) {
   const dialog = $('#dialog');
   const values = [...new Set(rows.map(({values})=>journalValue(values,column)))].sort((a,b)=>a.localeCompare(b,'ru',{numeric:true}));
   const current = journalFilters.get(column);
-  dialog.innerHTML = '<form><div class="dialog-heading"><h2>'+escape(journalTitle(column))+'</h2>'+
+  dialog.innerHTML = '<form><div class="dialog-heading"><h2>'+escape(data.headers[column])+'</h2>'+
     '<button type="button" class="icon-button" aria-label="Закрыть">'+icon('close')+'</button></div>'+
     '<div class="dialog-body journal-filter-body"><div class="actions">'+
     '<button type="button" class="button secondary" data-journal-sort="1">По возрастанию ↑</button>'+

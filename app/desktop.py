@@ -37,7 +37,7 @@ def run_window(source_path=None):
 
     def open_window(url):
         webview.settings['ALLOW_DOWNLOADS'] = True
-        title = TITLE + (' · ' + VERSION['version'] if VERSION.get('version') else '')
+        title = TITLE + (' · ' + (VERSION.get('display_version') or VERSION['version']) if VERSION.get('version') else '')
         if os.environ.get('JOURNAL_DEMO'):
             title += ' · БАЗА С ПРИМЕРАМИ'
         elif os.environ.get('JOURNAL_REVIEW'):
