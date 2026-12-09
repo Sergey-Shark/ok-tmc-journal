@@ -10,9 +10,12 @@ import threading
 import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 
 import openpyxl
+
+from manage import Maintenance, write_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 import server
@@ -111,6 +114,41 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError) as outcome:
                 action(inspector,'act',good,{})
             self.assertEqual(outcome.exception.status,409)
+
+
+    def test_examples_use_same_program_as_regular_launch(self):
+        for installed in (True, False):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as temp:
+                home = Path(temp)
+                maintenance = Maintenance(home)
+                maintenance.db = home / 'production.sqlite3'
+                maintenance.db.write_bytes(b'working journal')
+                sha = 'a' * 40 if installed else 'b' * 40
+                folder = maintenance.snapshot_path(sha) if installed else home
+                folder.mkdir(parents=True, exist_ok=True)
+                write_json(folder / 'version.json', {'version': '1.0.0', 'notes': 'Test'})
+                if installed:
+                    write_json(maintenance.active, {'sha': sha, 'version': '1.0.0'})
+                maintenance.repo.mkdir(parents=True, exist_ok=True)
+                (maintenance.repo / 'HEAD').touch()
+                executable = Path(sys.executable)
+
+                with (patch.object(maintenance, 'python', return_value=executable),
+                      patch.object(maintenance, 'sync', return_value='b' * 40) as sync,
+                      patch.object(maintenance, 'prepare_review') as prepare,
+                      patch.object(maintenance, 'start_window') as start):
+                    maintenance.launch()
+                    maintenance.demo()
+                regular, demo = start.call_args_list
+                self.assertEqual(regular.args, (folder, executable, maintenance.db))
+                self.assertEqual(demo.args[:2], regular.args[:2])
+                demo_db = demo.args[2]
+                self.assertNotEqual(demo_db, maintenance.db)
+                self.assertFalse(demo_db.parent.exists())
+                self.assertEqual(maintenance.db.read_bytes(), b'working journal')
+                self.assertEqual(demo.kwargs, {'review': sha[:12], 'demo': True})
+                prepare.assert_called_once_with(folder, executable, demo_db, sha, examples=True)
+                self.assertEqual(sync.call_count, int(not installed))
 
 
 if __name__ == '__main__':
