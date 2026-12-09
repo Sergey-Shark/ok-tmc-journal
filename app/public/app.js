@@ -410,6 +410,7 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
+  $('#add').hidden = data.shared || section==='journal';
   if (section==='journal') {
     navigation(false);
     renderJournal();
@@ -455,13 +456,25 @@ function render() {
 
 }
 
+function entrySection(title,tone,controls) {
+  return '<section class="entry-section entry-'+tone+'"><h3>'+title+'</h3>'+
+    '<div class="form-grid">'+controls+'</div></section>';
+}
+
 function editRecord(id) {
   const row = rows.find(item=>item.id===id);
   const values = row ? row.values : Array(62).fill('');
   const dialog = $('#dialog');
-  const essentials = [0,1,2,3,4,5,9,10,11,12,13,14,17,18,19,20,43,44,46,47,48,49];
-  const corrective = Array.from({length:8},(_,i)=>54+i);
-  const optional = Array.from({length:54},(_,i)=>i).filter(i=>!essentials.includes(i) && (i<21 || i>42));
+  const sections = [
+    ['Идентификация ТМЦ','identity',[0,1,2,3,4,5,6,9,10,11,48,49]],
+    ['Материал и партия','material',[7,8,53]],
+    ['Операция и документы контроля','control',[12,13,14,15,16,17,46,51,52]],
+    ['Количество и заключение','quantity',[18,19,20,43]],
+    ['Акт, решение и коды НП','act',[44,47,45]],
+    ['Корректирующие действия','corrective',[54,55,56,57,58,59,60,61]],
+    ['Примечание','notes',[50]]
+  ];
+  const long = new Set([45,50,54,55,56,59]);
   const field = i => {
     const label = escape(data.headers[i]);
     const value = escape(values[i]);
@@ -473,7 +486,7 @@ function editRecord(id) {
         options.map(v=>'<option' + (v===values[i]?' selected':'') + '>' + escape(v) + '</option>').join('') + '</select></label>';
     }
     const suggestions = filterFields.some(([key])=>key===i) ? [...new Set(rows.map(({values:v})=>String(v[i])).filter(Boolean))] : [];
-    return '<label>' + label + ([45,50,54,55,56,59].includes(i) ? '<textarea name="f' + i + '">' + value + '</textarea>' :
+    return '<label'+(long.has(i)?' class="entry-wide"':'')+'>' + label + (long.has(i) ? '<textarea name="f' + i + '">' + value + '</textarea>' :
       '<input name="f' + i + '" type="' + type + '" value="' + value + '"' + (i===1 || i===2 ? ' required' : '') +
       (numeric.has(i) ? ' min="0" step="' + (i>=51 ? 'any' : '1') + '"' : '') + (suggestions.length ? ' list="options-' + i + '"' : '') + '>' +
       (suggestions.length ? '<datalist id="options-' + i + '">' + suggestions.map(v=>'<option value="' + escape(v) + '">').join('') + '</datalist>' : '')) + '</label>';
@@ -484,23 +497,27 @@ function editRecord(id) {
       escape(values.slice(first,first+11).filter(Boolean).join(', ')) + '" list="code-' + first + '"></label><datalist id="code-' +
       first + '">' + suggestions.map(([code,desc])=>'<option value="' + escape(code) + '">' + escape(desc) + '</option>').join('') + '</datalist>';
   };
-  dialog.innerHTML = '<form id="record-form"><div class="dialog-heading"><div><h2>' + (row ? 'Запись контроля' : 'Новая запись') +
-    '</h2><p>Поля с датой и наименованием обязательны</p></div><button type="button" class="icon-button" aria-label="Закрыть">' +
-    icon('close') + '</button></div><div class="dialog-body"><div class="form-grid">' + essentials.map(field).join('') +
-    codeFields('Код причины НП',21) + codeFields('Код дефекта НП',32) + '</div><details class="form-details"><summary>Дополнительные поля журнала</summary>' +
-    '<div class="form-grid">' + optional.map(field).join('') + '</div></details><details class="form-details"' + (section==='actions' ? ' open' : '') +
-    '><summary>Корректирующие действия</summary><div class="form-grid">' + corrective.map(field).join('') +
-    '</div></details><div class="form-error" role="alert"></div></div>' +
-    '<div class="dialog-foot"><button type="button" class="button secondary cancel">Отмена</button><button class="button primary">Сохранить</button></div></form>';
+  const blocks = sections.map(([title,tone,fields])=>entrySection(title,tone,fields.map(field).join('')+
+    (tone==='act'?codeFields('Код причины НП',21)+codeFields('Код дефекта НП',32):''))).join('');
+  dialog.innerHTML = '<form id="record-form" class="entry-form"><div class="dialog-heading"><div><h2>' +
+    (row ? 'Запись контроля' : 'Новая запись') + '</h2><p>' + (row ?
+      escape([values[2], values[1] && day(values[1])].filter(Boolean).join(' · ')) +
+      (data.shared?' · Просмотр':'') : 'Укажите дату контроля и наименование ТМЦ') +
+    '</p></div><button type="button" class="icon-button" aria-label="Закрыть">' +
+    icon('close') + '</button></div><div class="dialog-body">'+blocks+'<div class="form-error" role="alert"></div></div>' +
+    '<div class="dialog-foot"><button type="button" class="button secondary cancel">'+
+    (data.shared?'Закрыть запись':'Отмена')+'</button>'+
+    (data.shared?'':'<button type="submit" class="button primary">Сохранить</button>')+'</div></form>';
   dialog.querySelector('.icon-button').onclick = dialog.querySelector('.cancel').onclick = () => dialog.close();
   dialog.querySelector('form').onsubmit = async event => {
     event.preventDefault();
+    if (data.shared) return;
     const form = event.target;
     const error = form.querySelector('.form-error');
     const save = form.querySelector('button[type="submit"], .dialog-foot .primary');
     const fields = new FormData(form);
     const updated = [...values];
-    for (const i of [...essentials,...optional,...corrective]) {
+    for (const i of sections.flatMap(([, ,fields])=>fields)) {
       const value = String(fields.get('f'+i)).trim();
       updated[i] = numeric.has(i) && value ? Number(value) : value;
     }
@@ -523,8 +540,8 @@ function editRecord(id) {
     finally { save.disabled = false; }
   };
   if (data.shared) {
-    dialog.querySelector('.dialog-foot .primary').hidden = true;
-    dialog.querySelectorAll('input,textarea,select').forEach(field=>{field.disabled=true;});
+    dialog.querySelectorAll('input,textarea').forEach(field=>{field.readOnly=true;});
+    dialog.querySelectorAll('select').forEach(field=>{field.disabled=true;});
   }
   dialog.showModal();
 }
@@ -577,10 +594,6 @@ $('#main').addEventListener('change', event => {
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
-$('#main').addEventListener('dblclick', event => {
-  const row = event.target.closest('[data-journal-record]');
-  if (row && !event.target.closest('button')) editRecord(Number(row.dataset.journalRecord));
-});
 $('#main').addEventListener('input', event => {
   const {id,value,selectionStart,selectionEnd} = event.target;
   if (id==='code-search') codeSearch = value;
@@ -597,17 +610,21 @@ $('#main').addEventListener('input', event => {
 });
 $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
-  if (!control) return;
-  const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
-  const {journalGroup,journalFilter,journalReset} = control.dataset;
-  if (journalGroup !== undefined) {
-    const group = Number(journalGroup);
-    if (openJournalGroups.has(group)) openJournalGroups.delete(group);
-    else openJournalGroups.add(group);
-    renderJournal();
-    $('[data-journal-group="'+group+'"]').focus({preventScroll:true});
+  if (!control) {
+    const row = event.target.closest('[data-journal-record]');
+    if (row && !window.getSelection()?.toString()) editRecord(Number(row.dataset.journalRecord));
     return;
   }
+  const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
+  const {journalFilter,journalReset} = control.dataset;
+  if (control.hasAttribute('data-journal-layout')) {
+    journalAllFields = !journalAllFields;
+    $('.journal-sheet').scrollLeft = 0;
+    renderJournal();
+    $('[data-journal-layout]').focus({preventScroll:true});
+    return;
+  }
+  if (control.hasAttribute('data-journal-add')) { editRecord(); return; }
   if (journalFilter !== undefined) { journalFilterDialog(Number(journalFilter)); return; }
   if (journalReset !== undefined) {
     journalFilters.clear();

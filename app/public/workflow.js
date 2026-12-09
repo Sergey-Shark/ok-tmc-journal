@@ -401,13 +401,18 @@ function createControlCard(task) {
   const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
   let count=1;
   auxiliaryDialog('Карта результатов контроля по заданию № ' + task.id,
-    '<div class="form-grid">' + textField('Дата контроля','date',{type:'date',required:true,value:today}) +
+    '<div class="entry-form"><p class="entry-task">'+escape(task.fields.product)+
+    (task.fields.operation?' · '+escape(task.fields.operation):'')+'</p>'+
+    entrySection('Объём и результаты контроля','quantity',textField('Дата контроля','date',{type:'date',required:true,value:today}) +
     textField('Проверено, шт.','checked',{type:'number',required:true,value:task.quantity}) +
-    textField('Количество НП, шт.','np',{type:'number',required:true,value:0}) +
-    textField('Коды дефектов через запятую','defects') + textField('Коды причин через запятую','causes') +
-    textField('Описание несоответствия','description',{type:'textarea',limit:16000}) +
-    textField('Примечание','notes',{type:'textarea',limit:3000}) + '</div><div id="measurement-lines">' +
-    controlMeasurement(0,task.fields.operation_no) + '</div><button type="button" class="button secondary" id="more-measurements">Добавить параметр</button>',
+    textField('Количество НП, шт.','np',{type:'number',required:true,value:0}))+
+    entrySection('Несоответствия','act',textField('Коды дефектов через запятую','defects') +
+    textField('Коды причин через запятую','causes') +
+    textField('Описание несоответствия','description',{type:'textarea',limit:16000}))+
+    entrySection('Измерения','control','<div id="measurement-lines" class="entry-wide">' +
+    controlMeasurement(0,task.fields.operation_no) + '</div>'+
+    '<button type="button" class="button secondary" id="more-measurements">Добавить параметр</button>')+
+    entrySection('Примечание','notes',textField('Примечание','notes',{type:'textarea',limit:3000}))+'</div>',
     form=>{
       const values=Object.fromEntries(form);
       const measurements=Array.from({length:count},(_,i)=>Object.fromEntries(measurementFields.map(([key])=>[key,values[key+'-'+i]])));
