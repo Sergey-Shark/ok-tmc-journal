@@ -205,6 +205,10 @@ def audit(connection, user, action, target):
     connection.execute('INSERT INTO audit(actor,action,target) VALUES (?,?,?)', (user[1], action, target))
 
 
+ACT_REVIEWED = 'Начато определение мер по акту ОК'
+ACT_SUBMITTED = 'Акт ОК передан на утверждение'
+
+
 def list_tasks(connection, user):
     authorize(user, tuple(ROLES))
     sql = '''
@@ -225,6 +229,19 @@ def list_tasks(connection, user):
     '''):
         measures.setdefault(task, []).append(dict(id=id_, owner=owner, name=name, kind=kind, cause=cause,
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
+    act_history = {}
+    act_actions = (
+        'Оформлен акт ОК', 'Назначена корректирующая мера',
+        'Выполнена корректирующая мера', 'Внесён повторный контроль', 'Утверждён акт ОК',
+        ACT_REVIEWED, ACT_SUBMITTED,
+    )
+    placeholders = ','.join('?' for _ in act_actions)
+    for at, actor, action, target in connection.execute(
+        f'SELECT at,actor,action,target FROM audit WHERE action IN ({placeholders}) ORDER BY id',
+        act_actions,
+    ):
+        act_number = target.split(' · ', 1)[0]
+        act_history.setdefault(act_number, []).append(dict(at=at, actor=actor, action=action))
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
@@ -234,7 +251,8 @@ def list_tasks(connection, user):
                           check_quantity=check_quantity if check_quantity is not None else qty,
                           card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
-                                   author=drafter, approver=approver, measures=measures.get(id_, [])) if number else None))
+                                   author=drafter, approver=approver, measures=measures.get(id_, []),
+                                   history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute('SELECT id,name,role FROM employees ORDER BY name,id')]
     return dict(tasks=items, requests=list_requests(connection,user,items),
                 employees=employees, today=local_day().isoformat(),
@@ -456,7 +474,21 @@ def mutate(connection, user, operation, task_id, data):
     if not act or act[1]!='open':
         raise WorkflowError('Акт отсутствует или уже утверждён',409)
     number = act[0]
-    if operation=='measure':
+    if operation in ('act-review','act-submit'):
+        authorize(user,('engineer','head'))
+        event = ACT_REVIEWED if operation=='act-review' else ACT_SUBMITTED
+        if connection.execute(
+            'SELECT 1 FROM audit WHERE target=? AND action=? AND id=('
+            'SELECT MAX(id) FROM audit WHERE target=? OR substr(target,1,length(?))=?)',
+            (number,event,number,number+' · ',number+' · '),
+        ).fetchone():
+            return {'ok':True}
+        if operation=='act-submit' and connection.execute(
+            'SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL',(task_id,),
+        ).fetchone():
+            raise WorkflowError('Сначала завершите назначенные меры',409)
+        audit(connection,user,event,number)
+    elif operation=='measure':
         authorize(user,('engineer','head'))
         assignee = employee(connection,positive(data,'assignee'))
         kind = text(data,'kind')

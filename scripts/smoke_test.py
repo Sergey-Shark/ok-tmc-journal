@@ -132,6 +132,13 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(state(request_id)['stage'],'awaiting_decision')
             number = action(inspector,'act',task,{})['number']
             self.assertEqual(state(request_id)['stage'],'awaiting_decision')
+            with self.assertRaises(workflow.WorkflowError) as forbidden:
+                action(inspector,'act-submit',task,{})
+            self.assertEqual(forbidden.exception.status,403)
+            action(head,'act-review',task,{})
+            action(head,'act-submit',task,{})
+            action(head,'act-submit',task,{})
+            self.assertEqual(state(request_id)['stage'],'awaiting_decision')
             action(head,'approve',task,dict(decision='Допустить'))
             self.assertEqual(state(request_id)['stage'],'closed')
             with self.assertRaises(workflow.WorkflowError) as closed:
@@ -139,6 +146,9 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(closed.exception.status,409)
             with server.database() as connection:
                 item = next(item for item in workflow.list_tasks(connection,head)['tasks'] if item['id']==task)
+            self.assertEqual([event['action'] for event in item['act']['history']], [
+                'Оформлен акт ОК', workflow.ACT_REVIEWED, workflow.ACT_SUBMITTED, 'Утверждён акт ОК',
+            ])
             self.assertEqual((item['request_id'],item['quantity'],item['check_quantity']), (request_id,3,2))
             record = next(row for row in server.load()['records'] if row[0]==entry)
             self.assertEqual(record[45],number)

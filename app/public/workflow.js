@@ -313,20 +313,11 @@ function controlReport() {
     const queue = employeeQueue();
     return tabs + reportCard('Мои задачи',fmt(queue.length) + ' поручений по вашей роли',employeeQueueTable(queue));
   }
-  return tabs +
-    reportCard('Задания ОТК','Задание, карта результатов контроля и акт связаны в общей базе',
-      reportTable(['Задание','Заявка','ТМЦ','МТП','Производственная операция','Контролёр','Срок','Этап','Акт ОК'],
-        visible.map(task=>[
-          controlButton('open','№ ' + task.id,task.id),
-          task.request_id ? '<a class="text-button" href="#requests/'+task.request_id+'">№ '+task.request_id+'</a>' : '—',
-          escape(task.fields.product),escape(task.fields.mtp || '—'),
-          escape(task.fields.operation || '—'),escape(task.assignee_name),day(task.due),outcome(controlStatus(task)),
-          escape(task.act?.number || '—')
-        ])), canControl('planner','engineer','head') ? '<a class="button secondary" href="#requests">К заявкам</a>' : '') +
-    (selected ? taskDetail(selected) : '');
+  return selected ? '<div class="report-switch"><a class="button secondary" href="#workflow">К заданиям</a></div>'+
+    taskDetail(selected) : tabs + controlTaskRegistry(visible);
 }
 
-function taskDetail(task) {
+function taskDetail(task, view='task') {
   const actor = controlData.user;
   const ownsTask = actor && task.assignee===actor.id;
   const {card,act,fields} = task;
@@ -348,6 +339,8 @@ function taskDetail(task) {
     '" data-task="' + task.id + '">' + icon('download') + label + '</button>';
   const controls = card ? '<div class="actions">' + pdf('card','Карта PDF') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl() ? controlButton('card','Оформить карту',task.id,true) : '';
+  const resultCard = reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls);
+  if (view==='result') return resultCard;
   let actCard = '';
   if (card?.np && !act) {
     actCard = reportCard('Акт операционного контроля','По карте выявлено несоответствие',
@@ -356,7 +349,14 @@ function taskDetail(task) {
   } else if (act) {
     const isOpen = act.status==='open';
     let actions = pdf('act','Акт PDF') + download('act','Акт Excel');
-    if (isOpen && canControl('engineer','head')) actions += controlButton('measure','Назначить меру',task.id);
+    if (isOpen && canControl('engineer','head')) {
+      const stage = controlActStage(task);
+      if (stage.index===0) actions += controlButton('act-review','Перейти к определению мер',task.id);
+      if (stage.index<4 && !act.measures.some(measure=>!measure.completed)) {
+        actions += controlButton('act-submit','Передать на утверждение',task.id);
+      }
+      actions += controlButton('measure','Назначить меру',task.id);
+    }
     if (isOpen && (ownsTask || canControl('engineer','head'))) actions += controlButton('recheck','Повторный контроль',task.id);
     if (isOpen && canControl('head')) actions += controlButton('approve','Утвердить акт',task.id,true);
     const measures = reportTable(['Вид','Код дефекта','Причина','Мера','Исполнитель','Срок','Результат','Действие'],
@@ -368,14 +368,18 @@ function taskDetail(task) {
       ]));
     actCard = reportCard('Акт ОК № ' + escape(act.number),
       day(act.issued) + ' · ' + (act.status==='approved' ? 'Утверждён · ' + escape(act.decision) : 'В работе'),
-      (act.recheck ? '<div class="card-note">Повторный контроль: ' + escape(act.recheck) + '</div>' : '') + measures,
+      (act.recheck ? '<div class="card-note">Повторный контроль: ' + escape(act.recheck) + '</div>' : '') + measures +
+        (act.history?.length ? '<h3>История действий по акту</h3>' + reportTable(['Дата','Сотрудник','Действие'],act.history.map(event=>[
+          day(event.at.slice(0,10)),escape(event.actor),escape(event.action)
+        ])) : ''),
       '<div class="actions">' + actions + '</div>');
   }
+  if (view==='act') return actCard;
   return '<div id="task-detail" tabindex="-1">' + reportCard('Задание № ' + task.id,'Контролёр: ' + escape(task.assignee_name) +
     ' · Срок: ' + day(task.due) + ' · В партии: ' + fmt(task.quantity) + ' · Проверить: ' + fmt(task.check_quantity),
     values + operationRisk(fields,task.entry), task.request_id ?
       '<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>' : '') +
-    '<div id="task-card" tabindex="-1">' + reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls) +
+    '<div id="task-card" tabindex="-1">' + resultCard +
     '</div>' + (actCard ? '<div id="task-act" tabindex="-1">' + actCard + '</div>' : '') + '</div>';
 }
 
@@ -460,6 +464,10 @@ function handleControl(action, id) {
   if (action==='card') createControlCard(task);
   if (action==='act') controlMutation('Оформить акт ОК',task,action,
     '<p>Задание № ' + task.id + ' · Несоответствующая продукция: ' + fmt(task.card.np) + ' шт.</p>');
+  if (action==='act-review' || action==='act-submit') {
+    controlMutation(action==='act-review'?'Определение мер':'Передать акт на утверждение',task,action,
+      '<p>Акт ОК № '+escape(task.act.number)+'</p>');
+  }
   if (action==='measure') controlMutation('Назначить корректирующую меру',task,action,
     '<label>Вид<select name="kind"><option value="technical">Технологическая</option><option value="design">Конструкторская</option></select></label>' +
     '<label>Код дефекта<select name="defect"><option value="">Общая мера по акту</option>' +

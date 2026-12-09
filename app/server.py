@@ -242,7 +242,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
-                  '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript')}
+                  '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
+                  '/control-registers.js': ('control-registers.js','text/javascript')}
         shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
         if self.path == '/api/session':
             self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
@@ -251,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error':'Войдите под своей учётной записью'},401)
             return
         if self.path == '/api/data':
-            self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+            self.json({**load(), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
@@ -338,7 +339,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(result)
                 return
             if self.path.startswith('/api/workflow/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:card|act|measure|measure-result|recheck|approve))',self.path)
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:card|act|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
                 if route is None:
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')

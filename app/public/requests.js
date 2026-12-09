@@ -25,12 +25,7 @@ function requestReport() {
   const id = Number(location.hash.split('/')[1]);
   const selected = controlData.requests.find(request=>request.id===id);
   if (selected) return requestDetail(selected);
-  return reportCard('Реестр заявок',fmt(controlData.requests.length)+' · новые сверху',
-    reportTable(['Заявка','ТМЦ','Постановщик','Срок','Оформлено карт / заданий','Статус'],controlData.requests.map(request=>[
-      '<a class="text-button" href="#requests/'+request.id+'">№ '+request.id+'</a>',
-      escape(request.items.map(item=>item.fields.product).join(' · ')),
-      escape(request.author),day(request.due),request.card_count+' / '+request.task_count,requestBadge(request.stage)
-    ])),canControl('planner') ? requestButton('new','Создать заявку','',true) : '');
+  return controlRequestRegistry(controlData.requests);
 }
 
 function requestDetail(request) {
@@ -42,25 +37,61 @@ function requestDetail(request) {
     (manager && state==='submitted' ? requestButton('return','Вернуть на уточнение',id) +
       requestButton('accept','Принять в ОТК',id,true) : '');
   const related = groupBy(controlData.tasks.filter(task=>task.request_id===id),task=>task.item_id);
-  const positions = items.map((item,index)=>{
+  const since = request.created.slice(0,10);
+  const relatedTasks = controlData.tasks.filter(task=>task.request_id===id);
+  const openActs = relatedTasks.filter(task=>task.act && task.act.status!=='approved').length;
+  const needsAct = relatedTasks.filter(task=>task.card?.np && !task.act).length;
+  const approvedActs = relatedTasks.filter(task=>task.act?.status==='approved').length;
+  const areas = [...new Set(items.map(item=>item.fields.area).filter(Boolean))].join(' · ');
+  const positionLinks = items.map((item,index)=>[
+    '<a class="text-button" href="#request-risk-'+item.id+'" data-request-risk-link="'+item.id+'">'+escape((index+1)+'. '+item.fields.product)+'</a>',
+    escape(item.fields.designation || '—'),escape(item.fields.lot || item.fields.serial || '—'),
+    escape(controlOperation(item.fields)),fmt(item.quantity)+' шт.',
+    (related.get(item.id) || []).map(task=>taskLink(task.id)).join(' ') || '—',
+    canAssign ? requestButton('assign','Создать задание',item.id,true) : '—'
+  ]);
+  const risks = items.map((item,index)=>{
     const fields = item.fields;
-    const tasks = related.get(item.id) || [];
-    const subtitle = [fields.designation,fields.lot && 'Партия '+fields.lot,fields.serial && 'Серия '+fields.serial,
-      fields.area,fields.operation,fields.operation_no && 'Операция № '+fields.operation_no,fmt(item.quantity)+' шт.'].filter(Boolean).join(' · ');
-    return reportCard((index+1)+'. '+escape(fields.product),escape(subtitle),operationRisk(fields)+
-      (tasks.length ? reportTable(['Задание','Контролёр','Объём контроля','Срок','Этап','Акт ОК'],tasks.map(task=>[
-        '<a class="text-button" href="#workflow/'+task.id+'">№ '+task.id+'</a>',escape(task.assignee_name),
-        fmt(task.check_quantity)+' шт.',day(task.due),outcome(controlStatus(task)),
-        task.act ? '<a class="text-button" href="#workflow/'+task.id+'/act">'+escape(task.act.number)+'</a>'+
-          (task.act.decision?' · '+outcome(task.act.decision):'') : '—'
-      ])) : empty('Задания по позиции ещё не назначены')),
-      canAssign ? requestButton('assign','Создать задание',item.id,true) : '');
+    const productOnly = {...fields,operation:'',operation_no:''};
+    return '<details id="request-risk-'+item.id+'" class="request-risk-position"'+(index===0?' open':'')+'><summary>'+
+      escape((index+1)+'. '+fields.product+' · '+controlOperation(fields))+'</summary>'+
+      operationRisk(fields,null,{until:since,history:true})+
+      (fields.operation || fields.operation_no ?
+        '<details class="request-risk-all"><summary>Все операции по номенклатуре</summary>'+
+        operationRisk(productOnly,null,{until:since,history:true})+'</details>' : '')+'</details>';
   }).join('');
-  return '<div class="report-switch"><a class="button secondary" href="#requests">К списку заявок</a></div>'+
-    reportCard('Заявка № '+id,escape(author)+' · Срок '+day(due),
-      requestBadge(stage) + (note?'<p class="request-note">'+escape(note)+'</p>':'')+
-      (review_note && state==='returned'?'<p class="request-note"><b>Комментарий ОТК</b> '+escape(review_note)+'</p>':''),actions?'<div class="actions">'+actions+'</div>':'')+positions;
+  return '<div class="report-switch"><a class="button secondary" href="#requests">← Все заявки</a></div>'+
+    reportCard('Заявка № '+id,day(since),'<div class="request-overview">'+
+      '<div><h3>'+escape(areas || 'Производственный участок')+'</h3>'+requestBadge(stage)+
+        '<small class="control-sub">Следующий шаг</small><b>'+escape(requestNext(request))+'</b></div>'+
+      '<div><h3>Реквизиты заявки</h3><dl class="task-fields"><div><dt>Постановщик</dt><dd>'+escape(author)+
+        '</dd></div><div><dt>Срок контроля</dt><dd>'+day(due)+'</dd></div></dl></div>'+
+      '<div><h3>Комментарий к проверке</h3><p>'+escape(note || '—')+'</p>'+
+        (review_note && state==='returned'?'<p><b>Комментарий ОТК</b> '+escape(review_note)+'</p>':'')+'</div></div>',
+      actions?'<div class="actions">'+actions+'</div>':'')+
+    reportCard('Риски по номенклатуре','История проверок до даты заявки',risks)+
+    '<div class="request-route control-route">'+[
+      ['Позиции',fmt(items.length)],['Задания ОТК',fmt(request.task_count)],
+      ['Карты контроля',fmt(request.card_count)+' из '+fmt(request.task_count)],
+      ['Акты ОК',fmt(openActs)+' в работе · '+fmt(approvedActs)+' утверждено'+(needsAct?' · требуется '+fmt(needsAct):'')]
+    ].map(([label,value])=>'<span>'+label+'<b>'+value+'</b></span>').join('')+'</div>'+
+    reportCard('Позиции на проверку','',reportTable(['Продукция','Обозначение','Партия','Операция','Предъявлено','Задания','Назначение'],positionLinks))+
+    reportCard('Задания по заявке','',reportTable(['Задание','Контролёр','Срок','Этап','Карта','Акт ОК'],relatedTasks.map(task=>[
+      taskLink(task.id),escape(task.assignee_name),day(task.due),outcome(controlStatus(task)),
+      task.card ? resultLink(task.id) : '—',actLink(task)
+    ])));
 }
+
+document.querySelector('#main').addEventListener('click',event=>{
+  const link = event.target.closest('[data-request-risk-link]');
+  if (!link) return;
+  event.preventDefault();
+  const risk = document.getElementById('request-risk-'+link.dataset.requestRiskLink);
+  if (!risk) return;
+  risk.open = true;
+  risk.scrollIntoView({block:'start'});
+  risk.querySelector('summary').focus({preventScroll:true});
+});
 
 function requestPosition(index,item) {
   const field = key=>textField(taskFields[key],key+'-'+index,
@@ -166,21 +197,21 @@ async function handleRequest(action,id) {
   }
 }
 
-function operationRisk(fields,exclude=null) {
+function operationRisk(fields,exclude=null,{until='',history=false}={}) {
   const designation = normalize(fields.designation);
   const product = normalize(fields.product);
   const operation = normalize(fields.operation);
   const operationNumber = value=>normalize(value).replace(/^0+(?=\d+$)/,'');
   const opNo = operationNumber(fields.operation_no);
-  if (!(product || designation) || !(operation || opNo)) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
+  if (!(product || designation) || (!history && !(operation || opNo))) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
     '<p>Укажите деталь и производственную операцию для поиска в журнале.</p></section>';
   const matches = rows.filter(({id,values:v})=>id!==exclude &&
-    (!controlData.today || v[1]<=controlData.today) &&
+    (until ? v[1] && v[1]<until : !controlData.today || v[1]<=controlData.today) &&
     (designation ? normalize(v[4])===designation : normalize(v[2])===product) &&
     (!operation || normalize(v[12])===operation) && (!opNo || operationNumber(v[13])===opNo));
   const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNo && '№ операции'].filter(Boolean).join(' · ');
-  const caption = 'Совпадение по полям: '+matchedBy+(controlData.today?' · журнал по '+day(controlData.today):'');
-  let content = '<p>По этой детали и операции в журнале нет записей.</p>';
+  const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · журнал по '+day(controlData.today):'');
+  let content = '<p>Предыдущих проверок с такими реквизитами в журнале нет.</p>';
   if (matches.length) {
     const issues = matches.filter(row=>number(row.values[20])>0);
     const checked = matches.reduce((sum,row)=>sum+number(row.values[19]),0);
@@ -201,6 +232,16 @@ function operationRisk(fields,exclude=null) {
       kinds('defects','Код дефекта НП','Виды дефектов')+kinds('causes','Код причины НП','Причины')+
       '</div><p>Числа рядом с кодами показывают количество записей. В одной записи может быть несколько кодов.</p>' :
       '<p>В найденных записях несоответствий нет.</p>');
+    if (history) {
+      const latest = [...matches].sort(newestFirst).slice(0,20);
+      content += '<details class="request-risk-all"><summary>Предыдущие проверки · '+fmt(matches.length)+
+        (matches.length>latest.length?' · показаны последние '+latest.length:'')+'</summary>'+
+        reportTable(['Дата','Партия','Операция','Проверено','НП','Коды','Что выявлено'],latest.map(row=>[
+          day(row.values[1]),escape(row.values[10] || row.values[5] || '—'),
+          escape([row.values[13],row.values[12]].filter(Boolean).join(' · ') || '—'),
+          fmt(number(row.values[19])),fmt(number(row.values[20])),escape(row.defects.join(', ') || '—'),escape(row.values[45] || '—')
+        ]))+'</details>';
+    }
   }
   return '<section class="operation-risk"><h3>История несоответствий</h3><p>'+caption+'</p>'+content+'</section>';
 }
