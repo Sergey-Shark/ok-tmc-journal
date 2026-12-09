@@ -242,8 +242,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
-                  '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
-                  '/control-registers.js': ('control-registers.js','text/javascript')}
+                  '/journal.js': ('journal.js','text/javascript')}
         shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
         if self.path == '/api/session':
             self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
@@ -252,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error':'Войдите под своей учётной записью'},401)
             return
         if self.path == '/api/data':
-            self.json({**load(), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+            self.json({**load(), 'version': VERSION.get('version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
@@ -328,18 +327,8 @@ class Handler(BaseHTTPRequestHandler):
             if shared and not user:
                 raise workflow.WorkflowError('Войдите под своей учётной записью',401)
             actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
-            if self.path.startswith('/api/workflow/request/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/request/(?:(\d+)/(save|submit|accept|return)|(save|submit))',self.path)
-                if route is None:
-                    raise workflow.WorkflowError('Действие не найдено',404)
-                request_id, action, new_action = route.groups()
-                with database() as connection:
-                    result = workflow.mutate_request(connection,user,action or new_action,
-                                                     int(request_id) if request_id else None,json.loads(raw))
-                self.json(result)
-                return
             if self.path.startswith('/api/workflow/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:card|act|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:card|act|measure|measure-result|recheck|approve))',self.path)
                 if route is None:
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')
@@ -480,24 +469,10 @@ def seed_example_tasks():
     due = (today + dt.timedelta(days=7)).isoformat()
     overdue = (today - dt.timedelta(days=1)).isoformat()
 
-    def example_request(items, deadline=due, accept=False):
-        with database() as connection:
-            request_id = workflow.mutate_request(connection,roles['planner'],'submit',None,
-                {'due':deadline,'items':items,'note':'Учебная заявка'})['id']
-        if accept:
-            with database() as connection:
-                workflow.mutate_request(connection,roles['engineer'],'accept',request_id,{})
-        with database() as connection:
-            return [item_id for (item_id,) in connection.execute(
-                'SELECT id FROM control_request_items WHERE request=? ORDER BY id',(request_id,))]
-
     def task(product, mtp, deadline=due):
-        position = dict(product=product,mtp=mtp,quantity=10,area='Учебный участок',
-                        operation='Токарная обработка',operation_no='25')
-        [item] = example_request([position],deadline,accept=True)
-        return action('engineer','task',None,dict(item=item,assignee=roles['inspector'][0],
-                      due=deadline,check_quantity=5,control_no='30',
-                      instructions='Проверить размер и шероховатость'))['id']
+        return action('planner','task',None,dict(product=product,mtp=mtp,assignee=roles['inspector'][0],
+                      due=deadline,quantity=10,area='Учебный участок',operation='Токарная обработка',
+                      operation_no='25',control_no='30',instructions='Проверить размер и шероховатость'))['id']
 
     def card(task_id, np):
         action('inspector','card',task_id,dict(date=today.isoformat(),checked=5,np=np,
@@ -522,25 +497,6 @@ def seed_example_tasks():
     card(approved,1)
     number = action('engineer','act',approved,{})['number']
     action('head','approve',approved,dict(decision='Брак'))
-    with database() as connection:
-        historical = connection.execute("""
-            SELECT data FROM records WHERE json_extract(data,'$[20]') > 0 AND
-                NOT EXISTS (SELECT 1 FROM control_cards WHERE entry=records.id)
-            ORDER BY id DESC
-        """).fetchall()
-    history = None
-    samples = []
-    for (raw,) in historical:
-        row = json.loads(raw)
-        key = (row[2],row[4],row[12],row[13])
-        if row[2] and row[12] and any(row[32:43]) and key != history:
-            samples.append(dict(product=str(row[2]),designation=str(row[4]),operation=str(row[12]),
-                                operation_no=str(row[13]),area=str(row[17]),quantity=10))
-            if len(samples)==2:
-                break
-            history = key
-    if samples:
-        example_request(samples)
     with database() as connection:
         connection.executemany('INSERT INTO stages(data) VALUES (?)', [
             (encode([number, 'Учебный акт ОК', today.isoformat()+'T09:00', today.isoformat()+'T10:00',

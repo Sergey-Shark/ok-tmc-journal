@@ -232,22 +232,17 @@ class Maintenance:
         else:
             print('Результат проверки не сохранён.')
 
-    def installed_program(self):
-        sha = read_json(self.active).get('sha')
-        return (self.snapshot_path(sha) if sha else self.home), sha
-
     def demo(self):
-        folder, sha = self.installed_program()
-        if not sha:
-            sha = self.sync()  # Read example workbooks from main for a ZIP installation.
-        elif not (self.repo / 'HEAD').is_file():
-            self.sync()
+        main = self.sync()
+        candidates = self.git('for-each-ref','--no-merged',MAIN,'--sort=-committerdate',
+                              '--format=%(objectname)',BRANCHES).splitlines()
+        sha = candidates[0] if candidates else main
+        folder = self.snapshot(sha)
         with tempfile.TemporaryDirectory(prefix='review-demo-',dir=self.state) as temp:
             db = Path(temp)/'journal.sqlite3'
             executable = self.python(folder)
             self.prepare_review(folder,executable,db,sha,examples=True)
-            version = program_version(folder)['version']
-            print(f'Открываю базу с примерами в версии {version}. После закрытия база будет удалена.',flush=True)
+            print('Открываю базу с примерами. После закрытия она будет удалена.',flush=True)
             self.start_window(folder,executable,db,review=sha[:12],demo=True)
 
     def accept(self):
@@ -297,7 +292,8 @@ class Maintenance:
         print(f'Версия {version} установлена. Откройте «Запустить журнал».')
 
     def launch(self):
-        folder, _ = self.installed_program()
+        installed = read_json(self.active)
+        folder = self.snapshot_path(installed['sha']) if installed else self.home
         self.start_window(folder, self.python(folder), self.db, wait=False)
 
     def release(self):
