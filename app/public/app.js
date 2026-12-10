@@ -18,6 +18,7 @@ const icons = {
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/>',
   download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  print: '<path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   box: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8M7 5.8l9 5"/>',
@@ -572,24 +573,57 @@ async function exportSelection() {
   } catch (issue) { notify(issue.message,true); }
 }
 
-async function downloadControlLabels(tasks,filename='Ярлыки ОК 100×70 мм.pdf') {
-  const response = await postJSON('workflow/labels.pdf',{tasks});
-  await downloadFile(response,filename);
-  notify('PDF готов. При печати выберите масштаб 100 %. После печати отметьте ярлыки на рабочем столе.');
+let preparingPrint = false;
+
+function clearPrintDocument() {
+  $('#print-surface').replaceChildren();
+  $('#print-page-size').textContent = '';
+}
+
+window.addEventListener('afterprint',clearPrintDocument);
+
+async function openPrintDialog(loadDocument) {
+  if (preparingPrint) return;
+  preparingPrint = true;
+  notify('Готовлю документ к печати…');
+  clearPrintDocument();
+  try {
+    const {pages} = await (await loadDocument()).json();
+    if (!pages.length) throw new Error('В документе нет страниц для печати');
+    const {width,height} = pages[0];
+    $('#print-page-size').textContent = '@page { size: '+width+'mm '+height+'mm; margin: 0; }';
+    const sheets = pages.map(page => {
+      const sheet = document.createElement('img');
+      sheet.src = 'data:image/png;base64,'+page.image;
+      sheet.style.width = page.width+'mm';
+      sheet.style.height = page.height+'mm';
+      return sheet;
+    });
+    $('#print-surface').append(...sheets);
+    await Promise.all(sheets.map(sheet=>sheet.decode()));
+    $('#toast').hidden = true;
+    window.print();
+  } catch (issue) {
+    clearPrintDocument();
+    throw issue;
+  } finally {
+    preparingPrint = false;
+  }
+}
+
+function printControlLabels(tasks) {
+  return openPrintDialog(()=>postJSON('workflow/labels.print',{tasks}));
 }
 
 async function printDocument(button) {
   const {print:kind,task} = button.dataset;
   button.disabled = true;
-  notify('Формирую печатную форму PDF…');
   try {
     if (kind==='label') {
-      await downloadControlLabels([Number(task)],'Ярлык ОК-КРК-'+task+' 100×70 мм.pdf');
-      return;
+      await printControlLabels([Number(task)]);
+    } else {
+      await openPrintDialog(()=>request('workflow/' + task + '/' + kind + '.print'));
     }
-    const response = await request('workflow/' + task + '/' + kind + '.pdf');
-    await downloadFile(response,(kind==='card'?'Карта результатов контроля':'Акт ОК')+' '+task+'.pdf');
-    notify('PDF готов к печати');
   } catch (issue) { notify(issue.message,true); }
   finally { button.disabled = false; }
 }

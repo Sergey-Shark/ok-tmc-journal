@@ -739,3 +739,12 @@ button.control-summary-line:hover { color: var(--control-mint); }
 .inspector-label small { font-size:var(--ui-small); }
 .inspector-owner { display:flex; align-items:center; gap:8px; width:min(100%,340px); color:var(--muted); font-size:var(--ui-small); margin-bottom:10px; }
 .inspector-owner select { min-width:0; width:100%; }
+
+#print-surface { display:none; }
+@media print {
+  body:has(#print-surface > img) { margin:0; padding:0; min-height:0; background:white; }
+  body:has(#print-surface > img) > :not(#print-surface) { display:none !important; }
+  #print-surface:has(> img) { display:block; }
+  #print-surface > img { display:block; max-width:none; break-inside:avoid; }
+  #print-surface > img + img { break-before:page; }
+}

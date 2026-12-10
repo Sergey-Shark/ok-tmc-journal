@@ -7,7 +7,7 @@ if exist ".updates\active.json" (
     call "%~dp0..\scripts\maintenance.bat" launch
     exit /b
 )
-for %%F in (requirements-desktop.txt requirements.txt app\desktop.py app\server.py app\workflow.py app\print_forms.py app\public\workflow.js app\forms\journal-headers.json app\forms\inspection-card.xlsx app\forms\nonconformity-act.xlsx app\public\index.html app\public\app.js app\public\reports.js app\public\style.css) do (
+for %%F in (requirements-desktop.txt requirements.txt app\desktop.py app\server.py app\workflow.py app\print_forms.py app\browser_print.py app\public\workflow.js app\forms\journal-headers.json app\forms\inspection-card.xlsx app\forms\nonconformity-act.xlsx app\public\index.html app\public\app.js app\public\reports.js app\public\style.css) do (
     if not exist "%%F" (
         echo Missing: "%CD%\%%F"
         echo Download the full repository ZIP, extract all files, and run app\run.bat from the extracted folder.
@@ -27,7 +27,7 @@ if not exist ".venv\Scripts\pythonw.exe" (
     if errorlevel 1 goto failed
 )
 if not exist ".venv\ok-desktop-ready" goto install
-".venv\Scripts\python.exe" -c "import reportlab" >nul 2>&1
+".venv\Scripts\python.exe" -c "import pypdfium2, reportlab" >nul 2>&1
 if not errorlevel 1 goto launch
 :install
 ".venv\Scripts\python.exe" -m pip install --disable-pip-version-check -r "%CD%\requirements-desktop.txt"

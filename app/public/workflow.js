@@ -273,11 +273,11 @@ function taskDetail(task, view='task') {
     reportTable(measurementFields.map(([,label])=>label),
       card.measurements.map(line=>measurementFields.map(([key])=>escape(line[key] || '—')))) +
     (card.notes ? '<p class="card-note">' + escape(card.notes) + '</p>' : '') : empty('Ожидает оформления контролёром');
-  const pdf = (kind,label)=>'<button type="button" class="button secondary" data-print="' + kind +
-    '" data-task="' + task.id + '">' + icon('download') + label + '</button>';
+  const print = (kind,label)=>'<button type="button" class="button secondary" data-print="' + kind +
+    '" data-task="' + task.id + '">' + icon('print') + label + '</button>';
   const canPrintLabel = canControl('head') || (actor?.role==='inspector' && task.inspector_id===actor.id);
-  const controls = card ? '<div class="actions">' + (canPrintLabel ? pdf('label','Ярлык 100 × 70 мм') : '') +
-    pdf('card','Карта PDF') + download('card','Карта Excel') + '</div>' :
+  const controls = card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
+    print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl('head') ? controlButton('card','Оформить карту',task.id,true) : '';
   const resultCard = reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls);
   if (view==='result') return resultCard;
@@ -288,7 +288,7 @@ function taskDetail(task, view='task') {
         controlButton('act','Оформить акт ОК',task.id,true) : '');
   } else if (act) {
     const isOpen = act.status==='open';
-    let actions = pdf('act','Акт PDF') + download('act','Акт Excel');
+    let actions = print('act','Печать акта') + download('act','Акт Excel');
     if (isOpen && canControl('engineer','head')) {
       const stage = controlActStage(task);
       if (stage.index===0) actions += controlButton('act-review','Перейти к определению мер',task.id);

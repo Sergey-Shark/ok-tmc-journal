@@ -117,8 +117,8 @@ function inspectorLabels() {
   const tools = '<div class="inspector-label-controls"><button type="button" class="button secondary" data-label-unprinted aria-pressed="'+
     inspectorUnprinted+'">Только ненапечатанные</button><button type="button" class="button secondary" data-label-all'+
     (cards.length?'':' disabled')+'>'+(allSelected?'Снять все отметки':'Отметить все')+'</button><span>Выбрано '+fmt(selected)+'</span></div>';
-  const actions = '<div class="inspector-label-controls"><button type="button" class="button primary" data-label-action="download"'+
-    (selected?'':' disabled')+'>Печать ярлыков · PDF</button><button type="button" class="button secondary" data-label-action="printed"'+
+  const actions = '<div class="inspector-label-controls"><button type="button" class="button primary" data-label-action="print"'+
+    (selected?'':' disabled')+'>'+icon('print')+'Печать ярлыков</button><button type="button" class="button secondary" data-label-action="printed"'+
     (selected?'':' disabled')+'>Отметить напечатанными</button></div>';
   return reportCard('Печать ярлыков','100 × 70 мм · '+(canControl('head')?'по картам отдела':'по оформленным вами картам'),tools+actions+
     (groups.length?'<div class="inspector-results">'+groups.join('')+'</div>':empty('В выбранном списке ярлыков нет')));
@@ -130,8 +130,8 @@ async function actOnInspectorLabels(button,action) {
   const buttons = [...document.querySelectorAll('[data-label-action]')];
   for (const control of buttons) control.disabled = true;
   try {
-    if (action==='download') {
-      await downloadControlLabels(tasks);
+    if (action==='print') {
+      await printControlLabels(tasks);
     } else {
       await postJSON('workflow/labels/printed',{tasks});
       for (const id of tasks) inspectorSelectedLabels.delete(id);
