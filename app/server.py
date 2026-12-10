@@ -243,7 +243,8 @@ class Handler(BaseHTTPRequestHandler):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
-                  '/control-registers.js': ('control-registers.js','text/javascript')}
+                  '/control-registers.js': ('control-registers.js','text/javascript'),
+                  '/head-desk.js': ('head-desk.js','text/javascript')}
         shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
         if self.path == '/api/session':
             self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})

@@ -428,7 +428,7 @@ function render() {
   const personalDesk = section==='desk' && data.shared;
   const department = personalDesk && departmentDeskActive();
   if (personalDesk) {
-    title = department ? 'Рабочий стол руководителя отдела' : 'Рабочий стол сотрудника';
+    title = department ? 'Рабочий стол начальника ОТК' : 'Рабочий стол сотрудника';
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;
@@ -622,7 +622,7 @@ $('#main').addEventListener('click', event => {
     if (row && !window.getSelection()?.toString()) editRecord(Number(row.dataset.journalRecord));
     return;
   }
-  if (handleControlRegistryClick(control)) return;
+  if (handleControlRegistryClick(control) || handleHeadDeskClick(control)) return;
   const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
   const {journalFilter,journalReset} = control.dataset;
   if (control.hasAttribute('data-journal-layout')) {

@@ -606,3 +606,71 @@ button.control-summary-line:hover { color: var(--control-mint); }
 .control-act-track { display: flex; gap: 3px; margin-bottom: 5px; }
 .control-act-track i { width: 16px; height: 5px; background: var(--control-surface); border-radius: 5px; }
 .control-act-track i.current { background: var(--control-mint); }
+
+.headdesk-updated { color: var(--muted); white-space: nowrap; }
+.headdesk-kpis .queue-kpi { border-inline-start: 3px solid var(--control-lilac); padding-block: 9px; }
+.headdesk-kpis .queue-kpi.amber { border-inline-start-color: var(--control-amber); }
+.headdesk-kpis .queue-kpi.red { border-inline-start-color: var(--control-red); }
+.headdesk-kpis .queue-kpi.mint { border-inline-start-color: var(--control-mint); }
+.headdesk-panels { grid-template-columns: minmax(0,1.08fr) minmax(0,1fr) minmax(0,1.13fr); align-items: stretch; gap: 10px; }
+.headdesk-panels .chart-card { min-width: 0; min-height: 215px; padding: 12px; }
+.headdesk-panels .chart-card:nth-child(-n+3) { min-height: 315px; }
+.headdesk-panels .card-heading { align-items: flex-start; gap: 8px; }
+.headdesk-panels .card-heading h2 { font-size: clamp(13px,.9vw,18px); }
+.headdesk-panels .card-heading p,.headdesk-panels .card-heading .text-button { font-size: var(--ui-small); }
+.headdesk-panels .card-heading .text-button { white-space: normal; text-align: right; }
+.headdesk-switch { display:flex; gap:4px; flex-wrap:wrap; }
+.headdesk-panels .card-heading button,.headdesk-case .button { padding: 5px 8px; font-size: var(--ui-small); line-height: 1.15; }
+.headdesk-ring-layout { margin: 20px 0 7px; display: grid; align-items: center; grid-template-columns: minmax(94px,1.2fr) minmax(88px,1fr); gap: 12px; }
+.headdesk-ring { display: grid; place-items: center; width: min(100%,235px); aspect-ratio: 1; border-radius: 50%; padding: 12%; justify-self: center; background: conic-gradient(var(--control-amber) var(--share),var(--border) 0); }
+.headdesk-ring > div { background:var(--card); border-radius:50%; width:100%; height:100%; display:grid; place-content:center; text-align:center; }
+.headdesk-ring strong { color:var(--control-amber); font-size:clamp(17px,2.4vw,47px); }
+.headdesk-ring small { color:var(--muted); font-size:var(--ui-small); }
+.headdesk-bars { display:flex; align-items:flex-end; overflow:auto; gap:4px; min-height:150px; }
+.headdesk-bars > div { flex: 1 0 29px; text-align:center; }
+.headdesk-bars small { color:var(--muted); font-size:10px; white-space:nowrap; }
+.headdesk-bar-area { display:flex; align-items:flex-end; justify-content:center; height:115px; }
+.headdesk-bar-stack { width:min(80%,24px); display:flex; flex-direction:column-reverse; border-radius:4px 4px 0 0; overflow:hidden; }
+.headdesk-bar-stack i { display:block; background:var(--control-mint); }
+.headdesk-bar-stack i+i { background:var(--control-amber); }
+.headdesk-cases { display:grid; gap:6px; max-height:clamp(205px,38vh,465px); overflow:auto; }
+.headdesk-case { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; border:1px solid var(--border); border-inline-start:3px solid var(--control-lilac); padding:6px 8px; border-radius:7px; background:var(--control-surface); }
+.headdesk-case.late { border-inline-start-color:var(--control-red); }
+.headdesk-case strong,.headdesk-case small { display:block; overflow-wrap:anywhere; }
+.headdesk-case strong { margin:2px 0; font-size:var(--ui-text); }
+.headdesk-case small { color:var(--muted); font-size:var(--ui-small); }
+.headdesk-heat-scroll { overflow:auto; max-height:clamp(180px,26vh,325px); }
+.headdesk-heat { min-width:360px; width:100%; border-collapse:separate; border-spacing:2px; }
+.headdesk-heat :is(th,td) { padding:2px; border:0; }
+.headdesk-heat thead th { background:var(--card); color:var(--muted); font-size:10px; text-align:center; position:sticky; top:0; }
+.headdesk-heat tbody th { background:transparent; color:inherit; font-size:var(--ui-small); min-width:100px; text-align:left; overflow-wrap:anywhere; }
+.headdesk-risk-cell { display:block; width:100%; min-width:12px; height:15px; border:0; border-radius:3px; background:var(--border); cursor:pointer; }
+.headdesk-risk-cell.good { background:color-mix(in srgb,var(--control-mint) 70%,var(--card)); }
+.headdesk-risk-cell.np { background:color-mix(in srgb,var(--control-red) var(--risk),#884754); }
+.headdesk-risk-cell[aria-pressed=true] { outline:2px solid var(--control-lilac); }
+.headdesk-risk-cell:hover { filter:brightness(1.25); }
+.headdesk-risk-detail { color:var(--muted); font-size:var(--ui-small); margin:7px 0 0; }
+.headdesk-workload { display:grid; gap:7px; max-height:240px; overflow:auto; }
+.headdesk-work-line { display:grid; grid-template-columns:minmax(75px,1fr) minmax(55px,1.5fr) auto; gap:6px; align-items:center; font-size:var(--ui-small); }
+.headdesk-work-line span { overflow-wrap:anywhere; }
+.headdesk-work-line small { grid-column:1/-1; color:var(--control-red); text-align:right; }
+.headdesk-track { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--control-surface); }
+.headdesk-track i { background:var(--control-lilac); }
+.headdesk-track i+i { background:var(--control-mint); }
+.headdesk-rate { color:var(--control-amber); }
+.headdesk-lanes { display:grid; gap:7px; }
+.headdesk-lane { padding:6px; border-radius:7px; background:var(--control-surface); }
+.headdesk-lane h3 { margin:0 0 5px; font-size:var(--ui-small); color:var(--control-lilac); }
+.headdesk-lane.act-lane h3 { color:var(--control-red); }
+.headdesk-steps { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,64px),1fr)); gap:5px; }
+.headdesk-step { padding:5px; border-radius:5px; background:var(--card); border-bottom:2px solid var(--control-mint); }
+.headdesk-step.late { border-bottom-color:var(--control-red); }
+.headdesk-step b,.headdesk-step small { display:block; }
+.headdesk-step small { color:var(--muted); font-size:var(--ui-small); overflow-wrap:anywhere; }
+@media (max-width: 1180px) {
+  .department-desk-grid.headdesk-panels { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 760px) {
+  .department-desk-grid.headdesk-panels { grid-template-columns:minmax(0,1fr); }
+  .headdesk-panels .chart-card:nth-child(-n+3) { min-height:200px; }
+}
