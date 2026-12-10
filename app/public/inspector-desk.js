@@ -131,9 +131,7 @@ async function actOnInspectorLabels(button,action) {
   for (const control of buttons) control.disabled = true;
   try {
     if (action==='download') {
-      const response = await postJSON('workflow/labels.pdf',{tasks});
-      await downloadFile(response,'Ярлыки ОК 100×70 мм.pdf');
-      notify('Ярлыки готовы. При печати выберите масштаб 100 %. После печати отметьте ярлыки.');
+      await downloadControlLabels(tasks);
     } else {
       await postJSON('workflow/labels/printed',{tasks});
       for (const id of tasks) inspectorSelectedLabels.delete(id);

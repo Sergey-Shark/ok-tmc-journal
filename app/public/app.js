@@ -572,11 +572,21 @@ async function exportSelection() {
   } catch (issue) { notify(issue.message,true); }
 }
 
+async function downloadControlLabels(tasks,filename='Ярлыки ОК 100×70 мм.pdf') {
+  const response = await postJSON('workflow/labels.pdf',{tasks});
+  await downloadFile(response,filename);
+  notify('PDF готов. При печати выберите масштаб 100 %. После печати отметьте ярлыки на рабочем столе.');
+}
+
 async function printDocument(button) {
   const {print:kind,task} = button.dataset;
   button.disabled = true;
   notify('Формирую печатную форму PDF…');
   try {
+    if (kind==='label') {
+      await downloadControlLabels([Number(task)],'Ярлык ОК-КРК-'+task+' 100×70 мм.pdf');
+      return;
+    }
     const response = await request('workflow/' + task + '/' + kind + '.pdf');
     await downloadFile(response,(kind==='card'?'Карта результатов контроля':'Акт ОК')+' '+task+'.pdf');
     notify('PDF готов к печати');

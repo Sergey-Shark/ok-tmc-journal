@@ -275,7 +275,9 @@ function taskDetail(task, view='task') {
     (card.notes ? '<p class="card-note">' + escape(card.notes) + '</p>' : '') : empty('Ожидает оформления контролёром');
   const pdf = (kind,label)=>'<button type="button" class="button secondary" data-print="' + kind +
     '" data-task="' + task.id + '">' + icon('download') + label + '</button>';
-  const controls = card ? '<div class="actions">' + pdf('card','Карта PDF') + download('card','Карта Excel') + '</div>' :
+  const canPrintLabel = canControl('head') || (actor?.role==='inspector' && task.inspector_id===actor.id);
+  const controls = card ? '<div class="actions">' + (canPrintLabel ? pdf('label','Ярлык 100 × 70 мм') : '') +
+    pdf('card','Карта PDF') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl('head') ? controlButton('card','Оформить карту',task.id,true) : '';
   const resultCard = reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls);
   if (view==='result') return resultCard;
