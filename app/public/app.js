@@ -427,8 +427,9 @@ function render() {
   const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
   const department = personalDesk && departmentDeskActive();
+  const inspector = personalDesk && controlData.user?.role==='inspector';
   if (personalDesk) {
-    title = department ? 'Рабочий стол начальника ОТК' : 'Рабочий стол сотрудника';
+    title = department ? 'Рабочий стол начальника ОТК' : inspector ? 'Рабочий стол контролёра' : 'Рабочий стол сотрудника';
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;
@@ -439,7 +440,7 @@ function render() {
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
-  const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : employeeDesk) :
+  const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : inspector ? inspectorDesk : employeeDesk) :
     ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
     controlResults:controlResultsReport, controlActs:controlActsReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
@@ -622,7 +623,7 @@ $('#main').addEventListener('click', event => {
     if (row && !window.getSelection()?.toString()) editRecord(Number(row.dataset.journalRecord));
     return;
   }
-  if (handleControlRegistryClick(control) || handleHeadDeskClick(control)) return;
+  if (handleControlRegistryClick(control) || handleHeadDeskClick(control) || handleInspectorDeskClick(control)) return;
   const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
   const {journalFilter,journalReset} = control.dataset;
   if (control.hasAttribute('data-journal-layout')) {

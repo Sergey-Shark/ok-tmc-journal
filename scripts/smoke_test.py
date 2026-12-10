@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 import server
 import workflow
 from print_forms import render_pdf
+from print_labels import render_labels
 from reportlab.lib.pagesizes import A4, landscape
 
 
@@ -153,6 +154,21 @@ class JournalSmokeTest(unittest.TestCase):
             record = next(row for row in server.load()['records'] if row[0]==entry)
             self.assertEqual(record[45],number)
             self.assertEqual(record[48],'Допустить')
+            with server.database() as connection:
+                with self.assertRaises(workflow.WorkflowError) as forbidden:
+                    workflow.label_tasks(connection,planner,{'tasks':[task]})
+                self.assertEqual(forbidden.exception.status,403)
+                labels = workflow.label_tasks(connection,inspector,{'tasks':[task,good,task]})
+                pdf = render_labels(labels)
+                self.assertTrue(pdf.startswith(b'%PDF-'))
+                self.assertEqual(pdf.count(b'/Type /Page\n'),2)
+                self.assertEqual(pdf.count(b'/MediaBox [ 0 0 283.4646 198.4252 ]'),2)
+                self.assertIsNone(labels[0]['label_printed_at'])
+                self.assertEqual(workflow.mark_labels_printed(connection,inspector,{'tasks':[task,task]}),1)
+            with server.database() as connection:
+                printed,unprinted = workflow.label_tasks(connection,inspector,{'tasks':[task,good]})
+                self.assertIsNotNone(printed['label_printed_at'])
+                self.assertIsNone(unprinted['label_printed_at'])
             for kind, address, value in [('card','E16','0,64'),('act','G4',number),('act','D89','Допустить')]:
                 book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(item,kind,{})),read_only=True)
                 try:

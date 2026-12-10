@@ -19,6 +19,7 @@ import openpyxl
 
 import workflow
 from print_forms import PrintError, render_pdf
+from print_labels import render_labels
 
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
 
@@ -244,7 +245,8 @@ class Handler(BaseHTTPRequestHandler):
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
                   '/control-registers.js': ('control-registers.js','text/javascript'),
-                  '/head-desk.js': ('head-desk.js','text/javascript')}
+                  '/head-desk.js': ('head-desk.js','text/javascript'),
+                  '/inspector-desk.js': ('inspector-desk.js','text/javascript')}
         shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
         if self.path == '/api/session':
             self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
@@ -329,6 +331,18 @@ class Handler(BaseHTTPRequestHandler):
             if shared and not user:
                 raise workflow.WorkflowError('Войдите под своей учётной записью',401)
             actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
+            if self.command == 'POST' and self.path in ('/api/workflow/labels.pdf', '/api/workflow/labels/printed'):
+                payload = json.loads(raw)
+                with database() as connection:
+                    if self.path.endswith('/printed'):
+                        count = workflow.mark_labels_printed(connection, user, payload)
+                    else:
+                        selected = workflow.label_tasks(connection, user, payload)
+                if self.path.endswith('/printed'):
+                    self.json({'printed': count})
+                else:
+                    self.send(render_labels(selected), 'application/pdf', filename='OK-labels-100x70.pdf')
+                return
             if self.path.startswith('/api/workflow/request/') and self.command=='POST':
                 route = re.fullmatch(r'/api/workflow/request/(?:(\d+)/(save|submit|accept|return)|(save|submit))',self.path)
                 if route is None:
@@ -409,6 +423,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'ok': True})
         except workflow.WorkflowError as error:
             self.json({'error':str(error)},error.status)
+        except PrintError as error:
+            self.json({'error':str(error)},503)
         except (ValueError, KeyError, TypeError, IndexError, ParseError, EOFError, zipfile.BadZipFile, openpyxl.utils.exceptions.InvalidFileException) as error:
             self.json({'error': str(error)}, 400)
 
