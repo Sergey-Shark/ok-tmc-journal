@@ -197,18 +197,29 @@ async function handleRequest(action,id) {
   }
 }
 
+const normalizedOperationNumber = value=>normalize(value).replace(/^0+(?=\d+$)/,'');
+
+function operationProfile(fields) {
+  return {
+    designation:normalize(fields.designation),product:normalize(fields.product),operation:normalize(fields.operation),
+    opNo:normalizedOperationNumber(fields.operation_no)
+  };
+}
+
+function matchesOperation({designation,product,operation,opNo},fields) {
+  return (designation ? normalize(fields.designation)===designation : normalize(fields.product)===product) &&
+    (!operation || normalize(fields.operation)===operation) &&
+    (!opNo || normalizedOperationNumber(fields.operation_no)===opNo);
+}
+
 function operationRisk(fields,exclude=null,{until='',history=false}={}) {
-  const designation = normalize(fields.designation);
-  const product = normalize(fields.product);
-  const operation = normalize(fields.operation);
-  const operationNumber = value=>normalize(value).replace(/^0+(?=\d+$)/,'');
-  const opNo = operationNumber(fields.operation_no);
+  const profile = operationProfile(fields);
+  const {designation,product,operation,opNo} = profile;
   if (!(product || designation) || (!history && !(operation || opNo))) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
     '<p>Укажите деталь и производственную операцию для поиска в журнале.</p></section>';
   const matches = rows.filter(({id,values:v})=>id!==exclude &&
     (until ? v[1] && v[1]<until : !controlData.today || v[1]<=controlData.today) &&
-    (designation ? normalize(v[4])===designation : normalize(v[2])===product) &&
-    (!operation || normalize(v[12])===operation) && (!opNo || operationNumber(v[13])===opNo));
+    matchesOperation(profile,{designation:v[4],product:v[2],operation:v[12],operation_no:v[13]}));
   const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNo && '№ операции'].filter(Boolean).join(' · ');
   const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · журнал по '+day(controlData.today):'');
   let content = '<p>Предыдущих проверок с такими реквизитами в журнале нет.</p>';

@@ -20,7 +20,9 @@ from manage import Maintenance, write_json
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 import server
 import workflow
+from browser_print import printable_pages
 from print_forms import render_pdf
+from print_labels import render_labels
 from reportlab.lib.pagesizes import A4, landscape
 
 
@@ -125,7 +127,7 @@ class JournalSmokeTest(unittest.TestCase):
             entry = action(inspector,'card',task,card)['entry']
             self.assertEqual(state(request_id)['stage'],'assigning')
             good = action(head,'task',None,dict(assigned,item=second))['id']
-            action(inspector,'card',good,{**card,'np':0,'defects':'','description':''})
+            action(head,'card',good,{**card,'np':0,'defects':'','description':''})
             with self.assertRaises(workflow.WorkflowError) as outcome:
                 action(inspector,'act',good,{})
             self.assertEqual(outcome.exception.status,409)
@@ -153,6 +155,30 @@ class JournalSmokeTest(unittest.TestCase):
             record = next(row for row in server.load()['records'] if row[0]==entry)
             self.assertEqual(record[45],number)
             self.assertEqual(record[48],'Допустить')
+            with server.database() as connection:
+                with self.assertRaises(workflow.WorkflowError) as forbidden:
+                    workflow.label_tasks(connection,planner,{'tasks':[task]})
+                self.assertEqual(forbidden.exception.status,403)
+                with self.assertRaises(workflow.WorkflowError) as forbidden:
+                    workflow.label_tasks(connection,inspector,{'tasks':[good]})
+                self.assertEqual(forbidden.exception.status,403)
+                labels = workflow.label_tasks(connection,head,{'tasks':[task,good,task]})
+                self.assertEqual(labels[1]['inspector_id'],head[0])
+                pdf = render_labels(labels)
+                self.assertTrue(pdf.startswith(b'%PDF-'))
+                self.assertEqual(pdf.count(b'/Type /Page\n'),2)
+                self.assertEqual(pdf.count(b'/MediaBox [ 0 0 283.4646 198.4252 ]'),2)
+                sheets = printable_pages(pdf)['pages']
+                self.assertEqual([(sheet['width'],sheet['height']) for sheet in sheets], [(100,70)] * 2)
+                self.assertNotEqual(sheets[0]['image'], sheets[1]['image'])
+                self.assertIsNone(labels[0]['label_printed_at'])
+                self.assertEqual(workflow.mark_labels_printed(connection,head,{'tasks':[task,task]}),1)
+                self.assertEqual(connection.execute('SELECT printed_by FROM control_label_prints WHERE task=?',(task,)).fetchone(),
+                                 (head[0],))
+            with server.database() as connection:
+                printed,unprinted = workflow.label_tasks(connection,head,{'tasks':[task,good]})
+                self.assertIsNotNone(printed['label_printed_at'])
+                self.assertIsNone(unprinted['label_printed_at'])
             for kind, address, value in [('card','E16','0,64'),('act','G4',number),('act','D89','Допустить')]:
                 book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(item,kind,{})),read_only=True)
                 try:
@@ -166,6 +192,9 @@ class JournalSmokeTest(unittest.TestCase):
                     self.assertEqual(payload.count(b'/Type /Page\n'),pages)
                     width, height = (f'{dimension:.4f}'.rstrip('0') for dimension in size)
                     self.assertEqual(payload.count(f'/MediaBox [ 0 0 {width} {height} ]'.encode()),pages)
+                    printable = printable_pages(payload)['pages']
+                    paper_size = (297,210) if kind == 'card' else (210,297)
+                    self.assertEqual([(sheet['width'],sheet['height']) for sheet in printable], [paper_size] * pages)
 
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):

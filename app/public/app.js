@@ -18,6 +18,7 @@ const icons = {
   database: '<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 15v5h16v-5"/>',
   download: '<path d="M12 4v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  print: '<path d="M6 8V3h12v5M6 17H3V8h18v9h-3M6 14h12v7H6zM17 11h1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   arrow: '<path d="M4 12h15m-6-6 6 6-6 6"/>',
   box: '<path d="m12 3 9 5v8l-9 5-9-5V8zM3 8l9 5 9-5m-9 5v8M7 5.8l9 5"/>',
@@ -123,8 +124,9 @@ async function refresh() {
   if (data.shared && !location.hash) section = 'desk';
   if ((controlTabs.includes(section) || section==='desk')) await refreshControl();
   const version = $('#app-version');
-  version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
-    data.version ? 'Версия ' + (data.display_version || data.version) : '';
+  const shownVersion = data.display_version || data.version;
+  version.textContent = data.demo ? 'База с примерами' : data.review ?
+    ['Проверка правок',shownVersion,data.review].filter(Boolean).join(' · ') : shownVersion ? 'Версия ' + shownVersion : '';
   version.classList.toggle('review-mode', Boolean(data.review || data.demo));
   version.hidden = !version.textContent;
   rows = data.records.map(([id, ...values]) => ({
@@ -427,8 +429,10 @@ function render() {
   const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
   const department = personalDesk && departmentDeskActive();
+  const supervisoryView = personalDesk && location.hash==='#desk/controllers' && canControl('head');
+  const inspector = personalDesk && (controlData.user?.role==='inspector' || supervisoryView);
   if (personalDesk) {
-    title = department ? 'Рабочий стол руководителя отдела' : 'Рабочий стол сотрудника';
+    title = department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : 'Рабочий стол сотрудника';
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;
@@ -439,7 +443,7 @@ function render() {
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
-  const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : employeeDesk) :
+  const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : inspector ? inspectorDesk : employeeDesk) :
     ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
     controlResults:controlResultsReport, controlActs:controlActsReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
@@ -569,14 +573,57 @@ async function exportSelection() {
   } catch (issue) { notify(issue.message,true); }
 }
 
+let preparingPrint = false;
+
+function clearPrintDocument() {
+  $('#print-surface').replaceChildren();
+  $('#print-page-size').textContent = '';
+}
+
+window.addEventListener('afterprint',clearPrintDocument);
+
+async function openPrintDialog(loadDocument) {
+  if (preparingPrint) return;
+  preparingPrint = true;
+  notify('Готовлю документ к печати…');
+  clearPrintDocument();
+  try {
+    const {pages} = await (await loadDocument()).json();
+    if (!pages.length) throw new Error('В документе нет страниц для печати');
+    const {width,height} = pages[0];
+    $('#print-page-size').textContent = '@page { size: '+width+'mm '+height+'mm; margin: 0; }';
+    const sheets = pages.map(page => {
+      const sheet = document.createElement('img');
+      sheet.src = 'data:image/png;base64,'+page.image;
+      sheet.style.width = page.width+'mm';
+      sheet.style.height = page.height+'mm';
+      return sheet;
+    });
+    $('#print-surface').append(...sheets);
+    await Promise.all(sheets.map(sheet=>sheet.decode()));
+    $('#toast').hidden = true;
+    window.print();
+  } catch (issue) {
+    clearPrintDocument();
+    throw issue;
+  } finally {
+    preparingPrint = false;
+  }
+}
+
+function printControlLabels(tasks) {
+  return openPrintDialog(()=>postJSON('workflow/labels.print',{tasks}));
+}
+
 async function printDocument(button) {
   const {print:kind,task} = button.dataset;
   button.disabled = true;
-  notify('Формирую печатную форму PDF…');
   try {
-    const response = await request('workflow/' + task + '/' + kind + '.pdf');
-    await downloadFile(response,(kind==='card'?'Карта результатов контроля':'Акт ОК')+' '+task+'.pdf');
-    notify('PDF готов к печати');
+    if (kind==='label') {
+      await printControlLabels([Number(task)]);
+    } else {
+      await openPrintDialog(()=>request('workflow/' + task + '/' + kind + '.print'));
+    }
   } catch (issue) { notify(issue.message,true); }
   finally { button.disabled = false; }
 }
@@ -598,6 +645,7 @@ $('#main').addEventListener('change', event => {
   }
   if (target.id==='remark-status') { remarkStatus = target.value; render(); }
   if (target.id==='department-period') { departmentPeriod = target.value; render(); $('#department-period').focus(); }
+  if (target.id==='inspector-owner') { inspectorDeskOwner = target.value; inspectorSelectedLabels.clear(); render(); $('#inspector-owner').focus(); }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());
@@ -622,7 +670,7 @@ $('#main').addEventListener('click', event => {
     if (row && !window.getSelection()?.toString()) editRecord(Number(row.dataset.journalRecord));
     return;
   }
-  if (handleControlRegistryClick(control)) return;
+  if (handleControlRegistryClick(control) || handleHeadDeskClick(control) || handleInspectorDeskClick(control)) return;
   const {action,edit,code,product,stage,dict,reportMode:mode,reportChoice:choice,sort:column} = control.dataset;
   const {journalFilter,journalReset} = control.dataset;
   if (control.hasAttribute('data-journal-layout')) {

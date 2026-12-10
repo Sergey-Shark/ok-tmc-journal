@@ -57,6 +57,10 @@ CREATE INDEX IF NOT EXISTS control_request_tasks_by_item ON control_request_task
 CREATE TABLE IF NOT EXISTS control_cards(
  task INTEGER PRIMARY KEY REFERENCES control_tasks(id), author INTEGER NOT NULL REFERENCES employees(id),
  entry INTEGER NOT NULL UNIQUE REFERENCES records(id), data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS control_label_prints(
+ task INTEGER PRIMARY KEY REFERENCES control_cards(task),
+ printed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ printed_by INTEGER NOT NULL REFERENCES employees(id));
 CREATE TABLE IF NOT EXISTS control_acts(
  task INTEGER PRIMARY KEY REFERENCES control_cards(task), number TEXT NOT NULL UNIQUE,
  issued TEXT NOT NULL, author INTEGER NOT NULL REFERENCES employees(id), status TEXT NOT NULL,
@@ -213,10 +217,11 @@ def list_tasks(connection, user):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
-               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by,c.author,ri.request,rt.item,rt.check_quantity
+               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by,c.author,ri.request,rt.item,rt.check_quantity,lp.printed_at
         FROM control_tasks t JOIN employees e ON e.id=t.created_by
         JOIN employees assigned ON assigned.id=t.assignee
         LEFT JOIN control_cards c ON c.task=t.id LEFT JOIN employees ca ON ca.id=c.author
+        LEFT JOIN control_label_prints lp ON lp.task=t.id
         LEFT JOIN control_acts a ON a.task=t.id LEFT JOIN employees ap ON ap.id=a.author
         LEFT JOIN employees approved ON approved.id=a.approved_by
         LEFT JOIN control_request_tasks rt ON rt.task=t.id
@@ -245,10 +250,10 @@ def list_tasks(connection, user):
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
-         request_id, item_id, check_quantity) in connection.execute(sql):
+         request_id, item_id, check_quantity, label_printed_at) in connection.execute(sql):
         items.append(dict(id=id_, created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
                           due=due, quantity=qty, fields=json.loads(detail), request_id=request_id, item_id=item_id,
-                          check_quantity=check_quantity if check_quantity is not None else qty,
+                          check_quantity=check_quantity if check_quantity is not None else qty, label_printed_at=label_printed_at,
                           card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
@@ -257,6 +262,32 @@ def list_tasks(connection, user):
     return dict(tasks=items, requests=list_requests(connection,user,items),
                 employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
+
+
+def label_tasks(connection, user, data):
+    authorize(user, ('inspector', 'head'))
+    ids = data.get('tasks') if isinstance(data, dict) else None
+    if not isinstance(ids, list) or not ids or any(type(id_) is not int or id_ < 1 for id_ in ids):
+        raise WorkflowError('Выберите карты контроля для печати ярлыков')
+    by_id = {task['id']: task for task in list_tasks(connection, user)['tasks']}
+    selected = []
+    for id_ in dict.fromkeys(ids):
+        task = by_id.get(id_)
+        if not task or not task['card']:
+            raise WorkflowError('Карта контроля не найдена', 404)
+        authorize(user, ('head',), task['inspector_id'])
+        selected.append(task)
+    return selected
+
+
+def mark_labels_printed(connection, user, data):
+    connection.execute('BEGIN IMMEDIATE')
+    tasks = label_tasks(connection, user, data)
+    connection.executemany('''
+        INSERT INTO control_label_prints(task,printed_by) VALUES (?,?)
+        ON CONFLICT(task) DO NOTHING
+    ''', [(task['id'], user[0]) for task in tasks])
+    return len(tasks)
 
 
 def request_stage(state, positions, tasks):
@@ -387,7 +418,7 @@ def split_codes(value):
 
 def submit_card(connection, user, task_id, data, task):
     assignee, quantity, fields, check_quantity = task
-    authorize(user, (), assignee)
+    authorize(user, ('head',), assignee)
     if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
         raise WorkflowError('Карта уже оформлена',409)
     checked = positive(data,'checked')

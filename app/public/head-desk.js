@@ -1,0 +1,242 @@
+'use strict';
+
+const departmentPeriods = {year:'12 месяцев',quarter:'3 месяца',month:'Месяц',all:'Всё время'};
+let departmentPeriod = 'year';
+let headDeskChart = 'ring';
+let headDeskActsOnly = false;
+let headDeskRiskCell = '';
+const headDeskNumber = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
+const headDeskMonth = new Intl.DateTimeFormat('ru-RU',{month:'short',year:'2-digit',timeZone:'UTC'});
+const headDeskMonthName = new Intl.DateTimeFormat('ru-RU',{month:'long',year:'numeric',timeZone:'UTC'});
+const headDeskShare = (np,total)=>total ? np/total : 0;
+const headDeskPercent = (np,total)=>total ? headDeskNumber.format(100*headDeskShare(np,total))+' %' : '—';
+const headDeskArea = row=>String(row.values[17] || '').trim() || 'Участок не указан';
+
+function headDeskMonths(today,count) {
+  const [year,month] = today.split('-').map(Number);
+  return Array.from({length:count},(_,index)=>
+    new Date(Date.UTC(year,month-count+index,1)).toISOString().slice(0,7));
+}
+
+function headDeskInspectionCount(items) {
+  return [items.length,items.filter(row=>number(row.values[20])>0).length];
+}
+
+function headDeskDays(from,to) {
+  if (!from || !to) return null;
+  const elapsed = (Date.parse(to.slice(0,10)+'T00:00:00Z')-Date.parse(from.slice(0,10)+'T00:00:00Z'))/86400000;
+  return Number.isFinite(elapsed) && elapsed>=0 ? elapsed : null;
+}
+
+function headDeskDuration(days) {
+  return days.length ? headDeskNumber.format(days.reduce((sum,value)=>sum+value,0)/days.length)+' дн.' : '—';
+}
+
+function headDeskAction(label,href) {
+  return '<a class="text-button" href="'+href+'">'+label+' ›</a>';
+}
+
+function headDeskChartPanel(records,months,monthsLabel) {
+  const [checked, np] = headDeskInspectionCount(records);
+  const tabs = '<div class="headdesk-switch" aria-label="Вид графика">'+[['ring','Кольцо'],['bars','Столбцы']].map(([key,label])=>
+    '<button type="button" class="button '+(headDeskChart===key?'primary':'secondary')+'" data-head-chart="'+key+'" aria-pressed="'+
+    (headDeskChart===key)+'">'+label+'</button>').join('')+'</div>';
+  if (!checked) return reportCard('Несоответствия по месяцам',monthsLabel,empty('За выбранный период проверок нет'),tabs);
+  const seriesByMonth = groupBy(records,row=>row.values[1].slice(0,7));
+  const monthly = months.map(month=>[month,...headDeskInspectionCount(seriesByMonth.get(month) || [])]);
+  const peak = Math.max(1,...monthly.map(([,total])=>total));
+  const chart = headDeskChart==='ring' ? '<div class="headdesk-ring-layout"><div class="headdesk-ring" role="img" aria-label="'+
+    escape(np+' из '+checked+' проверок с несоответствием')+'" style="--share:'+100*headDeskShare(np,checked)+
+    '%"><div><strong>'+headDeskPercent(np,checked)+'</strong><small>проверок с НП</small></div></div>'+
+    '<dl class="desk-totals">'+[['Без НП',checked-np],['С НП',np],['Всего',checked]].map(([label,count])=>
+      '<div><dt>'+label+'</dt><dd>'+fmt(count)+'</dd></div>').join('')+'</dl></div>' :
+    legend(['Без НП','С НП'],['var(--control-mint)','var(--control-amber)'])+
+    '<div class="headdesk-bars" role="region" aria-label="Проверки по месяцам" tabindex="0">'+monthly.map(([month,total,failed])=>{
+      const date = new Date(month+'-01T00:00:00Z');
+      const label = headDeskMonth.format(date);
+      return '<div title="'+escape(headDeskMonthName.format(date)+': проверок '+fmt(total)+', с НП '+fmt(failed))+
+        '"><div class="headdesk-bar-area"><div class="headdesk-bar-stack"><i style="height:'+
+        (total-failed)/peak*110+'px"></i><i style="height:'+failed/peak*110+'px"></i></div></div><small>'+escape(label)+'</small></div>';
+    }).join('')+'</div>';
+  return reportCard('Несоответствия по месяцам',monthsLabel,chart,tabs);
+}
+
+function headDeskDecisionPanel(requests, inspections, pendingActs, acts, measures) {
+  const items = [];
+  for (const request of requests) {
+    if (!['submitted','assigning'].includes(request.stage)) continue;
+    const review = request.stage==='submitted';
+    items.push({title:'Заявка № '+request.id+' · '+request.items.map(item=>item.fields.product).join(', '),
+      note:request.author, due:request.due, kind:review?'К рассмотрению':'Назначение',
+      href:'#requests/'+request.id, action:review?'Рассмотреть':'Назначить'});
+  }
+  for (const task of pendingActs) {
+    items.push({title:'Задание № '+task.id+' · '+task.fields.product,
+      note:'Несоответствующая продукция · '+fmt(task.card.np)+' шт.',
+      kind:'Требуется акт',href:'#workflow/'+task.id+'/act',action:'Оформить акт',act:true});
+  }
+  for (const task of acts) {
+    const stage = controlActStage(task);
+    if (!stage.assigned || task.act.measures.some(measure=>!measure.completed)) continue;
+    items.push({title:task.act.number+' · '+task.fields.product,note:stage.label,
+      kind:stage.index===4?'Ждёт вас':'Акт в работе',href:'#controlActs/'+task.id,
+      action:stage.index>=3?'Утвердить':'Открыть акт',act:true});
+  }
+  for (const task of inspections.filter(task=>queueDeadline(task.due)==='late')) {
+    items.push({title:'Задание № '+task.id+' · '+task.fields.product,note:task.assignee_name,due:task.due,
+      kind:'Контроль',href:'#workflow/'+task.id,action:'Открыть'});
+  }
+  for (const {task,measure} of measures.filter(({measure})=>queueDeadline(measure.due)==='late')) {
+    items.push({title:task.act.number+' · '+task.fields.product,note:measure.name,due:measure.due,kind:'Корректирующая мера',
+      href:'#controlActs/'+task.id,action:'Открыть меру',act:true});
+  }
+  items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999'));
+  const actCount = items.filter(item=>item.act).length;
+  const filtered = headDeskActsOnly ? items.filter(item=>item.act) : items;
+  const toggle = '<button type="button" class="button '+(headDeskActsOnly?'primary':'secondary')+
+    '" data-head-acts aria-pressed="'+headDeskActsOnly+'">Только акты · '+fmt(actCount)+'</button>';
+  const content = filtered.map(item=>{
+    const late = queueDeadline(item.due)==='late';
+    return '<article class="headdesk-case'+(late?' late':'')+'"><div><span class="badge '+(late?'red':'amber')+
+      '">'+(late?'Просрочено':item.kind)+'</span><strong>'+escape(item.title)+'</strong><small>'+
+      escape([item.note,item.due && 'срок '+day(item.due)].filter(Boolean).join(' · '))+'</small></div>'+
+      '<a class="button '+(late?'primary':'secondary')+'" href="'+item.href+'">'+item.action+'</a></article>';
+  });
+  return reportCard('Требует вашего решения · '+fmt(filtered.length),'Срочные заявки, задания и акты',
+    content.length ? '<div class="headdesk-cases">'+content.join('')+'</div>' : empty('Открытых поручений нет'),toggle);
+}
+
+function headDeskRiskPanel(rows,months) {
+  const groups = [...groupBy(rows,headDeskArea)].sort((a,b)=>{
+    const [leftTotal,leftNP] = headDeskInspectionCount(a[1]);
+    const [rightTotal,rightNP] = headDeskInspectionCount(b[1]);
+    return headDeskShare(rightNP,rightTotal)-headDeskShare(leftNP,leftTotal) || rightTotal-leftTotal;
+  });
+  if (!groups.length) return reportCard('Риски по участкам','Доля проверок с НП за последние 12 месяцев',
+    empty('За последние 12 месяцев проверок нет'),headDeskAction('По операциям и участкам','#operations'));
+  let selected = '';
+  const lines = groups.map(([area,items])=>{
+    const monthly = groupBy(items,row=>row.values[1].slice(0,7));
+    return '<tr><th scope="row">'+escape(area)+'</th>'+months.map(month=>{
+      const [checked,np] = headDeskInspectionCount(monthly.get(month) || []);
+      const key = JSON.stringify([area,month]);
+      const active = headDeskRiskCell===key;
+      const title = area+' · '+headDeskMonthName.format(new Date(month+'-01T00:00:00Z'))+
+        (checked?' · проверок '+fmt(checked)+', с НП '+fmt(np):' · нет проверок');
+      if (active) selected = escape(title);
+      return '<td><button type="button" class="headdesk-risk-cell '+(checked ? np?'np':'good':'')+
+        '" style="--risk:'+100*headDeskShare(np,checked)+'%" title="'+escape(title)+'" aria-label="'+escape(title)+
+        '" aria-pressed="'+active+'" data-head-risk="'+escape(key)+'"></button></td>';
+    }).join('')+'</tr>';
+  });
+  const matrix = '<div class="headdesk-heat-scroll" role="region" aria-label="Карта рисков по участкам" tabindex="0"><table class="headdesk-heat"><thead><tr><th scope="col">Участок</th>'+
+    months.map(month=>'<th scope="col" title="'+escape(headDeskMonthName.format(new Date(month+'-01T00:00:00Z')))+'">'+
+      escape(headDeskMonth.format(new Date(month+'-01T00:00:00Z')).split(' ')[0])+'</th>').join('')+
+    '</tr></thead><tbody>'+lines.join('')+'</tbody></table></div>';
+  return reportCard('Риски по участкам','Доля проверок с НП за последние 12 месяцев',
+    legend(['Нет проверок','Без НП','Есть НП'],['var(--border)','var(--control-mint)','var(--control-red)'])+
+    matrix+'<p class="headdesk-risk-detail" role="status">'+(selected || 'Выберите месяц на карте, чтобы увидеть количество проверок и НП')+'</p>',
+    headDeskAction('По операциям и участкам','#operations'));
+}
+
+function headDeskWorkload(tasks,closed,inspections) {
+  const cardsByInspector = groupBy(closed,task=>task.inspector_id || task.assignee);
+  const openByInspector = groupBy(inspections,task=>task.assignee);
+  const inspectors = new Set(tasks.flatMap(task=>[task.assignee,task.inspector_id]));
+  const entries = controlData.employees.filter(person=>person.role==='inspector' || inspectors.has(person.id)).map(person=>{
+    const completed = cardsByInspector.get(person.id)?.length || 0;
+    const ongoing = openByInspector.get(person.id) || [];
+    return {name:person.name,completed,open:ongoing.length,late:ongoing.filter(task=>queueDeadline(task.due)==='late').length};
+  }).sort((a,b)=>b.open+b.completed-a.open-a.completed || a.name.localeCompare(b.name,'ru'));
+  const peak = Math.max(1,...entries.map(({completed,open})=>completed+open));
+  return reportCard('Загрузка сотрудников','Карты за период и открытые задания сейчас',
+    entries.length ? legend(['Карты','Открытые задания'],['var(--control-lilac)','var(--control-mint)'])+
+      '<div class="headdesk-workload">'+entries.map(({name,completed,open,late})=>'<div class="headdesk-work-line"><span>'+escape(name)+
+      '</span><div class="headdesk-track" aria-hidden="true"><i style="width:'+100*completed/peak+'%"></i><i style="width:'+100*open/peak+
+      '%"></i></div><b>'+fmt(completed)+' / '+fmt(open)+'</b>'+(late?'<small>'+fmt(late)+' просрочено</small>':'')+'</div>').join('')+'</div>' :
+      empty('Сотрудники с заданиями пока отсутствуют'),headDeskAction('Задания ОТК','#workflow'));
+}
+
+function headDeskRanking(records) {
+  const ranked = [...groupBy(records,headDeskArea)].map(([area,items])=>[area,...headDeskInspectionCount(items)])
+    .sort((a,b)=>headDeskShare(b[2],b[1])-headDeskShare(a[2],a[1]) || b[1]-a[1]);
+  return reportCard('Рейтинг участков','Доля проверок с НП за выбранный период',
+    reportTable(['Участок','Проверок','С НП','Доля'],ranked.map(([area,checked,np])=>
+      [escape(area),fmt(checked),fmt(np),'<b class="headdesk-rate">'+headDeskPercent(np,checked)+'</b>'])),
+    headDeskAction('Аналитика','#operations'));
+}
+
+function headDeskFlow(counts,overview) {
+  return reportCard('Где задерживаемся','Открытые документы по этапам',
+    '<div class="headdesk-lanes">'+[
+      ['Контроль продукции',[['Рассмотрение',counts.review],['Назначение',counts.assigning],['Контроль',counts.inspections,counts.lateInspections]]],
+      ['Акты несоответствия',[['Оформление',counts.pending],['Согласование',counts.reviewActs],
+        ['Меры',counts.measures,counts.lateActs],['Утверждение',counts.approval]]]
+    ].map(([label,steps],index)=>'<div class="headdesk-lane'+(index?' act-lane':'')+'"><h3>'+label+'</h3><div class="headdesk-steps">'+
+      steps.map(([name,total,late])=>'<div class="headdesk-step'+(late?' late':'')+'"><small>'+name+'</small><b>'+fmt(total)+
+        '</b>'+(late?'<small>'+fmt(late)+' просрочено</small>':'')+'</div>').join('')+'</div></div>').join('')+
+    '</div><p class="headdesk-risk-detail">'+overview+'</p>');
+}
+
+function departmentDesk() {
+  const {tasks,requests,today} = controlData;
+  const chosenMonths = headDeskMonths(today,{year:12,quarter:3,month:1}[departmentPeriod] || 12);
+  const after = departmentPeriod==='all' ? '' : chosenMonths[0]+'-01';
+  const inPeriod = date=>date && date>=after && date<=today;
+  const inspections = tasks.filter(task=>!task.card);
+  const closed = tasks.filter(task=>inPeriod(task.card?.date));
+  const acts = tasks.filter(task=>task.act?.status==='open');
+  const pendingActs = tasks.filter(task=>task.card?.np && !task.act);
+  const measures = acts.flatMap(task=>task.act.measures.filter(measure=>!measure.completed).map(measure=>({task,measure})));
+  const lateInspections = inspections.filter(task=>queueDeadline(task.due)==='late');
+  const lateMeasures = measures.filter(({measure})=>queueDeadline(measure.due)==='late');
+  const requestsById = new Map(requests.map(request=>[request.id,request]));
+  const durationValues = closed.map(task=>headDeskDays(requestsById.get(task.request_id)?.created,task.card.date))
+    .filter(days=>days!==null);
+  const average = headDeskDuration(durationValues);
+  const checks = rows.filter(row=>row.values[1] && row.values[1]<=today && number(row.values[19])>0);
+  const records = checks.filter(row=>inPeriod(row.values[1]));
+  const [checked,np] = headDeskInspectionCount(records);
+  const approval = acts.filter(task=>controlActStage(task).index===4).length;
+  const measureActs = new Set(measures.map(({task})=>task.id)).size;
+  const counts = {
+    review:requests.filter(request=>request.stage==='submitted').length,
+    assigning:requests.filter(request=>request.stage==='assigning').length,
+    inspections:inspections.length, lateInspections:lateInspections.length, pending:pendingActs.length,
+    reviewActs:acts.length-approval-measureActs, measures:measureActs, approval,
+    lateActs:new Set(lateMeasures.map(({task})=>task.id)).size
+  };
+  const tiles = [
+    [null,'Доля проверок с НП',headDeskPercent(np,checked),'defects','amber',fmt(np)+' из '+fmt(checked)+' проверок'],
+    [null,'Проверок за период',fmt(checked),'scan','lilac',fmt(checked-np)+' без выявленных НП'],
+    [null,'Заявка → карта',average,'clock','lilac',fmt(durationValues.length)+' карт с датой заявки'],
+    [null,'Акты несоответствия в работе',fmt(acts.length),'journal','red',fmt(approval)+' на утверждении · '+fmt(lateMeasures.length)+' просроченных мер'],
+    [null,'Открытые задания ОТК',fmt(inspections.length),'check','mint',fmt(lateInspections.length)+' просрочено']
+  ];
+  const riskMonths = headDeskMonths(today,12);
+  const chartMonths = departmentPeriod==='all' ?
+    [...new Set(records.map(row=>row.values[1].slice(0,7)))].sort() : chosenMonths;
+  return deskHeader(true)+'<div class="headdesk-kpis">'+deskKpis(tiles)+'</div><div class="department-desk-grid headdesk-panels">'+
+    headDeskChartPanel(records,chartMonths,'Проверки с НП и без НП · '+departmentPeriods[departmentPeriod].toLowerCase())+
+    headDeskDecisionPanel(requests,inspections,pendingActs,acts,measures)+
+    headDeskRiskPanel(checks.filter(row=>row.values[1]>=riskMonths[0]+'-01'),riskMonths)+
+    headDeskWorkload(tasks,closed,inspections)+headDeskRanking(records)+
+    headDeskFlow(counts,'Среднее время от создания заявки до даты карты · '+average)+'</div>';
+}
+
+function handleHeadDeskClick(control) {
+  if (!control.matches('[data-head-chart],[data-head-acts],[data-head-risk]')) return false;
+  const {headChart,headRisk} = control.dataset;
+  if (headChart) headDeskChart = headChart;
+  if (headRisk) headDeskRiskCell = headDeskRiskCell===headRisk ? '' : headRisk;
+  if (control.hasAttribute('data-head-acts')) headDeskActsOnly = !headDeskActsOnly;
+  const heat = control.closest('.headdesk-heat-scroll');
+  const scroll = heat?.scrollLeft || 0;
+  render();
+  if (heat) $('.headdesk-heat-scroll').scrollLeft = scroll;
+  const focus = [...document.querySelectorAll('[data-head-chart],[data-head-acts],[data-head-risk]')].find(button=>
+    headChart ? button.dataset.headChart===headChart :
+      headRisk ? button.dataset.headRisk===headRisk : button.hasAttribute('data-head-acts'));
+  focus?.focus({preventScroll:true});
+  return true;
+}

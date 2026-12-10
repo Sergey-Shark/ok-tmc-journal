@@ -5,11 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Операционный контроль продукции</title>
 <link rel="stylesheet" href="/style.css">
+<style id="print-page-size" media="print"></style>
 <script src="/reports.js" defer></script>
 <script src="/workflow.js" defer></script>
 <script src="/journal.js" defer></script>
 <script src="/requests.js" defer></script>
 <script src="/control-registers.js" defer></script>
+<script src="/head-desk.js" defer></script>
+<script src="/inspector-desk.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body class="control-theme">
@@ -33,5 +36,6 @@
 <main id="main"><div class="loading">Загрузка журнала…</div></main>
 <dialog id="dialog"></dialog>
 <div id="toast" role="status" hidden></div>
+<div id="print-surface" aria-hidden="true"></div>
 </body>
 </html>
