@@ -126,7 +126,7 @@ class JournalSmokeTest(unittest.TestCase):
             entry = action(inspector,'card',task,card)['entry']
             self.assertEqual(state(request_id)['stage'],'assigning')
             good = action(head,'task',None,dict(assigned,item=second))['id']
-            action(inspector,'card',good,{**card,'np':0,'defects':'','description':''})
+            action(head,'card',good,{**card,'np':0,'defects':'','description':''})
             with self.assertRaises(workflow.WorkflowError) as outcome:
                 action(inspector,'act',good,{})
             self.assertEqual(outcome.exception.status,409)
@@ -158,15 +158,21 @@ class JournalSmokeTest(unittest.TestCase):
                 with self.assertRaises(workflow.WorkflowError) as forbidden:
                     workflow.label_tasks(connection,planner,{'tasks':[task]})
                 self.assertEqual(forbidden.exception.status,403)
-                labels = workflow.label_tasks(connection,inspector,{'tasks':[task,good,task]})
+                with self.assertRaises(workflow.WorkflowError) as forbidden:
+                    workflow.label_tasks(connection,inspector,{'tasks':[good]})
+                self.assertEqual(forbidden.exception.status,403)
+                labels = workflow.label_tasks(connection,head,{'tasks':[task,good,task]})
+                self.assertEqual(labels[1]['inspector_id'],head[0])
                 pdf = render_labels(labels)
                 self.assertTrue(pdf.startswith(b'%PDF-'))
                 self.assertEqual(pdf.count(b'/Type /Page\n'),2)
                 self.assertEqual(pdf.count(b'/MediaBox [ 0 0 283.4646 198.4252 ]'),2)
                 self.assertIsNone(labels[0]['label_printed_at'])
-                self.assertEqual(workflow.mark_labels_printed(connection,inspector,{'tasks':[task,task]}),1)
+                self.assertEqual(workflow.mark_labels_printed(connection,head,{'tasks':[task,task]}),1)
+                self.assertEqual(connection.execute('SELECT printed_by FROM control_label_prints WHERE task=?',(task,)).fetchone(),
+                                 (head[0],))
             with server.database() as connection:
-                printed,unprinted = workflow.label_tasks(connection,inspector,{'tasks':[task,good]})
+                printed,unprinted = workflow.label_tasks(connection,head,{'tasks':[task,good]})
                 self.assertIsNotNone(printed['label_printed_at'])
                 self.assertIsNone(unprinted['label_printed_at'])
             for kind, address, value in [('card','E16','0,64'),('act','G4',number),('act','D89','Допустить')]:

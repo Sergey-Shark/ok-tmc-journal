@@ -2,6 +2,7 @@
 
 let inspectorSelection = null;
 let inspectorFilter = 'all';
+let inspectorDeskOwner = '';
 let inspectorUnprinted = true;
 const inspectorSelectedLabels = new Set();
 
@@ -15,7 +16,7 @@ function inspectorLatestCard(task,tasks,today) {
 }
 
 function inspectorTaskCard(task) {
-  if (!task) return reportCard('Текущее задание','',empty('У вас нет открытых заданий на контроль'));
+  if (!task) return reportCard('Текущее задание','',empty('В выбранном списке нет открытых заданий на контроль'));
   const {fields} = task;
   const deadline = queueDeadline(task.due);
   const [label,tone] = deadlineTypes[deadline];
@@ -24,7 +25,8 @@ function inspectorTaskCard(task) {
     ['Партия или серия',fields.lot || fields.serial],['Операция',controlOperation(fields)],
     ['Объём контроля',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.']
   ];
-  const claim = '<div class="inspector-task-head"><span class="queue-kind lilac">Задание ОТК № '+task.id+'</span>'+
+  const claim = '<div class="inspector-task-head"><span class="queue-kind lilac">Задание ОТК № '+task.id+
+    (canControl('head')?' · '+escape(task.assignee_name):'')+'</span>'+
     '<span class="queue-deadline '+tone+'">'+label+(task.due?' · '+day(task.due):'')+'</span></div>';
   const brief = '<dl class="inspector-facts scope">'+[
     ['Что проверить',fields.instructions],['Требования',fields.standard]
@@ -64,7 +66,8 @@ function inspectorQueue(inspections,followups,task) {
   const selected = inspections.filter(item=>inspectorFilter==='all' || queueDeadline(item.due)===inspectorFilter);
   const items = selected.map(({task:item,due})=>{
     const [label,tone] = deadlineTypes[queueDeadline(due)];
-    const description = ['№ '+item.id,item.fields.area,controlOperation(item.fields),item.fields.lot].filter(Boolean).join(' · ');
+    const description = ['№ '+item.id,item.fields.area,controlOperation(item.fields),item.fields.lot,
+      canControl('head') && item.assignee_name].filter(Boolean).join(' · ');
     return '<button class="inspector-queue-row" type="button" data-inspector-task="'+item.id+'" aria-pressed="'+
       (item===task)+'"><span class="badge blue">ОК</span><span><strong>'+escape(item.fields.product)+'</strong><small>'+
       escape(description)+'</small></span><span class="inspector-queue-qty"><b>'+fmt(item.check_quantity)+' шт.</b>'+
@@ -72,14 +75,23 @@ function inspectorQueue(inspections,followups,task) {
   });
   const related = followups.length ? '<details class="inspector-history"><summary>Другие поручения · '+fmt(followups.length)+
     '</summary>'+employeeQueueTable(followups)+'</details>' : '';
-  return reportCard('Мои задания ОТК · '+fmt(selected.length),'Выберите задание для проверки',
+  return reportCard((canControl('head')?'Задания ОТК':'Мои задания ОТК')+' · '+fmt(selected.length),'Выберите задание для проверки',
     (items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'))+related,tabs);
 }
 
+function inspectorScope(id) {
+  if (!canControl('head')) return id===controlData.user.id;
+  return !inspectorDeskOwner || String(id)===inspectorDeskOwner;
+}
+
+function inspectorCards() {
+  const {tasks,today} = controlData;
+  return tasks.filter(task=>task.card?.date && task.card.date<=today && inspectorScope(task.inspector_id));
+}
+
 function inspectorLabelCards() {
-  const {user,tasks,today} = controlData;
-  return tasks.filter(task=>task.card?.date && task.card.date<=today && task.inspector_id===user.id &&
-    (!inspectorUnprinted || !task.label_printed_at)).sort((a,b)=>b.card.date.localeCompare(a.card.date) || b.id-a.id);
+  return inspectorCards().filter(task=>!inspectorUnprinted || !task.label_printed_at)
+    .sort((a,b)=>b.card.date.localeCompare(a.card.date) || b.id-a.id);
 }
 
 function inspectorLabels() {
@@ -97,7 +109,8 @@ function inspectorLabels() {
       const title = card.np ? 'НЕ БРАТЬ' : 'СООТВЕТСТВУЕТ';
       return '<div class="inspector-label-item"><button type="button" class="inspector-label '+(card.np?'hold':'good')+
         '" aria-pressed="'+inspectorSelectedLabels.has(task.id)+'" data-inspector-label="'+task.id+'"><small>ОК-КРК-'+task.id+
-        '</small><strong>'+title+'</strong><span>'+escape(fields.drawing || fields.product)+'</span><small>'+
+        '</small><strong>'+title+'</strong><span>'+escape(fields.drawing || fields.product)+'</span>'+
+        (canControl('head')?'<small>'+escape(task.inspector)+'</small>':'')+'<small>'+
         (card.np?'НП '+fmt(card.np)+' шт. · ':'')+(task.label_printed_at?'Печать отмечена':'Без отметки о печати')+
         '</small></button>'+resultLink(task.id)+'</div>';
     }).join('')+'</div></section>');
@@ -107,7 +120,7 @@ function inspectorLabels() {
   const actions = '<div class="inspector-label-controls"><button type="button" class="button primary" data-label-action="download"'+
     (selected?'':' disabled')+'>Печать ярлыков · PDF</button><button type="button" class="button secondary" data-label-action="printed"'+
     (selected?'':' disabled')+'>Отметить напечатанными</button></div>';
-  return reportCard('Печать ярлыков','100 × 70 мм · по оформленным вами картам',tools+actions+
+  return reportCard('Печать ярлыков','100 × 70 мм · '+(canControl('head')?'по картам отдела':'по оформленным вами картам'),tools+actions+
     (groups.length?'<div class="inspector-results">'+groups.join('')+'</div>':empty('В выбранном списке ярлыков нет')));
 }
 
@@ -143,7 +156,7 @@ function inspectorDay(cards,inspections,today) {
     ['С несоответствием, шт.',completed.reduce((sum,task)=>sum+task.card.np,0)],
     ['Просроченных заданий',inspections.filter(item=>queueDeadline(item.due)==='late').length]
   ];
-  return reportCard('Мой день',day(today),'<dl class="desk-totals">'+totals.map(([key,value])=>
+  return reportCard(canControl('head')?'Итоги дня':'Мой день',day(today),'<dl class="desk-totals">'+totals.map(([key,value])=>
     '<div><dt>'+key+'</dt><dd>'+fmt(value)+'</dd></div>').join('')+'</dl>');
 }
 
@@ -163,15 +176,26 @@ function inspectorWeek(cards,today) {
       '<i style="height:'+((count || 0)/peak*78+2)+'px"></i><small>'+label+'</small></div>').join('')+'</div>');
 }
 
+function inspectorOwnerSelector(tasks) {
+  const participants = new Set(tasks.flatMap(task=>[task.assignee,task.inspector_id]));
+  const options = controlData.employees.filter(person=>person.role==='inspector' || participants.has(person.id));
+  return '<label class="inspector-owner">Сотрудник<select id="inspector-owner"><option value="">Весь отдел</option>'+
+    options.map(person=>'<option value="'+person.id+'"'+(String(person.id)===inspectorDeskOwner?' selected':'')+'>'+
+      escape(person.name)+'</option>').join('')+'</select></label>';
+}
+
 function inspectorDesk() {
-  const {user,tasks,today} = controlData;
+  const {tasks,today} = controlData;
+  const supervisor = canControl('head');
   const queue = employeeQueue();
-  const inspections = queue.filter(item=>item.kind==='inspect');
-  const followups = queue.filter(item=>item.kind!=='inspect');
-  const cards = tasks.filter(task=>task.card?.date && task.card.date<=today && task.inspector_id===user.id);
+  const inspections = supervisor ? tasks.filter(task=>!task.card && inspectorScope(task.assignee))
+    .map(task=>({task,due:task.due})).sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') || b.task.id-a.task.id) :
+    queue.filter(item=>item.kind==='inspect');
+  const followups = supervisor ? [] : queue.filter(item=>item.kind!=='inspect');
+  const cards = inspectorCards();
   const current = inspections.find(({task})=>task.id===inspectorSelection)?.task || inspections[0]?.task;
   const previous = inspectorLatestCard(current,tasks,today);
-  return deskHeader(false)+'<div class="inspector-desk-grid">'+
+  return deskHeader(false)+(supervisor?inspectorOwnerSelector(tasks):'')+'<div class="inspector-desk-grid">'+
     '<div class="inspector-main">'+inspectorTaskCard(current)+'</div><div class="inspector-day">'+inspectorDay(cards,inspections,today)+'</div>'+
     '<div class="inspector-parameters">'+inspectorParameters(current,previous)+'</div><div class="inspector-equipment">'+inspectorInstruments(previous)+'</div>'+
     '<div class="inspector-active">'+inspectorQueue(inspections,followups,current)+'</div><div class="inspector-recent">'+inspectorLabels()+'</div>'+

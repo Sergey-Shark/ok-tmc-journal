@@ -428,9 +428,10 @@ function render() {
   const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
   const department = personalDesk && departmentDeskActive();
-  const inspector = personalDesk && controlData.user?.role==='inspector';
+  const supervisoryView = personalDesk && location.hash==='#desk/controllers' && canControl('head');
+  const inspector = personalDesk && (controlData.user?.role==='inspector' || supervisoryView);
   if (personalDesk) {
-    title = department ? 'Рабочий стол начальника ОТК' : inspector ? 'Рабочий стол контролёра' : 'Рабочий стол сотрудника';
+    title = department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : 'Рабочий стол сотрудника';
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;
@@ -600,6 +601,7 @@ $('#main').addEventListener('change', event => {
   }
   if (target.id==='remark-status') { remarkStatus = target.value; render(); }
   if (target.id==='department-period') { departmentPeriod = target.value; render(); $('#department-period').focus(); }
+  if (target.id==='inspector-owner') { inspectorDeskOwner = target.value; inspectorSelectedLabels.clear(); render(); $('#inspector-owner').focus(); }
   if (target.id==='trend-mode') { trendMode = target.value; render(); }
 });
 $('#main').addEventListener('submit', event => event.preventDefault());

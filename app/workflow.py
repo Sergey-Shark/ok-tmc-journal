@@ -418,7 +418,7 @@ def split_codes(value):
 
 def submit_card(connection, user, task_id, data, task):
     assignee, quantity, fields, check_quantity = task
-    authorize(user, (), assignee)
+    authorize(user, ('head',), assignee)
     if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
         raise WorkflowError('Карта уже оформлена',409)
     checked = positive(data,'checked')

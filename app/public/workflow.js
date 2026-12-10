@@ -142,15 +142,15 @@ function employeeQueueTable(items, department = false) {
 }
 
 function departmentDeskActive() {
-  return canControl('head') && location.hash!=='#desk/employee';
+  return canControl('head') && !['#desk/employee','#desk/controllers'].includes(location.hash);
 }
 
 function deskHeader(department) {
   const {user,today} = controlData;
   const initials = user.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase();
   const tabs = canControl('head') ? '<nav class="desk-tabs" aria-label="Рабочие столы">' +
-    [['employee','Сотрудник'],['department','Начальник ОТК']].map(([key,label])=>{
-      const active = department === (key==='department');
+    [['department','Начальник ОТК'],['controllers','Контролёры и ярлыки'],['employee','Сотрудник']].map(([key,label])=>{
+      const active = department ? key==='department' : location.hash==='#desk/'+key;
       return '<a class="button '+(active?'primary':'secondary')+'" href="#desk/'+key+'"'+
         (active?' aria-current="page"':'')+'>'+label+'</a>';
     }).join('') + '</nav>' : '';
@@ -276,7 +276,7 @@ function taskDetail(task, view='task') {
   const pdf = (kind,label)=>'<button type="button" class="button secondary" data-print="' + kind +
     '" data-task="' + task.id + '">' + icon('download') + label + '</button>';
   const controls = card ? '<div class="actions">' + pdf('card','Карта PDF') + download('card','Карта Excel') + '</div>' :
-    ownsTask || canControl() ? controlButton('card','Оформить карту',task.id,true) : '';
+    ownsTask || canControl('head') ? controlButton('card','Оформить карту',task.id,true) : '';
   const resultCard = reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls);
   if (view==='result') return resultCard;
   let actCard = '';
