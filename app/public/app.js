@@ -123,8 +123,9 @@ async function refresh() {
   if (data.shared && !location.hash) section = 'desk';
   if ((controlTabs.includes(section) || section==='desk')) await refreshControl();
   const version = $('#app-version');
-  version.textContent = data.demo ? 'База с примерами' : data.review ? 'Проверка правок · ' + data.review :
-    data.version ? 'Версия ' + (data.display_version || data.version) : '';
+  const shownVersion = data.display_version || data.version;
+  version.textContent = data.demo ? 'База с примерами' : data.review ?
+    ['Проверка правок',shownVersion,data.review].filter(Boolean).join(' · ') : shownVersion ? 'Версия ' + shownVersion : '';
   version.classList.toggle('review-mode', Boolean(data.review || data.demo));
   version.hidden = !version.textContent;
   rows = data.records.map(([id, ...values]) => ({
