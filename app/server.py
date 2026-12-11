@@ -706,6 +706,7 @@ if __name__ == '__main__':
         initialize()
         try:
             with database() as connection:
+                connection.execute('BEGIN IMMEDIATE')
                 workflow.create_user(connection,args.add_user.lower(),args.name,args.role,password)
         except (workflow.WorkflowError,sqlite3.IntegrityError) as error:
             raise SystemExit(str(error)) from error

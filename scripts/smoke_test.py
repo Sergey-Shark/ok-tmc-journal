@@ -19,6 +19,7 @@ from manage import Maintenance, write_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 import server
+import staff_directory
 import workflow
 from browser_print import printable_pages
 from print_forms import render_pdf
@@ -27,6 +28,42 @@ from reportlab.lib.pagesizes import A4, landscape
 
 
 class JournalSmokeTest(unittest.TestCase):
+    def test_assignment_to_directory_employee_before_login_is_created(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'directory-assignment.sqlite3'
+            server.initialize()
+            with server.database() as connection:
+                workflow.create_user(connection,'planner','Мастер','planner','Test-only-password')
+                workflow.create_user(connection,'engineer','Инженер','engineer','Test-only-password')
+                name = staff_directory.save(connection,{'directory':'otk','name':'Учебный Контролёр ОТК'})
+                directory_id = connection.execute('SELECT id FROM staff_directory WHERE name=?',(name,)).fetchone()[0]
+            engineer = (2,'Инженер','engineer')
+            payload = dict(due='2026-12-15',items=[dict(product='Деталь',operation_no='025',quantity=3)])
+            with server.database() as connection:
+                request = workflow.mutate_request(connection,(1,'Мастер','planner'),'submit',None,payload)['id']
+            with server.database() as connection:
+                workflow.mutate_request(connection,engineer,'accept',request,{})
+                item_id = connection.execute('SELECT id FROM control_request_items WHERE request=?',(request,)).fetchone()[0]
+            task = dict(directory_assignee=directory_id,item=item_id,due=payload['due'],check_quantity=1)
+            for _ in range(2):
+                with server.database() as connection:
+                    workflow.mutate(connection,engineer,'task',None,task)
+            with server.database() as connection:
+                listing = workflow.list_tasks(connection,engineer)
+                self.assertEqual(len({entry['assignee'] for entry in listing['tasks']}),1)
+                self.assertTrue(all(entry['assignee_name']==name for entry in listing['tasks']))
+                self.assertNotIn(name,[person['name'] for person in listing['employees']])
+                employee_id = listing['tasks'][0]['assignee']
+                pending_login = connection.execute('SELECT login FROM employees WHERE id=?',(employee_id,)).fetchone()[0]
+            with server.database() as connection:
+                self.assertEqual(workflow.authenticate(connection,dict(login=pending_login,password='Test-only-password'))[2],401)
+            with server.database() as connection:
+                workflow.create_user(connection,'test-inspector',name,'inspector','Test-only-password')
+            with server.database() as connection:
+                token,_,status = workflow.authenticate(connection,dict(login='test-inspector',password='Test-only-password'))
+                self.assertEqual(status,200)
+                self.assertEqual(workflow.signed_in(connection,'ok_session='+token)[0],employee_id)
+
     def test_import_read_save_and_export(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'test.sqlite3'

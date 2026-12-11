@@ -184,6 +184,21 @@ function openRequestForm(request) {
   updateButtons();
 }
 
+function requestAssigneeSelect() {
+  const inspectors = controlData.employees.filter(person=>person.role==='inspector');
+  const nameKey = name=>normalize(name).replace(/\s+/g,' ');
+  const existing = new Set(inspectors.map(person=>nameKey(person.name)));
+  const directory = (data.staff_directory || []).find(group=>group.key==='otk')?.people || [];
+  const staff = directory.filter(person=>!existing.has(nameKey(person.name)))
+    .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  return '<label>Назначить контролёра<select name="assignee" required><option value="">Выберите сотрудника</option>'+
+    (inspectors.length?'<optgroup label="Контролёры с учётной записью">'+inspectors.map(person=>
+      '<option value="'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
+    (staff.length?'<optgroup label="Справочник «Сотрудники ОТК»">'+staff.map(person=>
+      '<option value="staff:'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
+    '</select>'+(staff.length?'<small class="control-sub">Сотрудник увидит задания после создания учётной записи ОК.</small>':'')+'</label>';
+}
+
 function assignRequestTask(itemId) {
   const request = controlData.requests.find(request=>request.items.some(item=>item.id===itemId));
   const item = request?.items.find(item=>item.id===itemId);
@@ -194,15 +209,16 @@ function assignRequestTask(itemId) {
     ' · Предъявлено '+fmt(item.quantity)+' шт.</p>'+
     operationRisk(fields)+
     entrySection('Исполнитель и условия контроля','control',
-      employeeSelect('Назначить контролёра','assignee',person=>person.role==='inspector')+
+      requestAssigneeSelect()+
       textField('Срок','due',{type:'date',required:true,value:request.due})+
       textField('Проверить, шт.','check_quantity',{type:'number',required:true,min:1,max:item.quantity,value:item.quantity})+
       textField(taskFields.control_no,'control_no',{value:fields.control_no,readOnly:Boolean(fields.control_no),limit:4000})+
       textField(taskFields.standard,'standard',{value:fields.standard,readOnly:Boolean(fields.standard),limit:4000})+
       textField(taskFields.instructions,'instructions',{type:'textarea',value:fields.instructions,limit:4000}))+'</div>',
     async form=>{
-      const values = Object.fromEntries(form);
-      await postJSON('workflow/task',{...values,item:itemId,assignee:Number(values.assignee),
+      const {assignee,...values} = Object.fromEntries(form);
+      const recipient = assignee.startsWith('staff:') ? {directory_assignee:Number(assignee.slice(6))} : {assignee:Number(assignee)};
+      await postJSON('workflow/task',{...values,...recipient,item:itemId,
         check_quantity:Number(values.check_quantity)});
     },{submitLabel:'Назначить задание'});
 }

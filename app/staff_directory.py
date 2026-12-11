@@ -39,7 +39,7 @@ def catalog(connection):
     groups = {key: {'key':key,'label':label,'people':[]} for key,label in DIRECTORIES.items()}
     accounts = {}
     account_people = []
-    for name,role in connection.execute('SELECT name,role FROM employees ORDER BY name,id'):
+    for name,role in connection.execute("SELECT name,role FROM employees WHERE secret<>'' ORDER BY name,id"):
         role_label = ROLES[role]
         accounts.setdefault(' '.join(name.split()).casefold(), set()).add(role_label)
         account_people.append(dict(name=name,position='',department='',roles=[role_label]))
@@ -76,6 +76,10 @@ def save(connection, payload):
             ''', (name,name.casefold(),position,department,directory,id_)).rowcount
             if not changed:
                 raise WorkflowError('Запись справочника не найдена',404)
+            connection.execute('''
+                UPDATE employees SET name=? WHERE secret='' AND id=(
+                    SELECT employee_id FROM directory_task_assignees WHERE directory_id=?)
+            ''', (name,id_))
     except sqlite3.IntegrityError as error:
         raise WorkflowError('Это ФИО уже есть в выбранном справочнике',409) from error
     return name
