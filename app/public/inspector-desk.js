@@ -18,9 +18,10 @@ function inspectorDateTime(value,short=false) {
   return '<time datetime="'+escape(iso)+'">'+escape(display)+'</time>';
 }
 
-function inspectorDueDate(due) {
-  return due ? '<time class="inspector-queue-date" datetime="'+escape(due)+'">'+day(due)+'</time>' :
-    '<span class="inspector-queue-date">Без срока</span>';
+function inspectorDueBadge(due) {
+  const [label,tone] = deadlineTypes[queueDeadline(due)];
+  const date = due ? ' · <time datetime="'+escape(due)+'">'+day(due)+'</time>' : '';
+  return '<span class="queue-deadline '+tone+'">'+label+date+'</span>';
 }
 
 function inspectorLatestCard(task,tasks,today) {
@@ -48,7 +49,7 @@ function inspectorTaskCard(task) {
   if (personal && batch[1]) facts.push(batch);
   const status = (personal ? '<span class="inspector-started"><span class="queue-deadline mint">В работе</span> С '+
     inspectorDateTime(task.started_at,true)+'</span>' : '')+
-    '<span>'+(task.due?'Срок · ':'')+inspectorDueDate(task.due)+'</span>';
+    inspectorDueBadge(task.due);
   const taskLabel = personal ? '<a class="queue-kind lilac" href="#workflow/'+task.id+'">Задание ОТК № '+task.id+'</a>' :
     '<span class="queue-kind lilac">Задание ОТК № '+task.id+' · '+escape(task.assignee_name)+'</span>';
   const claim = '<div class="inspector-task-head">'+(personal?'':taskLabel)+status+'</div>';
@@ -96,7 +97,7 @@ function inspectorQueue(inspections,task) {
     return '<button class="inspector-queue-row" type="button" data-inspector-task="'+item.id+'" aria-pressed="'+
       (item===task)+'"><span class="badge blue">ОК</span><span><strong>'+escape(item.fields.product)+'</strong><small>'+
       escape(description)+'</small></span><span class="inspector-queue-qty"><b>'+fmt(item.check_quantity)+' шт.</b>'+
-      inspectorDueDate(due)+'</span></button>';
+      inspectorDueBadge(due)+'</span></button>';
   });
   return reportCard((canControl('head')?'Задания ОТК':'Мои задания ОТК')+' · '+fmt(selected.length),'Выберите задание для проверки',
     items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'),tabs);
@@ -108,7 +109,8 @@ function inspectorWaitingQueue(inspections,current) {
     const description = ['№ '+task.id,controlOperation(task.fields),fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
     return '<li class="inspector-waiting-row"><span class="inspector-position">'+(index+1)+'</span><span class="inspector-waiting-info">'+
       '<strong>'+escape(task.fields.product)+'</strong><small>'+escape(description.filter(Boolean).join(' · '))+'</small></span>'+
-      inspectorDueDate(due)+
+      '<span class="inspector-created"><small>Создано</small>'+inspectorDateTime(task.created)+'</span>'+
+      inspectorDueBadge(due)+
       '<a class="button secondary" href="#workflow/'+task.id+'" aria-label="Открыть задание № '+task.id+'">Открыть</a></li>';
   });
   return reportCard('Очередь заданий ОТК <span class="inspector-queue-count">'+fmt(waiting.length)+'</span>','',
