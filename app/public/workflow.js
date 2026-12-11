@@ -280,7 +280,8 @@ function taskDetail(task, view='task') {
   const canPrintLabel = canPrintDepartmentLabels() || (actor?.role==='inspector' && task.inspector_id===actor.id);
   const inspectionAction = ownsTask && actor.role==='inspector' && !task.started_at
     ? controlButton('start','Начать контроль',task.id,true)
-    : controlButton('card','Оформить карту',task.id,true);
+    : controlButton('card','Оформить карту',task.id,true)+
+      (ownsTask && actor.role==='inspector' ? controlButton('return-to-queue','Вернуть в очередь',task.id) : '');
   const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl('head') ? inspectionAction : '';

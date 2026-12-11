@@ -623,8 +623,8 @@ def seed_example_tasks():
                measurements=[dict(operation_no='25',parameter='Ra не более 0,4',tool='Профилометр',
                                   first='№ 1',first_value='0,64' if np else '0,32')]))
 
-    task('Пример · Задание на контроль','УЧ-01',overdue)
-    current_task = task('Пример · Контроль на сегодня','УЧ-06',today.isoformat())
+    late_task = task('Фланец приварной DN200','УЧ-01',overdue)
+    current_task = task('Корпус дискового затвора DN400','УЧ-06',today.isoformat())
     card(task('Пример · Изделие соответствует','УЧ-02'),0)
     card(task('Пример · Требуется акт ОК','УЧ-03'),2)
     open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
@@ -663,8 +663,16 @@ def seed_example_tasks():
             history = key
     if samples:
         example_request(samples)
+    first_queued = task('Крышка DN400 с наплавкой','УЧ-08')
+    newest_task = task('Переход приварной DN250','УЧ-09',today.isoformat())
     action('inspector','start',current_task,{})
     with database() as connection:
+        earlier = (today - dt.timedelta(days=2)).isoformat()
+        connection.executemany('UPDATE control_tasks SET created_at=? WHERE id=?',[
+            (earlier+' 11:35:00',first_queued),
+            (earlier+' 12:07:00',late_task),
+            (earlier+' 12:19:00',newest_task),
+        ])
         connection.executemany('INSERT INTO stages(data) VALUES (?)', [
             (encode([number, 'Учебный акт ОК', today.isoformat()+'T09:00', today.isoformat()+'T10:00',
                      '', 'Учебный пример', 'На согласование', 'На согласовании', roles['engineer'][1], 0, 60, 0]),),
