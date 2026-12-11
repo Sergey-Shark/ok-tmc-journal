@@ -103,14 +103,16 @@ const actLink = task=>task.act ? controlLink('controlActs/'+task.id,task.act.num
 const controlOperation = fields=>[fields.operation_no,fields.operation].filter(Boolean).join(' · ') || '—';
 
 function requestNext(item) {
+  if (controlData.user?.role==='engineer' && item.state==='accepted' && item.unassigned_count>0) return 'Назначить контролёра';
   return {
-    draft:'Подать заявку',submitted:'Рассмотреть в ОТК',returned:'Уточнить заявку',
-    assigning:'Назначить контролёра',in_progress:'Ожидать результата задания',
+    draft:'Подать заявку',submitted:isMaster()?'Дождаться рассмотрения ОТК':'Рассмотреть в ОТК',returned:'Уточнить заявку',
+    assigning:isMaster()?'Дождаться назначения задания':'Назначить контролёра',in_progress:'Ожидать результата задания',
     awaiting_decision:'Отследить решение по акту',closed:'Готово'
   }[item.stage];
 }
 
 function controlRequestRegistry(requests) {
+  const master = isMaster();
   const tasksByRequest = groupBy(controlData.tasks,task=>task.request_id);
   const records = requests.map(item=>{
     const tasks = tasksByRequest.get(item.id) || [];
@@ -126,18 +128,21 @@ function controlRequestRegistry(requests) {
       area:areas,stage,date,next,search:[item.id,product,areas,item.author,...item.items.map(position=>position.fields.lot)].join(' '),
       cells:[requestLink(item.id)+controlSub(day(date)),escape(areas),escape(product),
         '<div class="control-route">'+route.map(([title,value])=>'<span>'+title+'<b>'+value+'</b></span>').join('')+'</div>',
-        escape(next),escape(item.author),day(item.due),requestBadge(item.stage)]
+        escape(next),...(master?[]:[escape(item.author)]),day(item.due),requestBadge(item.stage)]
     };
   });
   const defects = requests.filter(item=>(tasksByRequest.get(item.id) || []).some(task=>task.card?.np));
   return controlRegistry('requests',[
+    ...(master ? ['<div class="master-create-request">'+
+      requestButton('new',icon('plus')+'<span>Создать заявку</span>','',true)+'</div>'] : []),
     controlSummary('Сейчас в работе',controlCounts(records.filter(record=>record.next!=='Готово'),record=>record.stage,'stage')),
     controlSummary('Заявки с несоответствием',[[fmt(defects.length)+' из '+fmt(requests.length)+' заявок',defects.length]]),
     controlSummary('Участки',controlCounts(records,record=>record.area,'area')),
     controlSummary('Заявки по дням',controlDaily(records,record=>record.date))
   ],[registryColumn('Заявка','date',day),registryColumn('Участок','area'),registryColumn('Продукция'),registryColumn('Маршрут'),
-    registryColumn('Следующий шаг','next'),registryColumn('Постановщик'),registryColumn('Срок'),registryColumn('Статус','stage')],
-    records,canControl('planner') ? requestButton('new','Создать заявку','',true) : '');
+    registryColumn('Следующий шаг','next'),...(master?[]:[registryColumn('Постановщик')]),registryColumn('Срок'),registryColumn('Статус','stage')],
+    records,master ? '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' :
+      canControl('planner') ? requestButton('new','Создать заявку','',true) : '');
 }
 
 function controlTaskRegistry(tasks) {
@@ -175,14 +180,18 @@ function controlRegistryTask(view) {
 }
 
 function controlRelated(task,back) {
-  return '<div class="report-switch">'+controlLink(back,'← К реестру')+taskLink(task.id)+requestLink(task.request_id)+
+  return '<div class="report-switch">'+controlLink(back,'← К реестру')+(isMaster()?'':taskLink(task.id))+requestLink(task.request_id)+
     (back==='controlActs'?resultLink(task.id):task.act?actLink(task):'')+'</div>';
 }
 
 function controlResultsReport() {
   if (!data.shared || !controlData.user) return empty('Результаты контроля доступны в общей базе');
+  const master = isMaster();
   const selected = controlRegistryTask('result');
-  if (selected) return controlRelated(selected,'controlResults')+taskDetail(selected,'result')+taskDetail(selected,'act');
+  if (selected) return controlRelated(selected,'controlResults')+taskDetail(selected,'result')+
+    (master?'':taskDetail(selected,'act'));
+  if (master && location.hash.includes('/')) return reportCard('Результат недоступен','',
+    empty('Карта не найдена среди результатов по вашим заявкам'),controlLink('controlResults','← К реестру'));
   const records = controlData.tasks.map(task=>{
     const {card,fields,act} = task;
     const date = card?.date || '';
@@ -194,7 +203,7 @@ function controlResultsReport() {
     return {date,operation,status,owner,actState,code,search:[task.id,fields.product,fields.lot,task.request_id,owner].join(' '),
       cells:[date?day(date):'—',escape(operation),escape(fields.product)+controlSub(fields.lot),
         (card ? resultLink(task.id) : taskLink(task.id))+controlProgress(task),outcome(status),
-        taskLink(task.id)+' '+requestLink(task.request_id),escape(owner),
+        (master?'':taskLink(task.id)+' ')+requestLink(task.request_id),escape(owner),
         act ? actLink(task)+controlSub(actState) : escape(actState || '—')]
     };
   }).sort((a,b)=>b.date.localeCompare(a.date));
@@ -209,7 +218,7 @@ function controlResultsReport() {
     controlSummary('Частые несоответствия',controlCounts(codes,code=>code).map(([code,n])=>[[code,data['Код дефекта НП']?.[code]].filter(Boolean).join(' · '),n])),
     controlSummary('Результаты по дням',controlDaily(records,record=>record.date))
   ],[registryColumn('Дата контроля','date',day),registryColumn('Операция','operation'),registryColumn('Изделие · партия'),
-    registryColumn('Карта и результаты'),registryColumn('Итог позиции','status'),registryColumn('Задание · заявка'),
+    registryColumn('Карта и результаты'),registryColumn('Итог позиции','status'),registryColumn(master?'Заявка':'Задание · заявка'),
     registryColumn('Контролёр','owner'),registryColumn('Акт ОК','actState')],records);
 }
 
@@ -234,6 +243,7 @@ function controlActStage(task) {
 function controlActsReport() {
   if (!data.shared || !controlData.user) return empty('Акты ОК доступны в общей базе');
   const selected = controlRegistryTask('act');
+  const master = isMaster();
   if (selected) return controlRelated(selected,'controlActs')+
     reportCard('Несоответствующая продукция',escape(selected.fields.product),
       '<div class="card-result"><span>Операция <b>'+escape(controlOperation(selected.fields))+'</b></span>'+
@@ -262,9 +272,9 @@ function controlActsReport() {
     controlSummary('Акты в работе',controlCounts(records.filter(record=>record.open),record=>record.stage,'stage')),
     controlSummary('Решения по актам',controlCounts(records,record=>record.decision,'decision')),
     controlSummary('Сроки мер',[['Просроченные меры',records.filter(record=>record.late==='Да').length,['late','Да']]]),
-    controlSummary('Ждут вас',[['Акты с вашим действием',records.filter(record=>record.mine==='Да').length,['mine','Да']]])
+    ...(master?[]:[controlSummary('Ждут вас',[['Акты с вашим действием',records.filter(record=>record.mine==='Да').length,['mine','Да']]])])
   ],[registryColumn('Акт'),registryColumn('Вид'),registryColumn('Маршрут · этап','stage'),registryColumn('Участок · заявка','area'),
     registryColumn('Продукция'),registryColumn('НП, шт.'),registryColumn('Решение','decision'),
-    registryColumn('На этапе с · просрочка мер','late'),registryColumn('Сейчас у','owner'),registryColumn('Ждёт вас','mine')],
-    records.map(record=>({...record,cells:[...record.cells,record.mine]})));
+    registryColumn('На этапе с · просрочка мер','late'),registryColumn('Сейчас у','owner'),...(master?[]:[registryColumn('Ждёт вас','mine')])],
+    master ? records : records.map(record=>({...record,cells:[...record.cells,record.mine]})));
 }

@@ -18,11 +18,14 @@ from pathlib import Path
 import openpyxl
 
 import workflow
+import staff_directory
 from browser_print import printable_pages
 from print_forms import PrintError, render_pdf
 from print_labels import render_labels
 
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
+PRODUCTION_COLUMNS = {'area':17, 'operation':12, 'operation_no':13}
+RISK_COLUMNS = {1, 2, 4, 12, 13, 19, 20, 45, *range(21, 43)}
 
 ROOT = Path(__file__).resolve().parent
 VERSION_FILE = ROOT.parent / 'version.json'
@@ -169,12 +172,48 @@ def import_file(source, actor=None):
     return {'records': added[0], 'stages': added[1]}
 
 
-def load():
+def production_operation_numbers(value):
+    return [workflow.format_operation_number(part) for part in re.split(r'[,;/\s]+', str(value))
+            if re.fullmatch(r'[0-9]+', part)]
+
+
+def production_catalog(connection, records, additions):
+    values = {key: set() for key in PRODUCTION_COLUMNS}
+    for key, index in PRODUCTION_COLUMNS.items():
+        values[key].update(row[index] for _, *row in records if index < len(row))
+        values[key].update(additions.get(key, ()))
+    for (payload,) in connection.execute('SELECT data FROM control_request_items UNION ALL SELECT data FROM control_tasks'):
+        fields = json.loads(payload)
+        for key in values:
+            values[key].add(fields.get(key, ''))
+    numbers = {part for value in values.pop('operation_no') for part in production_operation_numbers(value)}
+    return {**{key: sorted({str(clean(value)) for value in options if clean(value) != ''})
+               for key, options in values.items()},
+            'operation_no': sorted(numbers, key=lambda value: (len(value), value))}
+
+
+def load(*, master=False, include_catalog=False):
     with database() as connection:
         payload = {k: json.loads(v) for k, v in connection.execute('SELECT key,value FROM meta')}
-        payload['production_remarks'] = payload.get('production_remarks', []) + workflow.native_remarks(connection)
+        additions = payload.pop('production_catalog_additions', {})
+        payload.pop('vk_staff_directory_seeded', None)
+        if not master:
+            payload['production_remarks'] = payload.get('production_remarks', []) + workflow.native_remarks(connection)
         for table in ('records', 'stages'):
+            if master and table == 'stages':
+                continue
             payload[table] = [[i, *json.loads(v)] for i, v in connection.execute(f'SELECT id,data FROM {table} ORDER BY id')]
+        if include_catalog:
+            catalog = production_catalog(connection, payload['records'], additions)
+            if not master:
+                payload['staff_directory'] = staff_directory.catalog(connection)
+    if master:
+        # Risk history needs only these journal fields. Hide full records and register metadata.
+        history = [[index, *(value if col in RISK_COLUMNS else '' for col, value in enumerate(row))]
+                   for index, (_, *row) in enumerate(payload['records'], 1)]
+        payload = {'headers': payload['headers'], 'records': history, **{key: payload.get(key, {}) for key in DICTIONARIES}}
+    if include_catalog:
+        payload['production_catalog'] = catalog
     return payload
 
 
@@ -247,7 +286,8 @@ class Handler(BaseHTTPRequestHandler):
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
                   '/control-registers.js': ('control-registers.js','text/javascript'),
                   '/head-desk.js': ('head-desk.js','text/javascript'),
-                  '/inspector-desk.js': ('inspector-desk.js','text/javascript')}
+                  '/inspector-desk.js': ('inspector-desk.js','text/javascript'),
+                  '/engineer-desk.js': ('engineer-desk.js','text/javascript')}
         shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
         if self.path == '/api/session':
             self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
@@ -255,14 +295,20 @@ class Handler(BaseHTTPRequestHandler):
         if shared and not user:
             self.json({'error':'Войдите под своей учётной записью'},401)
             return
+        master = bool(user and user[2]=='planner')
+        if master and self.path.startswith('/api/') and self.path not in ('/api/data', '/api/workflow'):
+            self.json({'error':'Раздел недоступен мастеру'},403)
+            return
         if self.path == '/api/data':
-            self.json({**load(), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+            self.json({**load(master=master, include_catalog=True), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
                 with database() as connection:
                     data = workflow.list_tasks(connection,user)
                     if self.path == '/api/workflow':
+                        if master:
+                            data = workflow.master_workspace(data)
                         self.json(data)
                         return
                     match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.(xlsx|pdf|print)',self.path)
@@ -334,6 +380,9 @@ class Handler(BaseHTTPRequestHandler):
             shared, user = self.identity()
             if shared and not user:
                 raise workflow.WorkflowError('Войдите под своей учётной записью',401)
+            if user and user[2]=='planner' and not (self.command=='POST' and re.fullmatch(
+                    r'/api/workflow/request/(?:\d+/)?(?:save|submit)', self.path)):
+                raise workflow.WorkflowError('Мастер может оформлять только свои заявки',403)
             actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
             if self.command == 'POST' and self.path in ('/api/workflow/labels.pdf', '/api/workflow/labels.print', '/api/workflow/labels/printed'):
                 payload = json.loads(raw)
@@ -374,6 +423,48 @@ class Handler(BaseHTTPRequestHandler):
                 if shared:
                     raise workflow.WorkflowError('В общей базе сотрудники оформляют документы в программе',403)
                 self.json(import_file(io.BytesIO(raw), actor))
+                return
+            if self.path == '/api/staff-directory' and self.command == 'POST':
+                if shared:
+                    workflow.authorize(user, ('engineer','head'))
+                payload = json.loads(raw)
+                if not isinstance(payload,dict) or any(not isinstance(payload.get(key,''),str)
+                                                       for key in ('directory','name','position','department')):
+                    raise ValueError('Неверные данные справочника ФИО')
+                with database() as connection:
+                    connection.execute('BEGIN IMMEDIATE')
+                    name = staff_directory.save(connection, payload)
+                    log_action(connection, actor, 'Изменение справочника ФИО', name)
+                self.json({'ok': True})
+                return
+            if self.path == '/api/production-catalog' and self.command == 'POST':
+                if shared:
+                    workflow.authorize(user, ('engineer','head'))
+                group, value = json.loads(raw)
+                if group not in PRODUCTION_COLUMNS or not isinstance(value, str):
+                    raise ValueError('Укажите справочник и значение')
+                value = clean(value)
+                if not value or len(value) > 4000:
+                    raise ValueError('Введите значение длиной до 4000 символов')
+                if group == 'operation_no':
+                    if not re.fullmatch(r'[0-9]+', value):
+                        raise ValueError('Введите один номер операции, например 020')
+                    value = workflow.format_operation_number(value)
+                with database() as connection:
+                    connection.execute('BEGIN IMMEDIATE')
+                    stored = connection.execute("SELECT value FROM meta WHERE key='production_catalog_additions'").fetchone()
+                    additions = json.loads(stored[0]) if stored else {}
+                    previous = additions.get(group, [])
+                    entries = list(previous)
+                    if group == 'operation_no':
+                        entries = list(dict.fromkeys(part for old in previous for part in production_operation_numbers(old)))
+                    if value not in entries:
+                        entries.append(value)
+                        log_action(connection, actor, 'Дополнение производственного справочника', value)
+                    if entries != previous:
+                        additions[group] = entries
+                        connection.execute("INSERT OR REPLACE INTO meta VALUES ('production_catalog_additions',?)", (encode(additions),))
+                self.json({'ok': True})
                 return
             if self.path == '/api/dictionary' and self.command == 'POST':
                 if shared: workflow.authorize(user,('engineer','head'))
@@ -450,6 +541,7 @@ def initialize(source_path=None):
             CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
         ''')
         connection.executescript(workflow.SCHEMA)
+        staff_directory.initialize(connection)
         initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
     if not initialized:
         if source_path:
@@ -518,10 +610,10 @@ def seed_example_tasks():
 
     def task(product, mtp, deadline=due):
         position = dict(product=product,mtp=mtp,quantity=10,area='Учебный участок',
-                        operation='Токарная обработка',operation_no='25')
+                        operation='Токарная обработка',operation_no='25',control_no='30',standard='Учебная карта контроля')
         [item] = example_request([position],deadline,accept=True)
         return action('engineer','task',None,dict(item=item,assignee=roles['inspector'][0],
-                      due=deadline,check_quantity=5,control_no='30',
+                      due=deadline,check_quantity=5,
                       instructions='Проверить размер и шероховатость'))['id']
 
     def card(task_id, np):
@@ -559,8 +651,13 @@ def seed_example_tasks():
         row = json.loads(raw)
         key = (row[2],row[4],row[12],row[13])
         if row[2] and row[12] and any(row[32:43]) and key != history:
-            samples.append(dict(product=str(row[2]),designation=str(row[4]),operation=str(row[12]),
-                                operation_no=str(row[13]),area=str(row[17]),quantity=10))
+            operation_no = next(iter(production_operation_numbers(row[13])), '')
+            control_no = next(iter(workflow.control_operation_numbers(str(clean(row[14])))), '015')
+            designation = str(row[4]).strip()
+            samples.append(dict(product=str(row[2]),designation=designation,operation=str(row[12]),
+                                operation_no=operation_no,control_no=control_no,
+                                standard=f'Учебный пример · КД {designation}' if designation else 'Учебная карта контроля',
+                                area=str(row[17]),quantity=10))
             if len(samples)==2:
                 break
             history = key
@@ -610,6 +707,7 @@ if __name__ == '__main__':
         initialize()
         try:
             with database() as connection:
+                connection.execute('BEGIN IMMEDIATE')
                 workflow.create_user(connection,args.add_user.lower(),args.name,args.role,password)
         except (workflow.WorkflowError,sqlite3.IntegrityError) as error:
             raise SystemExit(str(error)) from error

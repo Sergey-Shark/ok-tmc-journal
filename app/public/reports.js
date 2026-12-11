@@ -13,6 +13,7 @@ let reportChoice = '';
 let auditLog = [];
 let codeGroup = 0;
 let codeSearch = '';
+let staffGroup = 'otk';
 
 function groupBy(items, key) {
   const groups = new Map();
@@ -319,18 +320,62 @@ function deskReport(items) {
 }
 
 function toolsReport() {
-  const groups = codeGroups.map((label,i)=>[i,label]);
+  const groups = [...codeGroups,...productionCatalogs.map(([,label])=>label)].map((label,i)=>[i,label]);
+  groups.push(['staff','ФИО сотрудников']);
   const source = codeGroups[codeGroup];
   const entries = Object.entries(data[source] || {}).filter(([code,label])=>normalize(code+' '+label).includes(normalize(codeSearch)))
     .sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true}));
-  return reportOptions(groups,codeGroup) + reportCard('Справочники кодов','Описания используются в формах и отчётах',
+  const catalog = productionCatalogs[codeGroup-codeGroups.length];
+  const body = codeGroup==='staff' ? staffDirectoryReport() : catalog ? productionCatalogReport(catalog) :
+    reportCard('Справочники кодов','Описания используются в формах и отчётах',
     '<input id="code-search" type="search" aria-label="Поиск кода" placeholder="Код или описание" value="' + escape(codeSearch) + '">' +
     reportTable(['Код','Описание','Действие'],entries.map(([code,label])=>[escape(code),escape(label),
       '<button class="text-button" data-dict="' + escape(code) + '">Изменить</button>'])),
-    '<button class="button secondary" data-dict="new">' + icon('plus') + 'Добавить код</button>') +
+    '<button class="button secondary" data-dict="new">' + icon('plus') + 'Добавить код</button>');
+  return reportOptions(groups,codeGroup) + body +
     reportCard('Журнал изменений','Последние 200 действий в базе; имя оператора указывается вручную',
       reportTable(['Дата и время (UTC)','Оператор','Действие','Объект'],auditLog.map(row=>row.map(escape))),
       '<a class="button secondary" href="/api/backup">' + icon('download') + 'Резервная копия SQLite</a>');
+}
+
+function staffNames(group) {
+  const people = (data.staff_directory || []).filter(directory=>!group || directory.key===group)
+    .flatMap(directory=>directory.people.map(person=>person.name));
+  return [...new Set(people)].sort((a,b)=>a.localeCompare(b,'ru'));
+}
+
+function nameDatalist(id,names) {
+  return '<datalist id="'+id+'">'+names.map(name=>'<option value="'+escape(name)+'">').join('')+'</datalist>';
+}
+
+function staffDirectoryReport() {
+  const groups = data.staff_directory || [];
+  const group = groups.find(item=>item.key===staffGroup);
+  if (!group) return empty('Справочники ФИО недоступны');
+  const editable = group.key!=='accounts' && (!data.shared || ['engineer','head','admin'].includes(data.user?.role));
+  const people = group.people.filter(person=>normalize([person.name,person.position,person.department].join(' '))
+    .includes(normalize(codeSearch))).sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  const controls = '<div class="staff-catalog-controls">'+
+    '<label>Справочник<select id="staff-directory-group">'+groups.map(item=>'<option value="'+item.key+'"'+
+      (item===group?' selected':'')+'>'+escape(item.label)+' · '+fmt(item.people.length)+'</option>').join('')+'</select></label>'+
+    '<label>Поиск<input id="code-search" type="search" placeholder="ФИО, должность или подразделение" value="'+
+      escape(codeSearch)+'"></label></div>';
+  const table = people.length ? reportTable(['ФИО','Должность','Подразделение','Роли в ОК',...(editable?['Действие']:[])],
+    people.map(person=>[escape(person.name),escape(person.position || '—'),escape(person.department || '—'),
+      escape(person.roles.join(', ') || '—'),...(editable?['<button type="button" class="text-button" data-dict="'+
+        person.id+'">Изменить</button>']:[])])) : empty('В этом списке нет записей по текущему поиску');
+  return reportCard(group.label,group.key==='accounts'?'Именные учётные записи программы':'Справочник входного контроля',controls+table,editable?
+    '<button type="button" class="button secondary" data-dict="new">'+icon('plus')+'Добавить сотрудника</button>':'');
+}
+
+function productionCatalogReport([key,label]) {
+  const entries = (data.production_catalog?.[key] || []).filter(value=>normalize(value).includes(normalize(codeSearch)))
+    .sort(catalogOrder);
+  return reportCard(label,'Значения для формы заявки на контроль',
+    '<input id="code-search" type="search" aria-label="Поиск значения" value="'+escape(codeSearch)+'">'+
+    reportTable([taskFields[key]],entries.map(value=>[escape(value)])),
+    !data.shared || ['engineer','head','admin'].includes(data.user?.role) ?
+      '<button class="button secondary" data-dict="new">'+icon('plus')+'Добавить значение</button>' : '');
 }
 
 function auxiliaryDialog(title, body, save, {submitLabel='Сохранить',secondarySubmit=''}={}) {
@@ -364,9 +409,10 @@ function editStage(key) {
     const type = i >= 9 ? 'number' : i===2 || i===3 ? 'datetime-local' : 'text';
     const value = type==='datetime-local' ? String(values[i] || '').replace(' ','T').slice(0,16) : values[i];
     return '<label>' + label + '<input name="' + i + '" type="' + type + '" value="' +
-      escape(value) + '"' + (i===0 ? ' required' : '') + (i>=9 ? ' min="0"' : '') + '></label>';
+      escape(value) + '"' + (i===0 ? ' required' : '') + (i>=9 ? ' min="0"' : '') +
+      (i===8 ? ' list="pdm-staff"' : '') + '></label>';
   }).join('');
-  auxiliaryDialog('Этап согласования PDM','<div class="form-grid">' + controls + '</div>',async fields=>{
+  auxiliaryDialog('Этап согласования PDM','<div class="form-grid">' + controls + '</div>'+nameDatalist('pdm-staff',staffNames()),async fields=>{
     const values = pdmFields.map((_,i)=>String(fields.get(i)).trim());
     if (values[2] && values[3] && values[3] < values[2]) throw Error('Завершение должно быть позже начала этапа');
     if (values[2] && values[3]) {
@@ -379,6 +425,23 @@ function editStage(key) {
 }
 
 function editDictionary(key) {
+  if (codeGroup==='staff') {
+    const group = data.staff_directory.find(item=>item.key===staffGroup);
+    if (!group || group.key==='accounts') return;
+    const person = group.people.find(item=>String(item.id)===key);
+    auxiliaryDialog(escape(group.label),'<div class="form-grid">'+
+      textField('ФИО','name',{value:person?.name,required:true,limit:160})+
+      textField('Должность','position',{value:person?.position,limit:300})+
+      textField('Подразделение','department',{value:person?.department,limit:300})+'</div>',
+      fields=>postJSON('staff-directory',{...Object.fromEntries(fields),directory:group.key,id:person?.id}));
+    return;
+  }
+  const catalog = productionCatalogs[codeGroup-codeGroups.length];
+  if (catalog) {
+    auxiliaryDialog(catalog[1],textField(taskFields[catalog[0]],'value',{required:true,limit:4000}),
+      fields=>postJSON('production-catalog',[catalog[0],fields.get('value')]));
+    return;
+  }
   const name = codeGroups[codeGroup];
   const code = key==='new' ? '' : key;
   auxiliaryDialog(name,'<div class="form-grid"><label>Код<input required name="code" value="' + escape(code) + '"' +

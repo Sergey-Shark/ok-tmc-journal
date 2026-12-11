@@ -6,7 +6,21 @@ const requestStages = {
   in_progress:['Контроль в работе','blue'],
   awaiting_decision:['Контроль выполнен, ожидается решение по акту','amber'], closed:['Заявка закрыта','green']
 };
-const requestPrimaryFields = ['product','designation','lot','serial','area','operation','operation_no','mtp'];
+const requestPrimaryFields = ['product','designation','lot','serial','area','operation','operation_no','mtp','control_no','standard'];
+const productionCatalogs = [['area','Участки'],['operation','Производственные операции'],
+  ['operation_no','Номера производственных операций']];
+const catalogOrder = (a,b)=>a.localeCompare(b,'ru',{numeric:true}) || a.localeCompare(b,'ru');
+const formatOperationNumber = number=>number.replace(/^0+(?=[0-9])/,'').padStart(3,'0');
+const operationNumbers = value=>String(value ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+$/.test(part)).map(formatOperationNumber);
+
+function controlOperationField(name,saved,readOnly=false) {
+  const numbers = [...new Set(String(saved ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+(?:\.[0-9]+)*$/.test(part))
+    .map(part=>part.replace(/^[0-9]+/,formatOperationNumber)))];
+  if (numbers.length>1) return '<label>'+taskFields.control_no+'<select name="'+name+'" required>'+
+    '<option value="">Выберите один номер из заявки</option>'+numbers.map(number=>'<option>'+escape(number)+'</option>').join('')+
+    '</select></label>';
+  return textField(taskFields.control_no,name,{value:numbers[0] || '',readOnly:readOnly && numbers.length===1,limit:4000});
+}
 
 function requestBadge(stage) {
   const [label,tone] = requestStages[stage];
@@ -25,30 +39,38 @@ function requestReport() {
   const id = Number(location.hash.split('/')[1]);
   const selected = controlData.requests.find(request=>request.id===id);
   if (selected) return requestDetail(selected);
-  return controlRequestRegistry(controlData.requests);
+  return isMaster() ? masterDesk() : controlRequestRegistry(controlData.requests);
+}
+
+function masterDesk() {
+  const requests = [...controlData.requests].sort((a,b)=>
+    Number(b.stage==='returned') - Number(a.stage==='returned') || b.id-a.id);
+  return '<h2>Мои заявки</h2>'+controlRequestRegistry(requests);
 }
 
 function requestDetail(request) {
   const {id,owner,author,due,stage,state,note,review_note,items} = request;
+  const master = isMaster();
   const manager = canControl('engineer','head');
   const editable = (owner===controlData.user.id || canControl()) && ['draft','returned'].includes(state);
   const canAssign = manager && state==='accepted' && stage!=='closed';
   const actions = (editable ? requestButton('edit','Открыть форму заявки',id,true) : '') +
     (manager && state==='submitted' ? requestButton('return','Вернуть на уточнение',id) +
       requestButton('accept','Принять в ОТК',id,true) : '');
-  const related = groupBy(controlData.tasks.filter(task=>task.request_id===id),task=>task.item_id);
   const since = request.created.slice(0,10);
   const relatedTasks = controlData.tasks.filter(task=>task.request_id===id);
+  const related = groupBy(relatedTasks,task=>task.item_id);
   const openActs = relatedTasks.filter(task=>task.act && task.act.status!=='approved').length;
-  const needsAct = relatedTasks.filter(task=>task.card?.np && !task.act).length;
+  const needsAct = request.needs_act_count;
   const approvedActs = relatedTasks.filter(task=>task.act?.status==='approved').length;
   const areas = [...new Set(items.map(item=>item.fields.area).filter(Boolean))].join(' · ');
   const positionLinks = items.map((item,index)=>[
     '<a class="text-button" href="#request-risk-'+item.id+'" data-request-risk-link="'+item.id+'">'+escape((index+1)+'. '+item.fields.product)+'</a>',
     escape(item.fields.designation || '—'),escape(item.fields.lot || item.fields.serial || '—'),
-    escape(controlOperation(item.fields)),fmt(item.quantity)+' шт.',
-    (related.get(item.id) || []).map(task=>taskLink(task.id)).join(' ') || '—',
-    canAssign ? requestButton('assign','Создать задание',item.id,true) : '—'
+    escape(controlOperation(item.fields)),escape(item.fields.control_no || '—'),escape(item.fields.standard || '—'),fmt(item.quantity)+' шт.',
+    ...(master ? [(related.get(item.id) || []).map(task=>resultLink(task.id)).join(' ') || '—'] : [
+      (related.get(item.id) || []).map(task=>taskLink(task.id)).join(' ') || '—',
+      canAssign ? requestButton('assign','Создать задание',item.id,true) : '—'])
   ]);
   const risks = items.map((item,index)=>{
     const fields = item.fields;
@@ -60,7 +82,8 @@ function requestDetail(request) {
         '<details class="request-risk-all"><summary>Все операции по номенклатуре</summary>'+
         operationRisk(productOnly,null,{until:since,history:true})+'</details>' : '')+'</details>';
   }).join('');
-  return '<div class="report-switch"><a class="button secondary" href="#requests">← Все заявки</a></div>'+
+  return '<div class="report-switch"><a class="button secondary" href="'+
+    (master?'#desk">← Мои заявки':'#requests">← Все заявки')+'</a></div>'+
     reportCard('Заявка № '+id,day(since),'<div class="request-overview">'+
       '<div><h3>'+escape(areas || 'Производственный участок')+'</h3>'+requestBadge(stage)+
         '<small class="control-sub">Следующий шаг</small><b>'+escape(requestNext(request))+'</b></div>'+
@@ -75,11 +98,15 @@ function requestDetail(request) {
       ['Карты контроля',fmt(request.card_count)+' из '+fmt(request.task_count)],
       ['Акты ОК',fmt(openActs)+' в работе · '+fmt(approvedActs)+' утверждено'+(needsAct?' · требуется '+fmt(needsAct):'')]
     ].map(([label,value])=>'<span>'+label+'<b>'+value+'</b></span>').join('')+'</div>'+
-    reportCard('Позиции на проверку','',reportTable(['Продукция','Обозначение','Партия','Операция','Предъявлено','Задания','Назначение'],positionLinks))+
-    reportCard('Задания по заявке','',reportTable(['Задание','Контролёр','Срок','Этап','Карта','Акт ОК'],relatedTasks.map(task=>[
+    reportCard('Позиции на проверку','',reportTable(['Продукция','Обозначение','Партия','Производственная операция',
+      taskFields.control_no,taskFields.standard,'Предъявлено',
+      ...(master?['Результаты контроля']:['Задания','Назначение'])],positionLinks))+
+    (master ? reportCard('Акты по заявке','',reportTable(['Акт','Дата','Продукция','Этап'],relatedTasks.filter(task=>task.act).map(task=>[
+      actLink(task),day(task.act.issued),escape(task.fields.product),escape(controlActStage(task).label)
+    ]))) : reportCard('Задания по заявке','',reportTable(['Задание','Контролёр','Срок','Этап','Карта','Акт ОК'],relatedTasks.map(task=>[
       taskLink(task.id),escape(task.assignee_name),day(task.due),outcome(controlStatus(task)),
       task.card ? resultLink(task.id) : '—',actLink(task)
-    ])));
+    ]))));
 }
 
 document.querySelector('#main').addEventListener('click',event=>{
@@ -94,8 +121,20 @@ document.querySelector('#main').addEventListener('click',event=>{
 });
 
 function requestPosition(index,item) {
-  const field = key=>textField(taskFields[key],key+'-'+index,
-    {required:key==='product',value:item?.fields[key] || '',limit:4000,type:key==='instructions'?'textarea':'text'});
+  const field = key=>{
+    const saved = item?.fields[key] || '';
+    const savedNumbers = key==='operation_no' ? [...new Set(operationNumbers(saved))] : [];
+    const value = key==='operation_no' ? (savedNumbers.length===1 ? savedNumbers[0] : '') : saved;
+    const name = key+'-'+index;
+    if (key==='control_no') return controlOperationField(name,saved);
+    if (!productionCatalogs.some(([group])=>group===key)) return textField(taskFields[key],name,
+      {required:key==='product',value,limit:4000,type:key==='instructions'?'textarea':'text'});
+    const values = [...new Set([...(data.production_catalog?.[key] || []),...savedNumbers,value])].filter(Boolean).sort(catalogOrder);
+    const separate = savedNumbers.length>1;
+    return '<label>'+taskFields[key]+'<select name="'+name+'"'+(separate?' required':'')+'><option value="">'+
+      (separate?'Выберите один номер из '+escape(savedNumbers.join(', ')):values.length?'Выберите значение':'Справочник пока пуст')+'</option>'+values.map(option=>
+      '<option value="'+escape(option)+'"'+(option===value?' selected':'')+'>'+escape(option)+'</option>').join('')+'</select></label>';
+  };
   return '<fieldset class="measurement-line entry-section" data-request-position="'+index+'"><legend>Позиция</legend>'+
     '<div class="form-grid">'+requestPrimaryFields.map(field).join('')+
     textField('Количество предъявлено, шт.','quantity-'+index,{type:'number',required:true,min:1,value:item?.quantity || ''})+
@@ -155,6 +194,21 @@ function openRequestForm(request) {
   updateButtons();
 }
 
+function requestAssigneeSelect() {
+  const inspectors = controlData.employees.filter(person=>person.role==='inspector');
+  const nameKey = name=>normalize(name).replace(/\s+/g,' ');
+  const existing = new Set(inspectors.map(person=>nameKey(person.name)));
+  const directory = (data.staff_directory || []).find(group=>group.key==='otk')?.people || [];
+  const staff = directory.filter(person=>!existing.has(nameKey(person.name)))
+    .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  return '<label>Назначить контролёра<select name="assignee" required><option value="">Выберите сотрудника</option>'+
+    (inspectors.length?'<optgroup label="Контролёры с учётной записью">'+inspectors.map(person=>
+      '<option value="'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
+    (staff.length?'<optgroup label="Справочник «Сотрудники ОТК»">'+staff.map(person=>
+      '<option value="staff:'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
+    '</select>'+(staff.length?'<small class="control-sub">Сотрудник увидит задания после создания учётной записи ОК.</small>':'')+'</label>';
+}
+
 function assignRequestTask(itemId) {
   const request = controlData.requests.find(request=>request.items.some(item=>item.id===itemId));
   const item = request?.items.find(item=>item.id===itemId);
@@ -165,15 +219,16 @@ function assignRequestTask(itemId) {
     ' · Предъявлено '+fmt(item.quantity)+' шт.</p>'+
     operationRisk(fields)+
     entrySection('Исполнитель и условия контроля','control',
-      employeeSelect('Назначить контролёра','assignee',person=>person.role==='inspector')+
+      requestAssigneeSelect()+
       textField('Срок','due',{type:'date',required:true,value:request.due})+
       textField('Проверить, шт.','check_quantity',{type:'number',required:true,min:1,max:item.quantity,value:item.quantity})+
-      textField(taskFields.control_no,'control_no',{value:fields.control_no})+
-      textField(taskFields.standard,'standard',{value:fields.standard})+
+      controlOperationField('control_no',fields.control_no,true)+
+      textField(taskFields.standard,'standard',{value:fields.standard,readOnly:Boolean(fields.standard),limit:4000})+
       textField(taskFields.instructions,'instructions',{type:'textarea',value:fields.instructions,limit:4000}))+'</div>',
     async form=>{
-      const values = Object.fromEntries(form);
-      await postJSON('workflow/task',{...values,item:itemId,assignee:Number(values.assignee),
+      const {assignee,...values} = Object.fromEntries(form);
+      const recipient = assignee.startsWith('staff:') ? {directory_assignee:Number(assignee.slice(6))} : {assignee:Number(assignee)};
+      await postJSON('workflow/task',{...values,...recipient,item:itemId,
         check_quantity:Number(values.check_quantity)});
     },{submitLabel:'Назначить задание'});
 }
@@ -197,30 +252,28 @@ async function handleRequest(action,id) {
   }
 }
 
-const normalizedOperationNumber = value=>normalize(value).replace(/^0+(?=\d+$)/,'');
-
 function operationProfile(fields) {
   return {
     designation:normalize(fields.designation),product:normalize(fields.product),operation:normalize(fields.operation),
-    opNo:normalizedOperationNumber(fields.operation_no)
+    opNos:operationNumbers(fields.operation_no)
   };
 }
 
-function matchesOperation({designation,product,operation,opNo},fields) {
+function matchesOperation({designation,product,operation,opNos},fields) {
   return (designation ? normalize(fields.designation)===designation : normalize(fields.product)===product) &&
     (!operation || normalize(fields.operation)===operation) &&
-    (!opNo || normalizedOperationNumber(fields.operation_no)===opNo);
+    (!opNos.length || operationNumbers(fields.operation_no).some(number=>opNos.includes(number)));
 }
 
 function operationRisk(fields,exclude=null,{until='',history=false}={}) {
   const profile = operationProfile(fields);
-  const {designation,product,operation,opNo} = profile;
-  if (!(product || designation) || (!history && !(operation || opNo))) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
+  const {designation,product,operation,opNos} = profile;
+  if (!(product || designation) || (!history && !operation && !opNos.length)) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
     '<p>Укажите деталь и производственную операцию для поиска в журнале.</p></section>';
   const matches = rows.filter(({id,values:v})=>id!==exclude &&
     (until ? v[1] && v[1]<until : !controlData.today || v[1]<=controlData.today) &&
     matchesOperation(profile,{designation:v[4],product:v[2],operation:v[12],operation_no:v[13]}));
-  const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNo && '№ операции'].filter(Boolean).join(' · ');
+  const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNos.length && '№ операции'].filter(Boolean).join(' · ');
   const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · журнал по '+day(controlData.today):'');
   let content = '<p>Предыдущих проверок с такими реквизитами в журнале нет.</p>';
   if (matches.length) {
@@ -245,13 +298,18 @@ function operationRisk(fields,exclude=null,{until='',history=false}={}) {
       '<p>В найденных записях несоответствий нет.</p>');
     if (history) {
       const latest = [...matches].sort(newestFirst).slice(0,20);
+      const documents = controlData.user?.role==='engineer' ? new Map(controlData.tasks.filter(task=>task.entry && task.card)
+        .map(task=>[task.entry,task])) : null;
       content += '<details class="request-risk-all"><summary>Предыдущие проверки · '+fmt(matches.length)+
         (matches.length>latest.length?' · показаны последние '+latest.length:'')+'</summary>'+
-        reportTable(['Дата','Партия','Операция','Проверено','НП','Коды','Что выявлено'],latest.map(row=>[
-          day(row.values[1]),escape(row.values[10] || row.values[5] || '—'),
-          escape([row.values[13],row.values[12]].filter(Boolean).join(' · ') || '—'),
-          fmt(number(row.values[19])),fmt(number(row.values[20])),escape(row.defects.join(', ') || '—'),escape(row.values[45] || '—')
-        ]))+'</details>';
+        reportTable(['Дата',...(isMaster()?[]:['Партия']),'Операция','Проверено','НП','Коды','Что выявлено',
+          ...(documents?['Документы ОТК']:[])],latest.map(row=>{
+          const task = documents?.get(row.id);
+          return [day(row.values[1]),...(isMaster()?[]:[escape(row.values[10] || row.values[5] || '—')]),
+            escape([row.values[13],row.values[12]].filter(Boolean).join(' · ') || '—'),
+            fmt(number(row.values[19])),fmt(number(row.values[20])),escape(row.defects.join(', ') || '—'),escape(row.values[45] || '—'),
+            ...(documents?[task ? resultLink(task.id)+(task.act?' '+actLink(task):'') : '—']:[])];
+        }))+'</details>';
     }
   }
   return '<section class="operation-risk"><h3>История несоответствий</h3><p>'+caption+'</p>'+content+'</section>';

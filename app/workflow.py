@@ -29,10 +29,14 @@ TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наи�
 MEASUREMENT_FIELDS = ('operation_no', 'parameter', 'tool', 'first', 'first_value',
                       'middle', 'middle_value', 'last', 'last_value', 'np_parts', 'np_decisions', 'note')
 DECISIONS = ('Допустить','Доработать','Брак','Решение факультативно')
+CONTROL_OPERATION_NUMBER = re.compile(r'[0-9]+(?:\.[0-9]+)*')
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS employees(
  id INTEGER PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL,
  salt TEXT NOT NULL, secret TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS directory_task_assignees(
+ directory_id INTEGER PRIMARY KEY REFERENCES staff_directory(id),
+ employee_id INTEGER NOT NULL UNIQUE REFERENCES employees(id));
 CREATE TABLE IF NOT EXISTS sessions(
  token TEXT PRIMARY KEY, employee INTEGER NOT NULL REFERENCES employees(id), expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS login_attempts(
@@ -104,12 +108,26 @@ def create_user(connection, login, name, role, password):
     if not 12 <= len(password) <= 256:
         raise WorkflowError('Пароль должен содержать от 12 до 256 символов')
     salt = secrets.token_hex(16)
+    pending = [id_ for id_,staff_name in connection.execute('''
+        SELECT e.id,e.name FROM employees e JOIN directory_task_assignees d ON d.employee_id=e.id
+        WHERE e.role=? AND e.secret=''
+    ''',(role,)) if employee_name_key(staff_name)==employee_name_key(name)]
+    if len(pending)>1:
+        raise WorkflowError('В справочнике несколько сотрудников с этим ФИО',409)
+    if pending:
+        connection.execute('UPDATE employees SET login=?,name=?,salt=?,secret=? WHERE id=?',
+                           (login,name.strip(),salt,secret(password,salt),pending[0]))
+        return
     connection.execute('INSERT INTO employees(login,name,role,salt,secret) VALUES (?,?,?,?,?)',
                        (login, name.strip(), role, salt, secret(password, salt)))
 
 
+def employee_name_key(name):
+    return ' '.join(name.split()).casefold()
+
+
 def enabled(connection):
-    return connection.execute('SELECT 1 FROM employees LIMIT 1').fetchone() is not None
+    return connection.execute("SELECT 1 FROM employees WHERE secret<>'' LIMIT 1").fetchone() is not None
 
 
 def signed_in(connection, cookie):
@@ -120,7 +138,7 @@ def signed_in(connection, cookie):
         return None
     return connection.execute('''
         SELECT e.id,e.name,e.role FROM sessions s JOIN employees e ON e.id=s.employee
-        WHERE s.token=? AND s.expires>?
+        WHERE s.token=? AND s.expires>? AND e.secret<>''
     ''', (token_digest(token.value), now())).fetchone()
 
 
@@ -139,7 +157,7 @@ def authenticate(connection, data):
     attempts = connection.execute('SELECT attempts FROM login_attempts WHERE login=?', (login,)).fetchone()
     if attempts and attempts[0] >= 10:
         return '', 'Слишком много попыток. Попробуйте через 10 минут.', 429
-    row = connection.execute('SELECT id,salt,secret FROM employees WHERE login=?', (login,)).fetchone()
+    row = connection.execute("SELECT id,salt,secret FROM employees WHERE login=? AND secret<>''", (login,)).fetchone()
     key = secret(password, row[1] if row else '0' * 32)
     if row is None or not hmac.compare_digest(key, row[2]):
         connection.execute('''
@@ -199,7 +217,7 @@ def authorize(user, roles, owner=None):
 
 
 def employee(connection, user_id, roles=()):
-    row = connection.execute('SELECT id,name,role FROM employees WHERE id=?', (user_id,)).fetchone()
+    row = connection.execute("SELECT id,name,role FROM employees WHERE id=? AND secret<>''", (user_id,)).fetchone()
     if row is None or (roles and row[2] not in roles):
         raise WorkflowError('Выберите сотрудника с нужной ролью')
     return row
@@ -258,14 +276,43 @@ def list_tasks(connection, user):
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
                                    history=act_history.get(number, [])) if number else None))
-    employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute('SELECT id,name,role FROM employees ORDER BY name,id')]
+    employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
     return dict(tasks=items, requests=list_requests(connection,user,items),
                 employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 
 
+def master_workspace(data):
+    requests = [item for item in data['requests'] if item['owner'] == data['user']['id']]
+    owned = {item['id'] for item in requests}
+    fields = ('product', 'designation', 'operation', 'operation_no', 'area', 'lot', 'serial')
+    results = [dict(id=task['id'], request_id=task['request_id'], item_id=task['item_id'],
+                    act=task['act'], card=task['card'], inspector=task['inspector'], check_quantity=task['check_quantity'],
+                    fields={key: task['fields'].get(key, '') for key in fields})
+               for task in data['tasks'] if task['card'] and task['request_id'] in owned]
+    return dict(user=data['user'], today=data['today'], employees=[], requests=requests, tasks=results)
+
+
+def format_operation_number(value):
+    return (value.lstrip('0') or '0').zfill(3)
+
+
+def control_operation_number(value):
+    if not value:
+        return ''
+    if not CONTROL_OPERATION_NUMBER.fullmatch(value):
+        raise WorkflowError('Укажите один номер контрольной операции')
+    number, dot, suffix = value.partition('.')
+    return format_operation_number(number) + dot + suffix
+
+
+def control_operation_numbers(value):
+    return list(dict.fromkeys(control_operation_number(part) for part in re.split(r'[,;/\s]+', value or '')
+                              if CONTROL_OPERATION_NUMBER.fullmatch(part)))
+
+
 def label_tasks(connection, user, data):
-    authorize(user, ('inspector', 'head'))
+    authorize(user, ('inspector', 'engineer', 'head'))
     ids = data.get('tasks') if isinstance(data, dict) else None
     if not isinstance(ids, list) or not ids or any(type(id_) is not int or id_ < 1 for id_ in ids):
         raise WorkflowError('Выберите карты контроля для печати ярлыков')
@@ -275,7 +322,7 @@ def label_tasks(connection, user, data):
         task = by_id.get(id_)
         if not task or not task['card']:
             raise WorkflowError('Карта контроля не найдена', 404)
-        authorize(user, ('head',), task['inspector_id'])
+        authorize(user, ('engineer', 'head'), task['inspector_id'])
         selected.append(task)
     return selected
 
@@ -322,10 +369,14 @@ def list_requests(connection, user, tasks):
             continue
         items = positions.get(id_, [])
         assigned = linked.get(id_, [])
+        assigned_positions = {task['item_id'] for task in assigned}
         result.append(dict(id=id_, created=created, owner=owner, author=author, due=due, state=state,
                            note=note, review_note=review_note, items=items,
                            stage=request_stage(state,items,assigned),
-                           task_count=len(assigned), card_count=sum(bool(task['card']) for task in assigned)))
+                           task_count=len(assigned), card_count=sum(bool(task['card']) for task in assigned),
+                           unassigned_count=sum(item['id'] not in assigned_positions for item in items),
+                           needs_act_count=sum(bool(task['card'] and task['card']['np'] and not task['act'])
+                                               for task in assigned)))
     return result
 
 
@@ -358,6 +409,11 @@ def edit_request(connection, user, operation, request_id, data):
     positions = []
     for item in items:
         fields = {key:text(item,key,4000,key=='product') for key in TASK_FIELDS}
+        if fields['operation_no']:
+            if not re.fullmatch(r'[0-9]+', fields['operation_no']):
+                raise WorkflowError('Укажите один номер производственной операции в каждой позиции')
+            fields['operation_no'] = format_operation_number(fields['operation_no'])
+        fields['control_no'] = control_operation_number(fields['control_no'])
         if not (fields['operation'] or fields['operation_no']):
             raise WorkflowError('Укажите наименование или номер операции для каждой позиции')
         positions.append((positive(item,'quantity'),json_text(fields)))
@@ -384,9 +440,33 @@ def mutate_request(connection, user, operation, request_id, data):
     return edit_request(connection,user,operation,request_id,data)
 
 
+def directory_inspector(connection, directory_id):
+    person = connection.execute("SELECT name,name_key FROM staff_directory WHERE directory='otk' AND id=?",
+                                (directory_id,)).fetchone()
+    if person is None:
+        raise WorkflowError('Сотрудник не найден в справочнике ОТК',404)
+    assigned = connection.execute('SELECT employee_id FROM directory_task_assignees WHERE directory_id=?',
+                                  (directory_id,)).fetchone()
+    if assigned:
+        return assigned[0]
+    name, key = person
+    accounts = [id_ for id_,account_name in connection.execute("SELECT id,name FROM employees WHERE role='inspector' AND secret<>''")
+                if employee_name_key(account_name)==key]
+    if len(accounts)>1:
+        raise WorkflowError('Выберите конкретную учётную запись контролёра',409)
+    if accounts:
+        return accounts[0]
+    employee_id = connection.execute('''
+        INSERT INTO employees(login,name,role,salt,secret) VALUES (?,?,'inspector','','')
+    ''',(f':staff:{directory_id}',name)).lastrowid
+    connection.execute('INSERT INTO directory_task_assignees VALUES (?,?)',(directory_id,employee_id))
+    return employee_id
+
+
 def create_task(connection, user, data):
     authorize(user, ('engineer','head'))
-    assignee = employee(connection, positive(data,'assignee'), ('inspector',))
+    assignee = (directory_inspector(connection,positive(data,'directory_assignee')) if 'directory_assignee' in data
+                else employee(connection,positive(data,'assignee'),('inspector',))[0])
     item_id = positive(data,'item')
     position = connection.execute('SELECT request,quantity,data FROM control_request_items WHERE id=?',(item_id,)).fetchone()
     if position is None:
@@ -399,11 +479,20 @@ def create_task(connection, user, data):
     if check_quantity > quantity:
         raise WorkflowError('Объём контроля не может превышать количество изделий в позиции')
     fields = json.loads(details)
-    for key in ('control_no','standard','instructions'):
-        if key in data:
-            fields[key] = text(data,key,4000)
+    control_numbers = control_operation_numbers(fields.get('control_no'))
+    if len(control_numbers)==1:
+        fields['control_no'] = control_numbers[0]
+    else:
+        selected = control_operation_number(text(data,'control_no',4000))
+        if control_numbers and selected not in control_numbers:
+            raise WorkflowError('Выберите один номер контрольной операции из заявки')
+        fields['control_no'] = selected
+    if not fields.get('standard') and 'standard' in data:
+        fields['standard'] = text(data,'standard',4000)
+    if 'instructions' in data:
+        fields['instructions'] = text(data,'instructions',4000)
     task = connection.execute('INSERT INTO control_tasks(created_by,assignee,due,quantity,data) VALUES (?,?,?,?,?)',
-                              (user[0],assignee[0],iso_date(data,'due'),quantity,json_text(fields))).lastrowid
+                              (user[0],assignee,iso_date(data,'due'),quantity,json_text(fields))).lastrowid
     connection.execute('INSERT INTO control_request_tasks(task,item,check_quantity) VALUES (?,?,?)',
                        (task,item_id,check_quantity))
     audit(connection,user,'Назначено задание ОТК',f'Задание № {task} · заявка № {request_id}')

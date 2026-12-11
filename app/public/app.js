@@ -116,12 +116,15 @@ async function refresh() {
     return;
   }
   $('#operator').hidden = data.shared;
+  if (!data.shared) $('#operator-staff').replaceChildren(...staffNames().map(name=>new Option(name,name)));
   $('#add').hidden = data.shared;
   $('#import').hidden = data.shared;
   $('#sign-out').hidden = !data.shared;
   $('#session-name').hidden = !data.shared;
   $('#session-name').textContent = data.user?.name || '';
-  if (data.shared && !location.hash) section = 'desk';
+  $('.app-name').href = isMaster() ? '#desk' : '#overview';
+  if (isMaster()) section = masterSection();
+  else if (data.shared && !location.hash) section = 'desk';
   if ((controlTabs.includes(section) || section==='desk')) await refreshControl();
   const version = $('#app-version');
   const shownVersion = data.display_version || data.version;
@@ -137,7 +140,7 @@ async function refresh() {
   }));
   indexRemarks(data.production_remarks || [],rows);
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
-  $('#source-count').hidden = false;
+  $('#source-count').hidden = isMaster();
   if (section==='tools') await refreshAudit();
   else render();
   if (section==='workflow') focusControlRoute();
@@ -151,15 +154,28 @@ function codes(values) {
   }))];
 }
 
+function isMaster() {
+  return data.user?.role === 'planner';
+}
+
+function masterSection() {
+  const hash = location.hash;
+  if (/^#(?:controlActs|controlResults)(?:\/[1-9]\d*)?$/.test(hash) || /^#requests\/[1-9]\d*$/.test(hash)) {
+    return hash.slice(1).split('/')[0];
+  }
+  if (hash!=='#desk') history.replaceState(null,'','#desk');
+  return 'desk';
+}
+
 function route() {
   const [next,id] = location.hash.slice(1).split('/');
   if (next !== 'journal') delete filters.q;
-  section = Object.hasOwn(sections, next) ? next : 'overview';
+  section = isMaster() ? masterSection() : Object.hasOwn(sections, next) ? next : 'overview';
   selectedCode = '';
   reportMode = '';
   reportChoice = '';
   remarkStatus = '';
-  if (section==='tools') refreshAudit();
+  if (section==='tools' && data.headers.length) refreshAudit();
   controlId = section==='workflow' && /^[1-9]\d*$/.test(id) ? Number(id) : null;
   if (section==='desk') deskFilter = 'all';
   if ((controlTabs.includes(section) || section==='desk') && data.headers.length) {
@@ -348,8 +364,11 @@ function rankings(items) {
 function navigation(analytics) {
   const links = (entries,active,label)=>entries.map(([key,name])=>
     '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
-  const tabs = analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
-  $('#nav').innerHTML = links(primaryTabs,analytics?'overview':tabs.length?'requests':section,tabs.length?'location':'page');
+  const master = isMaster();
+  const tabs = master ? [] : analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
+  $('#nav').innerHTML = master ? links([['desk','Рабочий стол мастера'],['controlResults','Результаты контроля'],
+    ['controlActs','Акты несоответствий']],section==='requests'?'desk':section,'page') :
+    links(primaryTabs,analytics?'overview':tabs.length?'requests':section,tabs.length?'location':'page');
   $('#nav').hidden = false;
   $('#subnav').hidden = !tabs.length;
   if (tabs.length) $('#subnav').innerHTML = links(tabs.map(key=>[key,sections[key][0]]),section,'page');
@@ -431,8 +450,9 @@ function render() {
   const department = personalDesk && departmentDeskActive();
   const supervisoryView = personalDesk && location.hash==='#desk/controllers' && canControl('head');
   const inspector = personalDesk && (controlData.user?.role==='inspector' || supervisoryView);
+  const engineer = personalDesk && controlData.user?.role==='engineer';
   if (personalDesk) {
-    title = department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : 'Рабочий стол сотрудника';
+    title = isMaster() ? 'Рабочий стол мастера' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;
@@ -443,7 +463,7 @@ function render() {
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
-  const report = {desk:personalDesk ? (controlData.user ? (department ? departmentDesk : inspector ? inspectorDesk : employeeDesk) :
+  const report = {desk:personalDesk ? (controlData.user ? (isMaster() ? masterDesk : department ? departmentDesk : inspector ? inspectorDesk : engineer ? engineerDesk : employeeDesk) :
     ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
     controlResults:controlResultsReport, controlActs:controlActsReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
@@ -496,7 +516,9 @@ function editRecord(id) {
       return '<label>' + label + '<select name="f' + i + '"><option value="">—</option>' +
         options.map(v=>'<option' + (v===values[i]?' selected':'') + '>' + escape(v) + '</option>').join('') + '</select></label>';
     }
-    const suggestions = filterFields.some(([key])=>key===i) ? [...new Set(rows.map(({values:v})=>String(v[i])).filter(Boolean))] : [];
+    const staff = i===46 ? staffNames('otk') : i===57 ? staffNames() : [];
+    const historical = filterFields.some(([key])=>key===i) ? rows.map(({values:v})=>String(v[i])).filter(Boolean) : [];
+    const suggestions = [...new Set([...staff,...historical])];
     return '<label'+(long.has(i)?' class="entry-wide"':'')+'>' + label + (long.has(i) ? '<textarea name="f' + i + '">' + value + '</textarea>' :
       '<input name="f' + i + '" type="' + type + '" value="' + value + '"' + (i===1 || i===2 ? ' required' : '') +
       (numeric.has(i) ? ' min="0" step="' + (i>=51 ? 'any' : '1') + '"' : '') + (suggestions.length ? ' list="options-' + i + '"' : '') + '>' +
@@ -630,6 +652,7 @@ async function printDocument(button) {
 
 $('#main').addEventListener('change', event => {
   const target = event.target;
+  if (target.id==='staff-directory-group') { staffGroup = target.value; render(); $('#staff-directory-group').focus(); return; }
   const key = target.dataset.filter;
   if (key) {
     const filterScroll = $('#filters')?.scrollTop || 0;
@@ -713,7 +736,7 @@ $('#main').addEventListener('click', event => {
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }
   if (mode !== undefined) {
-    if (section==='tools') codeGroup = Number(mode);
+    if (section==='tools') { codeGroup = mode==='staff' ? mode : Number(mode); codeSearch = ''; }
     else reportMode = mode;
     reportChoice = '';
     remarkStatus = '';
