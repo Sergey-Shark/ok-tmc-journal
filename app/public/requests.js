@@ -10,7 +10,8 @@ const requestPrimaryFields = ['product','designation','lot','serial','area','ope
 const productionCatalogs = [['area','Участки'],['operation','Производственные операции'],
   ['operation_no','Номера производственных операций']];
 const catalogOrder = (a,b)=>a.localeCompare(b,'ru',{numeric:true}) || a.localeCompare(b,'ru');
-const operationNumbers = value=>String(value ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+$/.test(part));
+const operationNumbers = value=>String(value ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+$/.test(part))
+  .map(part=>part.replace(/^0+(?=[0-9])/,'').padStart(3,'0'));
 
 function requestBadge(stage) {
   const [label,tone] = requestStages[stage];
@@ -224,19 +225,17 @@ async function handleRequest(action,id) {
   }
 }
 
-const normalizedOperationNumber = value=>normalize(value).replace(/^0+(?=\d+$)/,'');
-
 function operationProfile(fields) {
   return {
     designation:normalize(fields.designation),product:normalize(fields.product),operation:normalize(fields.operation),
-    opNos:operationNumbers(fields.operation_no).map(normalizedOperationNumber)
+    opNos:operationNumbers(fields.operation_no)
   };
 }
 
 function matchesOperation({designation,product,operation,opNos},fields) {
   return (designation ? normalize(fields.designation)===designation : normalize(fields.product)===product) &&
     (!operation || normalize(fields.operation)===operation) &&
-    (!opNos.length || operationNumbers(fields.operation_no).some(number=>opNos.includes(normalizedOperationNumber(number))));
+    (!opNos.length || operationNumbers(fields.operation_no).some(number=>opNos.includes(number)));
 }
 
 function operationRisk(fields,exclude=null,{until='',history=false}={}) {

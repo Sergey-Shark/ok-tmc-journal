@@ -275,8 +275,12 @@ def master_workspace(data):
     return dict(user=data['user'], today=data['today'], employees=[], requests=requests, tasks=results)
 
 
+def format_operation_number(value):
+    return (value.lstrip('0') or '0').zfill(3)
+
+
 def label_tasks(connection, user, data):
-    authorize(user, ('inspector', 'head'))
+    authorize(user, ('inspector', 'engineer', 'head'))
     ids = data.get('tasks') if isinstance(data, dict) else None
     if not isinstance(ids, list) or not ids or any(type(id_) is not int or id_ < 1 for id_ in ids):
         raise WorkflowError('Выберите карты контроля для печати ярлыков')
@@ -286,7 +290,7 @@ def label_tasks(connection, user, data):
         task = by_id.get(id_)
         if not task or not task['card']:
             raise WorkflowError('Карта контроля не найдена', 404)
-        authorize(user, ('head',), task['inspector_id'])
+        authorize(user, ('engineer', 'head'), task['inspector_id'])
         selected.append(task)
     return selected
 
@@ -373,8 +377,10 @@ def edit_request(connection, user, operation, request_id, data):
     positions = []
     for item in items:
         fields = {key:text(item,key,4000,key=='product') for key in TASK_FIELDS}
-        if fields['operation_no'] and not re.fullmatch(r'[0-9]+', fields['operation_no']):
-            raise WorkflowError('Укажите один номер производственной операции в каждой позиции')
+        if fields['operation_no']:
+            if not re.fullmatch(r'[0-9]+', fields['operation_no']):
+                raise WorkflowError('Укажите один номер производственной операции в каждой позиции')
+            fields['operation_no'] = format_operation_number(fields['operation_no'])
         if not (fields['operation'] or fields['operation_no']):
             raise WorkflowError('Укажите наименование или номер операции для каждой позиции')
         positions.append((positive(item,'quantity'),json_text(fields)))

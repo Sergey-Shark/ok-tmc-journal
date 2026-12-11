@@ -450,6 +450,10 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .engineer-shift dt { color: var(--muted); font-size: var(--ui-small); }
 .engineer-shift dd { margin: 0; font-size: 19px; font-weight: 750; }
 .engineer-lane { display: flex; flex-direction: column; min-height: 240px; padding: 9px; }
+.engineer-labels .chart-card { height: 100%; margin: 0; padding: 9px; }
+.engineer-labels .card-heading h2 { font-size: var(--ui-small); text-transform: uppercase; }
+.engineer-labels .inspector-owner { display: grid; width: 100%; gap: 4px; }
+.engineer-labels .inspector-label-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,93px),1fr)); }
 .engineer-lane > header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 1px 9px; }
 .engineer-lane h2 { margin: 0; color: var(--muted); font-size: var(--ui-small); text-transform: uppercase; }
 .engineer-lane > header span { border-radius: 999px; padding: 2px 7px; background: var(--control-base); font-size: var(--ui-small); }

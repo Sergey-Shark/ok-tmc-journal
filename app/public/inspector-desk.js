@@ -79,8 +79,12 @@ function inspectorQueue(inspections,followups,task) {
     (items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'))+related,tabs);
 }
 
+function canPrintDepartmentLabels() {
+  return canControl('engineer','head');
+}
+
 function inspectorScope(id) {
-  if (!canControl('head')) return id===controlData.user.id;
+  if (!canPrintDepartmentLabels()) return id===controlData.user.id;
   return !inspectorDeskOwner || String(id)===inspectorDeskOwner;
 }
 
@@ -94,7 +98,7 @@ function inspectorLabelCards() {
     .sort((a,b)=>b.card.date.localeCompare(a.card.date) || b.id-a.id);
 }
 
-function inspectorLabels() {
+function inspectorLabels(ownerSelector='') {
   const cards = inspectorLabelCards();
   const ids = new Set(cards.map(task=>task.id));
   for (const id of inspectorSelectedLabels) if (!ids.has(id)) inspectorSelectedLabels.delete(id);
@@ -110,7 +114,7 @@ function inspectorLabels() {
       return '<div class="inspector-label-item"><button type="button" class="inspector-label '+(card.np?'hold':'good')+
         '" aria-pressed="'+inspectorSelectedLabels.has(task.id)+'" data-inspector-label="'+task.id+'"><small>ОК-КРК-'+task.id+
         '</small><strong>'+title+'</strong><span>'+escape(fields.drawing || fields.product)+'</span>'+
-        (canControl('head')?'<small>'+escape(task.inspector)+'</small>':'')+'<small>'+
+        (canPrintDepartmentLabels()?'<small>'+escape(task.inspector)+'</small>':'')+'<small>'+
         (card.np?'НП '+fmt(card.np)+' шт. · ':'')+(task.label_printed_at?'Печать отмечена':'Без отметки о печати')+
         '</small></button>'+resultLink(task.id)+'</div>';
     }).join('')+'</div></section>');
@@ -120,7 +124,7 @@ function inspectorLabels() {
   const actions = '<div class="inspector-label-controls"><button type="button" class="button primary" data-label-action="print"'+
     (selected?'':' disabled')+'>'+icon('print')+'Печать ярлыков</button><button type="button" class="button secondary" data-label-action="printed"'+
     (selected?'':' disabled')+'>Отметить напечатанными</button></div>';
-  return reportCard('Печать ярлыков','100 × 70 мм · '+(canControl('head')?'по картам отдела':'по оформленным вами картам'),tools+actions+
+  return reportCard('Печать ярлыков','100 × 70 мм · '+(canPrintDepartmentLabels()?'по картам отдела':'по оформленным вами картам'),ownerSelector+tools+actions+
     (groups.length?'<div class="inspector-results">'+groups.join('')+'</div>':empty('В выбранном списке ярлыков нет')));
 }
 
@@ -174,10 +178,10 @@ function inspectorWeek(cards,today) {
       '<i style="height:'+((count || 0)/peak*78+2)+'px"></i><small>'+label+'</small></div>').join('')+'</div>');
 }
 
-function inspectorOwnerSelector(tasks) {
+function inspectorOwnerSelector(tasks,label='Сотрудник') {
   const participants = new Set(tasks.flatMap(task=>[task.assignee,task.inspector_id]));
   const options = controlData.employees.filter(person=>person.role==='inspector' || participants.has(person.id));
-  return '<label class="inspector-owner">Сотрудник<select id="inspector-owner"><option value="">Весь отдел</option>'+
+  return '<label class="inspector-owner">'+label+'<select id="inspector-owner"><option value="">Весь отдел</option>'+
     options.map(person=>'<option value="'+person.id+'"'+(String(person.id)===inspectorDeskOwner?' selected':'')+'>'+
       escape(person.name)+'</option>').join('')+'</select></label>';
 }

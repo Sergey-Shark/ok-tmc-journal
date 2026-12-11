@@ -39,7 +39,7 @@ class JournalSmokeTest(unittest.TestCase):
             sheet.append(headers)
             row = [''] * 54
             row[:3] = [1, '2026-01-12', 'Тестовое изделие']
-            row[13] = '035; 40, 55; 40'
+            row[13] = '5; 035; 35; 40, 55; 40, 99; 0100; 00101'
             row[18:21] = [10, 4, 1]
             sheet.append(row)
             book.save(source)
@@ -52,7 +52,7 @@ class JournalSmokeTest(unittest.TestCase):
                     with urlopen(base + '/api/data', timeout=5) as response:
                         payload = json.load(response)
                     self.assertEqual(len(payload['records']), 1)
-                    self.assertEqual(payload['production_catalog']['operation_no'], ['035','40','55'])
+                    self.assertEqual(payload['production_catalog']['operation_no'], ['005','035','040','055','099','100','101'])
                     self.assertEqual(payload.get('version'), getattr(server, 'VERSION', {}).get('version'))
                     id_, *record = payload['records'][0]
                     record[2] = 'Проверено повторно'
@@ -79,7 +79,7 @@ class JournalSmokeTest(unittest.TestCase):
             server.initialize()
             with server.database() as connection:
                 for login, name, role in [('planner','Постановщик','planner'),('inspector','Контролёр','inspector'),
-                                          ('head','Начальник','head')]:
+                                          ('head','Начальник','head'),('engineer','Инженер','engineer')]:
                     workflow.create_user(connection,login,name,role,'Test-only-password')
             with self.assertRaises(sqlite3.ProgrammingError):
                 connection.execute('SELECT 1')
@@ -107,6 +107,7 @@ class JournalSmokeTest(unittest.TestCase):
                 request_action(planner,'submit',None,dict(details,items=[dict(details['items'][0],operation_no='25; 30')]))
             request_id = request_action(planner,'save',None,details)['id']
             self.assertEqual(state(request_id)['stage'],'draft')
+            self.assertEqual(state(request_id)['items'][0]['fields']['operation_no'],'025')
             request_action(planner,'submit',request_id,details)
             self.assertEqual(state(request_id)['stage'],'submitted')
             with self.assertRaises(workflow.WorkflowError) as forbidden:
@@ -174,7 +175,8 @@ class JournalSmokeTest(unittest.TestCase):
                 with self.assertRaises(workflow.WorkflowError) as forbidden:
                     workflow.label_tasks(connection,inspector,{'tasks':[good]})
                 self.assertEqual(forbidden.exception.status,403)
-                labels = workflow.label_tasks(connection,head,{'tasks':[task,good,task]})
+                engineer = (4,'Инженер','engineer')
+                labels = workflow.label_tasks(connection,engineer,{'tasks':[task,good,task]})
                 self.assertEqual(labels[1]['inspector_id'],head[0])
                 pdf = render_labels(labels)
                 self.assertTrue(pdf.startswith(b'%PDF-'))
@@ -184,9 +186,9 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual([(sheet['width'],sheet['height']) for sheet in sheets], [(100,70)] * 2)
                 self.assertNotEqual(sheets[0]['image'], sheets[1]['image'])
                 self.assertIsNone(labels[0]['label_printed_at'])
-                self.assertEqual(workflow.mark_labels_printed(connection,head,{'tasks':[task,task]}),1)
+                self.assertEqual(workflow.mark_labels_printed(connection,engineer,{'tasks':[task,task]}),1)
                 self.assertEqual(connection.execute('SELECT printed_by FROM control_label_prints WHERE task=?',(task,)).fetchone(),
-                                 (head[0],))
+                                 (engineer[0],))
             with server.database() as connection:
                 printed,unprinted = workflow.label_tasks(connection,head,{'tasks':[task,good]})
                 self.assertIsNotNone(printed['label_printed_at'])

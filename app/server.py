@@ -172,7 +172,8 @@ def import_file(source, actor=None):
 
 
 def production_operation_numbers(value):
-    return [part for part in re.split(r'[,;/\s]+', str(value)) if re.fullmatch(r'[0-9]+', part)]
+    return [workflow.format_operation_number(part) for part in re.split(r'[,;/\s]+', str(value))
+            if re.fullmatch(r'[0-9]+', part)]
 
 
 def production_catalog(connection, records, additions):
@@ -184,9 +185,10 @@ def production_catalog(connection, records, additions):
         fields = json.loads(payload)
         for key in values:
             values[key].add(fields.get(key, ''))
-    values['operation_no'] = {part for value in values['operation_no'] for part in production_operation_numbers(value)}
-    return {key: sorted({str(clean(value)) for value in options if clean(value) != ''})
-            for key, options in values.items()}
+    numbers = {part for value in values.pop('operation_no') for part in production_operation_numbers(value)}
+    return {**{key: sorted({str(clean(value)) for value in options if clean(value) != ''})
+               for key, options in values.items()},
+            'operation_no': sorted(numbers, key=lambda value: (len(value), value))}
 
 
 def load(*, master=False, include_catalog=False):
@@ -427,17 +429,24 @@ class Handler(BaseHTTPRequestHandler):
                 value = clean(value)
                 if not value or len(value) > 4000:
                     raise ValueError('Введите значение длиной до 4000 символов')
-                if group == 'operation_no' and not re.fullmatch(r'[0-9]+', value):
-                    raise ValueError('Введите один номер операции, например 20')
+                if group == 'operation_no':
+                    if not re.fullmatch(r'[0-9]+', value):
+                        raise ValueError('Введите один номер операции, например 020')
+                    value = workflow.format_operation_number(value)
                 with database() as connection:
                     connection.execute('BEGIN IMMEDIATE')
                     stored = connection.execute("SELECT value FROM meta WHERE key='production_catalog_additions'").fetchone()
                     additions = json.loads(stored[0]) if stored else {}
-                    entries = additions.setdefault(group, [])
+                    previous = additions.get(group, [])
+                    entries = list(previous)
+                    if group == 'operation_no':
+                        entries = list(dict.fromkeys(part for old in previous for part in production_operation_numbers(old)))
                     if value not in entries:
                         entries.append(value)
-                        connection.execute("INSERT OR REPLACE INTO meta VALUES ('production_catalog_additions',?)", (encode(additions),))
                         log_action(connection, actor, 'Дополнение производственного справочника', value)
+                    if entries != previous:
+                        additions[group] = entries
+                        connection.execute("INSERT OR REPLACE INTO meta VALUES ('production_catalog_additions',?)", (encode(additions),))
                 self.json({'ok': True})
                 return
             if self.path == '/api/dictionary' and self.command == 'POST':
