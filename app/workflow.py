@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS control_tasks(
  id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  created_by INTEGER NOT NULL REFERENCES employees(id), assignee INTEGER NOT NULL REFERENCES employees(id),
  due TEXT NOT NULL, quantity INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS control_work_in_progress(
+ assignee INTEGER PRIMARY KEY REFERENCES employees(id),
+ task INTEGER NOT NULL UNIQUE REFERENCES control_tasks(id),
+ started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS control_requests(
  id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
  created_by INTEGER NOT NULL REFERENCES employees(id), due TEXT NOT NULL,
@@ -235,11 +239,13 @@ def list_tasks(connection, user):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
-               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,t.created_by,c.author,ri.request,rt.item,rt.check_quantity,lp.printed_at
+               c.data,c.entry,ca.name,a.number,a.issued,a.status,a.decision,a.recheck,ap.name,approved.name,
+               t.created_by,c.author,ri.request,rt.item,rt.check_quantity,lp.printed_at,w.started_at
         FROM control_tasks t JOIN employees e ON e.id=t.created_by
         JOIN employees assigned ON assigned.id=t.assignee
         LEFT JOIN control_cards c ON c.task=t.id LEFT JOIN employees ca ON ca.id=c.author
         LEFT JOIN control_label_prints lp ON lp.task=t.id
+        LEFT JOIN control_work_in_progress w ON w.task=t.id AND w.assignee=t.assignee
         LEFT JOIN control_acts a ON a.task=t.id LEFT JOIN employees ap ON ap.id=a.author
         LEFT JOIN employees approved ON approved.id=a.approved_by
         LEFT JOIN control_request_tasks rt ON rt.task=t.id
@@ -268,9 +274,10 @@ def list_tasks(connection, user):
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
-         request_id, item_id, check_quantity, label_printed_at) in connection.execute(sql):
+         request_id, item_id, check_quantity, label_printed_at, started_at) in connection.execute(sql):
         items.append(dict(id=id_, created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
                           due=due, quantity=qty, fields=json.loads(detail), request_id=request_id, item_id=item_id,
+                          started_at=started_at if not card else None,
                           check_quantity=check_quantity if check_quantity is not None else qty, label_printed_at=label_printed_at,
                           card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
@@ -510,6 +517,10 @@ def submit_card(connection, user, task_id, data, task):
     authorize(user, ('head',), assignee)
     if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
         raise WorkflowError('Карта уже оформлена',409)
+    if user[2]=='inspector' and connection.execute(
+        'SELECT 1 FROM control_work_in_progress WHERE assignee=? AND task<>?', (assignee,task_id),
+    ).fetchone():
+        raise WorkflowError('Завершите текущее задание или верните его в очередь',409)
     checked = positive(data,'checked')
     rejected = positive(data,'np',0)
     if not rejected <= checked <= check_quantity:
@@ -549,6 +560,7 @@ def submit_card(connection, user, task_id, data, task):
     row[50] = card['notes']
     entry = connection.execute('INSERT INTO records(data) VALUES (?)',(json_text(row),)).lastrowid
     connection.execute('INSERT INTO control_cards VALUES (?,?,?,?)',(task_id,user[0],entry,json_text(card)))
+    connection.execute('DELETE FROM control_work_in_progress WHERE task=?',(task_id,))
     audit(connection,user,'Оформлена карта результатов контроля',f'ОК-КРК-{task_id}')
     return entry
 
@@ -557,6 +569,23 @@ def change_journal_act(connection, entry, number, decision):
     row = json.loads(connection.execute('SELECT data FROM records WHERE id=?',(entry,)).fetchone()[0])
     row[44],row[47] = number,decision
     connection.execute('UPDATE records SET data=? WHERE id=?',(json_text(row),entry))
+
+
+def change_inspection_progress(connection, user, operation, task_id, assignee):
+    authorize(user, (), assignee)
+    if user[2]!='inspector' or user[0]!=assignee:
+        raise WorkflowError('Начать или отложить контроль может назначенный контролёр',403)
+    if operation=='return-to-queue':
+        connection.execute('DELETE FROM control_work_in_progress WHERE assignee=? AND task=?',(assignee,task_id))
+        return {'ok':True}
+    if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
+        raise WorkflowError('Карта уже оформлена',409)
+    current = connection.execute('SELECT task FROM control_work_in_progress WHERE assignee=?',(assignee,)).fetchone()
+    if current and current[0]!=task_id:
+        raise WorkflowError('Завершите текущее задание или верните его в очередь',409)
+    if not current:
+        connection.execute('INSERT INTO control_work_in_progress(assignee,task) VALUES (?,?)',(assignee,task_id))
+    return {'ok':True}
 
 
 def mutate(connection, user, operation, task_id, data):
@@ -572,6 +601,8 @@ def mutate(connection, user, operation, task_id, data):
     if record is None:
         raise WorkflowError('Задание не найдено',404)
     task = (*record[:2],json.loads(record[2]),record[3])
+    if operation in ('start','return-to-queue'):
+        return change_inspection_progress(connection,user,operation,task_id,task[0])
     if operation=='card':
         return {'entry':submit_card(connection,user,task_id,data,task)}
     saved = connection.execute('SELECT entry,data FROM control_cards WHERE task=?',(task_id,)).fetchone()

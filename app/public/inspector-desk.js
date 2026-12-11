@@ -5,6 +5,14 @@ let inspectorFilter = 'all';
 let inspectorDeskOwner = '';
 let inspectorUnprinted = true;
 const inspectorSelectedLabels = new Set();
+const inspectorTimestamp = new Intl.DateTimeFormat('ru-RU',{
+  timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'
+});
+
+function inspectorDateTime(value) {
+  const iso = value.replace(' ','T')+'Z';
+  return '<time datetime="'+escape(iso)+'">'+escape(inspectorTimestamp.format(new Date(iso)))+'</time>';
+}
 
 function inspectorLatestCard(task,tasks,today) {
   if (!task) return null;
@@ -16,24 +24,35 @@ function inspectorLatestCard(task,tasks,today) {
 }
 
 function inspectorTaskCard(task) {
-  if (!task) return reportCard('Текущее задание','',empty('В выбранном списке нет открытых заданий на контроль'));
+  const personal = !canControl('head');
+  if (!task) return reportCard('Текущее задание','',empty(personal ?
+    'Нет задания в работе. Откройте задание из очереди и нажмите «Начать контроль».' :
+    'В выбранном списке нет открытых заданий на контроль'));
   const {fields} = task;
   const deadline = queueDeadline(task.due);
   const [label,tone] = deadlineTypes[deadline];
-  const facts = [
-    ['Заявка и участок',[task.request_id && '№ '+task.request_id,fields.area].filter(Boolean).join(' · ')],
-    ['Партия или серия',fields.lot || fields.serial],['Операция',controlOperation(fields)],
-    ['Объём контроля',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.']
-  ];
-  const claim = '<div class="inspector-task-head"><span class="queue-kind lilac">Задание ОТК № '+task.id+
-    (canControl('head')?' · '+escape(task.assignee_name):'')+'</span>'+
-    '<span class="queue-deadline '+tone+'">'+label+(task.due?' · '+day(task.due):'')+'</span></div>';
-  const brief = '<dl class="inspector-facts scope">'+[
+  const request = ['Заявка и участок',[task.request_id && '№ '+task.request_id,fields.area].filter(Boolean).join(' · ')];
+  const quantity = ['Объём контроля',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
+  const batch = ['Партия или серия',fields.lot || fields.serial];
+  const facts = personal ? [
+    request,quantity,['Производственная операция',controlOperation(fields)],
+    ['№ контрольной операции',fields.control_no],['НД на контроль',fields.standard],['Что проверить',fields.instructions]
+  ] : [request,batch,['Операция',controlOperation(fields)],quantity];
+  if (personal && batch[1]) facts.push(batch);
+  const status = (personal ? '<span class="inspector-started"><span class="queue-deadline mint">В работе</span> С '+
+    inspectorDateTime(task.started_at)+'</span>' : '')+
+    '<span class="queue-deadline '+tone+'">'+label+(task.due?' · '+day(task.due):'')+'</span>';
+  const taskLabel = '<span class="queue-kind lilac">Задание ОТК № '+task.id+
+    (personal?'':' · '+escape(task.assignee_name))+'</span>';
+  const claim = '<div class="inspector-task-head">'+(personal?'':taskLabel)+status+'</div>';
+  const brief = personal ? '' : '<dl class="inspector-facts scope">'+[
     ['Что проверить',fields.instructions],['Требования',fields.standard]
   ].map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+escape(value || 'Не указано в задании')+'</dd></div>').join('')+'</dl>';
   return '<section class="card chart-card inspector-task-card">'+claim+'<h2>'+escape(fields.product)+'</h2>'+
+    (personal?'<div class="inspector-task-no">'+taskLabel+'</div>':'')+
     '<dl class="inspector-facts">'+facts.map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+escape(value || '—')+'</dd></div>').join('')+
     '</dl>'+brief+'<div class="actions">'+controlButton('card','Внести результат',task.id,true)+
+    (personal?controlButton('return-to-queue','Вернуть в очередь',task.id):'')+
     '<a class="button secondary" href="#workflow/'+task.id+'">Открыть задание</a>'+
     (task.request_id?'<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>':'')+'</div></section>';
 }
@@ -77,6 +96,24 @@ function inspectorQueue(inspections,followups,task) {
     '</summary>'+employeeQueueTable(followups)+'</details>' : '';
   return reportCard((canControl('head')?'Задания ОТК':'Мои задания ОТК')+' · '+fmt(selected.length),'Выберите задание для проверки',
     (items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'))+related,tabs);
+}
+
+function inspectorWaitingQueue(inspections,followups,current) {
+  const waiting = inspections.filter(({task})=>task!==current)
+    .sort((a,b)=>a.task.created.localeCompare(b.task.created) || a.task.id-b.task.id);
+  const items = waiting.map(({task,due},index)=>{
+    const [label,tone] = deadlineTypes[queueDeadline(due)];
+    const description = ['№ '+task.id,controlOperation(task.fields),fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
+    return '<li class="inspector-waiting-row"><span class="inspector-position">'+(index+1)+'</span><span class="inspector-waiting-info">'+
+      '<strong>'+escape(task.fields.product)+'</strong><small>'+escape(description.filter(Boolean).join(' · '))+'</small></span>'+
+      '<span class="inspector-created"><small>Создано</small>'+inspectorDateTime(task.created)+'</span>'+
+      '<span class="queue-deadline '+tone+'">'+label+(due?' · '+day(due):'')+'</span>'+
+      '<a class="button secondary" href="#workflow/'+task.id+'" aria-label="Открыть задание № '+task.id+'">Открыть</a></li>';
+  });
+  const related = followups.length ? '<details class="inspector-history"><summary>Другие поручения · '+fmt(followups.length)+
+    '</summary>'+employeeQueueTable(followups)+'</details>' : '';
+  return reportCard('Очередь заданий ОТК · '+fmt(waiting.length),'По дате и времени создания ↑',
+    (items.length ? '<ol class="inspector-queue inspector-waiting-list">'+items.join('')+'</ol>' : empty('В очереди нет заданий'))+related);
 }
 
 function canPrintDepartmentLabels() {
@@ -195,8 +232,15 @@ function inspectorDesk() {
     queue.filter(item=>item.kind==='inspect');
   const followups = supervisor ? [] : queue.filter(item=>item.kind!=='inspect');
   const cards = inspectorCards();
-  const current = inspections.find(({task})=>task.id===inspectorSelection)?.task || inspections[0]?.task;
+  const current = supervisor ? inspections.find(({task})=>task.id===inspectorSelection)?.task || inspections[0]?.task :
+    inspections.find(({task})=>task.started_at)?.task;
   const previous = inspectorLatestCard(current,tasks,today);
+  if (!supervisor) {
+    return deskHeader(false)+'<div class="inspector-desk-grid inspector-desk-current">'+
+      '<div class="inspector-stack">'+inspectorTaskCard(current)+inspectorWaitingQueue(inspections,followups,current)+
+      inspectorParameters(current,previous)+inspectorWeek(cards,today)+'</div>'+
+      '<div class="inspector-stack">'+inspectorDay(cards,inspections,today)+inspectorLabels()+inspectorInstruments(previous)+'</div></div>';
+  }
   return deskHeader(false)+(supervisor?inspectorOwnerSelector(tasks):'')+'<div class="inspector-desk-grid">'+
     '<div class="inspector-main">'+inspectorTaskCard(current)+'</div><div class="inspector-day">'+inspectorDay(cards,inspections,today)+'</div>'+
     '<div class="inspector-parameters">'+inspectorParameters(current,previous)+'</div><div class="inspector-equipment">'+inspectorInstruments(previous)+'</div>'+
@@ -205,6 +249,16 @@ function inspectorDesk() {
 }
 
 function handleInspectorDeskClick(button) {
+  const action = button.dataset.control;
+  if (action==='start' || action==='return-to-queue') {
+    button.disabled = true;
+    postJSON('workflow/'+button.dataset.id+'/'+action,{}).then(async ()=>{
+      await refreshControl();
+      if (location.hash!=='#desk') location.hash = 'desk';
+      else render();
+    }).catch(issue=>notify(issue.message,true)).finally(()=>{button.disabled = false;});
+    return true;
+  }
   const {inspectorFilter:filter,inspectorTask:task,inspectorLabel:label,labelDay,labelAction} = button.dataset;
   if (labelAction) {
     actOnInspectorLabels(button,labelAction);

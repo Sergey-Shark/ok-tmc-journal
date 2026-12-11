@@ -411,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(result)
                 return
             if self.path.startswith('/api/workflow/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:card|act|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
                 if route is None:
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')
@@ -624,7 +624,7 @@ def seed_example_tasks():
                                   first='№ 1',first_value='0,64' if np else '0,32')]))
 
     task('Пример · Задание на контроль','УЧ-01',overdue)
-    task('Пример · Контроль на сегодня','УЧ-06',today.isoformat())
+    current_task = task('Пример · Контроль на сегодня','УЧ-06',today.isoformat())
     card(task('Пример · Изделие соответствует','УЧ-02'),0)
     card(task('Пример · Требуется акт ОК','УЧ-03'),2)
     open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
@@ -663,6 +663,7 @@ def seed_example_tasks():
             history = key
     if samples:
         example_request(samples)
+    action('inspector','start',current_task,{})
     with database() as connection:
         connection.executemany('INSERT INTO stages(data) VALUES (?)', [
             (encode([number, 'Учебный акт ОК', today.isoformat()+'T09:00', today.isoformat()+'T10:00',
