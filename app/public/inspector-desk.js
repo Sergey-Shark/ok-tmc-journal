@@ -84,7 +84,7 @@ function inspectorInstruments(previous) {
       empty('В предыдущих картах средства измерений не указаны'));
 }
 
-function inspectorQueue(inspections,followups,task) {
+function inspectorQueue(inspections,task) {
   const filters = [['all','Все'],['today','Сегодня'],['late','Просрочено']];
   const tabs = '<div class="inspector-switch" aria-label="Фильтр заданий">'+filters.map(([key,label])=>
     '<button type="button" class="button '+(inspectorFilter===key?'primary':'secondary')+'" data-inspector-filter="'+key+
@@ -98,10 +98,8 @@ function inspectorQueue(inspections,followups,task) {
       escape(description)+'</small></span><span class="inspector-queue-qty"><b>'+fmt(item.check_quantity)+' шт.</b>'+
       inspectorDueDate(due)+'</span></button>';
   });
-  const related = followups.length ? '<details class="inspector-history"><summary>Другие поручения · '+fmt(followups.length)+
-    '</summary>'+employeeQueueTable(followups)+'</details>' : '';
   return reportCard((canControl('head')?'Задания ОТК':'Мои задания ОТК')+' · '+fmt(selected.length),'Выберите задание для проверки',
-    (items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'))+related,tabs);
+    items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'),tabs);
 }
 
 function inspectorWaitingQueue(inspections,current) {
@@ -259,19 +257,16 @@ function inspectorDesk() {
   inspections.sort((a,b)=>Number(!a.due)-Number(!b.due) ||
     (a.due || '').localeCompare(b.due || '') ||
     a.task.created.localeCompare(b.task.created) || a.task.id-b.task.id);
-  const followups = supervisor ? [] : queue.filter(item=>item.kind!=='inspect');
   const cards = inspectorCards();
   const current = supervisor ? inspections.find(({task})=>task.id===inspectorSelection)?.task || inspections[0]?.task :
     inspections.find(({task})=>task.started_at)?.task;
   const previous = inspectorLatestCard(current,tasks,today);
-  const related = followups.length ? '<details class="card inspector-other-work"><summary>Другие поручения · '+
-    fmt(followups.length)+'</summary>'+employeeQueueTable(followups)+'</details>' : '';
   return (supervisor ? deskHeader(false)+inspectorOwnerSelector(tasks) : '')+
     '<div class="inspector-desk-grid inspector-desk-current">'+
     '<div class="inspector-stack inspector-overview">'+inspectorDay(cards,inspections,today)+
-    inspectorInstruments(previous)+inspectorWeek(cards,today)+related+'</div>'+
+    inspectorInstruments(previous)+inspectorWeek(cards,today)+'</div>'+
     '<div class="inspector-stack inspector-work">'+inspectorTaskCard(current)+
-    (supervisor ? inspectorQueue(inspections,followups,current) : inspectorWaitingQueue(inspections,current))+'</div>'+
+    (supervisor ? inspectorQueue(inspections,current) : inspectorWaitingQueue(inspections,current))+'</div>'+
     '<div class="inspector-stack inspector-print">'+inspectorLabels('',true)+'</div></div>';
 }
 
