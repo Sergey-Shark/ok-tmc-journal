@@ -449,8 +449,9 @@ function render() {
   const department = personalDesk && departmentDeskActive();
   const supervisoryView = personalDesk && location.hash==='#desk/controllers' && canControl('head');
   const inspector = personalDesk && (controlData.user?.role==='inspector' || supervisoryView);
+  const engineer = personalDesk && controlData.user?.role==='engineer';
   if (personalDesk) {
-    title = isMaster() ? 'Рабочий стол мастера' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : 'Рабочий стол сотрудника';
+    title = isMaster() ? 'Рабочий стол мастера' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;
@@ -461,7 +462,7 @@ function render() {
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
-  const report = {desk:personalDesk ? (controlData.user ? (isMaster() ? masterDesk : department ? departmentDesk : inspector ? inspectorDesk : employeeDesk) :
+  const report = {desk:personalDesk ? (controlData.user ? (isMaster() ? masterDesk : department ? departmentDesk : inspector ? inspectorDesk : engineer ? engineerDesk : employeeDesk) :
     ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
     controlResults:controlResultsReport, controlActs:controlActsReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];

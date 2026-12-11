@@ -441,6 +441,9 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .queue-kpi > small { grid-column: span 2; color: var(--muted); line-height: 1.35; }
 .queue-kpi strong { font-size: clamp(24px,1.65vw,38px); }
 .employee-desk-grid, .department-desk-grid { display: grid; align-items: start; gap: 14px; }
+.engineer-queues { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,520px),1fr)); gap: 14px; align-items: start; }
+.engineer-queues > .chart-card { min-width: 0; }
+.engineer-queues .control-sub { white-space: normal; }
 .employee-desk-grid { grid-template-columns: minmax(0,2fr) minmax(0,1fr); }
 .department-desk-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
 .department-desk-grid .chart-card { margin-bottom: 0; min-height: 200px; }

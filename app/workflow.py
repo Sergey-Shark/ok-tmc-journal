@@ -333,10 +333,12 @@ def list_requests(connection, user, tasks):
             continue
         items = positions.get(id_, [])
         assigned = linked.get(id_, [])
+        assigned_positions = {task['item_id'] for task in assigned}
         result.append(dict(id=id_, created=created, owner=owner, author=author, due=due, state=state,
                            note=note, review_note=review_note, items=items,
                            stage=request_stage(state,items,assigned),
                            task_count=len(assigned), card_count=sum(bool(task['card']) for task in assigned),
+                           unassigned_count=sum(item['id'] not in assigned_positions for item in items),
                            needs_act_count=sum(bool(task['card'] and task['card']['np'] and not task['act'])
                                                for task in assigned)))
     return result

@@ -103,6 +103,7 @@ const actLink = task=>task.act ? controlLink('controlActs/'+task.id,task.act.num
 const controlOperation = fields=>[fields.operation_no,fields.operation].filter(Boolean).join(' · ') || '—';
 
 function requestNext(item) {
+  if (controlData.user?.role==='engineer' && item.state==='accepted' && item.unassigned_count>0) return 'Назначить контролёра';
   return {
     draft:'Подать заявку',submitted:isMaster()?'Дождаться рассмотрения ОТК':'Рассмотреть в ОТК',returned:'Уточнить заявку',
     assigning:isMaster()?'Дождаться назначения задания':'Назначить контролёра',in_progress:'Ожидать результата задания',

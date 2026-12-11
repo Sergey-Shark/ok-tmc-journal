@@ -113,6 +113,7 @@ class JournalSmokeTest(unittest.TestCase):
             request_action(planner,'submit',request_id,details)
             request_action(head,'accept',request_id,{})
             self.assertEqual(state(request_id)['stage'],'assigning')
+            self.assertEqual(state(request_id)['unassigned_count'],2)
             first, second = [position['id'] for position in state(request_id)['items']]
             assigned = dict(assignee=2,due=due,check_quantity=2)
             with self.assertRaises(workflow.WorkflowError) as forbidden:
@@ -120,6 +121,7 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(forbidden.exception.status,403)
             task = action(head,'task',None,dict(assigned,item=first))['id']
             self.assertEqual(state(request_id)['stage'],'in_progress')
+            self.assertEqual(state(request_id)['unassigned_count'],1)
             card = dict(date='2026-12-07',checked=2,np=1,defects='Д1',description='Шероховатость',
                         measurements=[dict(parameter='Ra',first_value='0,64')])
             with self.assertRaises(workflow.WorkflowError):
@@ -127,6 +129,7 @@ class JournalSmokeTest(unittest.TestCase):
             entry = action(inspector,'card',task,card)['entry']
             self.assertEqual(state(request_id)['stage'],'assigning')
             good = action(head,'task',None,dict(assigned,item=second))['id']
+            self.assertEqual(state(request_id)['unassigned_count'],0)
             action(head,'card',good,{**card,'np':0,'defects':'','description':''})
             with self.assertRaises(workflow.WorkflowError) as outcome:
                 action(inspector,'act',good,{})
