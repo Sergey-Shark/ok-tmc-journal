@@ -257,14 +257,15 @@ function controlReport() {
 
 function taskDetail(task, view='task') {
   const actor = controlData.user;
-  const ownsTask = actor && task.assignee===actor.id;
+  const master = isMaster();
+  const ownsTask = !master && actor && task.assignee===actor.id;
   const {card,act,fields} = task;
   const values = '<dl class="task-fields">' +
     Object.entries(fields).filter(([,value])=>value).map(([key,value])=>'<div><dt>' + taskFields[key] +
       '</dt><dd>' + escape(value) + '</dd></div>').join('') + '</dl>';
   const download = (kind,label)=>'<a class="button secondary" href="/api/workflow/' + task.id + '/' + kind +
     '.xlsx">' + icon('download') + label + '</a>';
-  const cardBlock = card ? '<div class="card-result"><span>Карта <b>ОК-КРК-' + task.id + '</b></span><span>Дата ' +
+  const cardBlock = card && view!=='act' ? '<div class="card-result"><span>Карта <b>ОК-КРК-' + task.id + '</b></span><span>Дата ' +
     day(card.date) + '</span><span>Проверено <b>' + fmt(card.checked) + '</b></span><span>НП <b>' + fmt(card.np) +
     '</b></span><span>' + escape(task.inspector) + '</span></div>' +
     (card.defects.length ? '<p class="card-note">Дефекты: ' + escape(card.defects.join(', ')) + '</p>' : '') +
@@ -288,7 +289,7 @@ function taskDetail(task, view='task') {
         controlButton('act','Оформить акт ОК',task.id,true) : '');
   } else if (act) {
     const isOpen = act.status==='open';
-    let actions = print('act','Печать акта') + download('act','Акт Excel');
+    let actions = master ? '' : print('act','Печать акта') + download('act','Акт Excel');
     if (isOpen && canControl('engineer','head')) {
       const stage = controlActStage(task);
       if (stage.index===0) actions += controlButton('act-review','Перейти к определению мер',task.id);
@@ -299,11 +300,11 @@ function taskDetail(task, view='task') {
     }
     if (isOpen && (ownsTask || canControl('engineer','head'))) actions += controlButton('recheck','Повторный контроль',task.id);
     if (isOpen && canControl('head')) actions += controlButton('approve','Утвердить акт',task.id,true);
-    const measures = reportTable(['Вид','Код дефекта','Причина','Мера','Исполнитель','Срок','Результат','Действие'],
+    const measures = reportTable(['Вид','Код дефекта','Причина','Мера','Исполнитель','Срок','Результат',master?'Выполнено':'Действие'],
       act.measures.map(measure=>[
         measure.kind==='design'?'Конструкторская':'Технологическая',escape(measure.defect || '—'),
         escape(measure.cause || '—'),escape(measure.description),escape(measure.name),day(measure.due),
-        escape(measure.result || '—'),isOpen && !measure.completed && (actor?.id===measure.owner || canControl('head')) ?
+        escape(measure.result || '—'),!master && isOpen && !measure.completed && (actor?.id===measure.owner || canControl('head')) ?
           controlButton('measure-result','Внести результат',task.id+'-'+measure.id) : escape(measure.completed ? day(measure.completed) : '—')
       ]));
     actCard = reportCard('Акт ОК № ' + escape(act.number),
@@ -312,7 +313,7 @@ function taskDetail(task, view='task') {
         (act.history?.length ? '<h3>История действий по акту</h3>' + reportTable(['Дата','Сотрудник','Действие'],act.history.map(event=>[
           day(event.at.slice(0,10)),escape(event.actor),escape(event.action)
         ])) : ''),
-      '<div class="actions">' + actions + '</div>');
+      actions ? '<div class="actions">' + actions + '</div>' : '');
   }
   if (view==='act') return actCard;
   return '<div id="task-detail" tabindex="-1">' + reportCard('Задание № ' + task.id,'Контролёр: ' + escape(task.assignee_name) +

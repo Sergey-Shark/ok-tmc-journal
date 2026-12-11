@@ -23,6 +23,8 @@ from print_forms import PrintError, render_pdf
 from print_labels import render_labels
 
 DICTIONARIES = ('Код дефекта НП', 'Код причины НП')
+PRODUCTION_COLUMNS = {'area':17, 'operation':12, 'operation_no':13}
+RISK_COLUMNS = {1, 2, 4, 12, 13, 19, 20, 45, *range(21, 43)}
 
 ROOT = Path(__file__).resolve().parent
 VERSION_FILE = ROOT.parent / 'version.json'
@@ -169,12 +171,38 @@ def import_file(source, actor=None):
     return {'records': added[0], 'stages': added[1]}
 
 
-def load():
+def production_catalog(connection, records, additions):
+    values = {key: set() for key in PRODUCTION_COLUMNS}
+    for key, index in PRODUCTION_COLUMNS.items():
+        values[key].update(row[index] for _, *row in records if index < len(row))
+        values[key].update(additions.get(key, ()))
+    for (payload,) in connection.execute('SELECT data FROM control_request_items UNION ALL SELECT data FROM control_tasks'):
+        fields = json.loads(payload)
+        for key in values:
+            values[key].add(fields.get(key, ''))
+    return {key: sorted({str(clean(value)) for value in options if clean(value) != ''})
+            for key, options in values.items()}
+
+
+def load(*, master=False, include_catalog=False):
     with database() as connection:
         payload = {k: json.loads(v) for k, v in connection.execute('SELECT key,value FROM meta')}
-        payload['production_remarks'] = payload.get('production_remarks', []) + workflow.native_remarks(connection)
+        additions = payload.pop('production_catalog_additions', {})
+        if not master:
+            payload['production_remarks'] = payload.get('production_remarks', []) + workflow.native_remarks(connection)
         for table in ('records', 'stages'):
+            if master and table == 'stages':
+                continue
             payload[table] = [[i, *json.loads(v)] for i, v in connection.execute(f'SELECT id,data FROM {table} ORDER BY id')]
+        if include_catalog:
+            catalog = production_catalog(connection, payload['records'], additions)
+    if master:
+        # Risk history needs only these journal fields. Hide full records and register metadata.
+        history = [[index, *(value if col in RISK_COLUMNS else '' for col, value in enumerate(row))]
+                   for index, (_, *row) in enumerate(payload['records'], 1)]
+        payload = {'headers': payload['headers'], 'records': history, **{key: payload.get(key, {}) for key in DICTIONARIES}}
+    if include_catalog:
+        payload['production_catalog'] = catalog
     return payload
 
 
@@ -255,14 +283,20 @@ class Handler(BaseHTTPRequestHandler):
         if shared and not user:
             self.json({'error':'Войдите под своей учётной записью'},401)
             return
+        master = bool(user and user[2]=='planner')
+        if master and self.path.startswith('/api/') and self.path not in ('/api/data', '/api/workflow'):
+            self.json({'error':'Раздел недоступен мастеру'},403)
+            return
         if self.path == '/api/data':
-            self.json({**load(), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+            self.json({**load(master=master, include_catalog=True), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
                 with database() as connection:
                     data = workflow.list_tasks(connection,user)
                     if self.path == '/api/workflow':
+                        if master:
+                            data = workflow.master_workspace(data)
                         self.json(data)
                         return
                     match = re.fullmatch(r'/api/workflow/(\d+)/(card|act)\.(xlsx|pdf|print)',self.path)
@@ -334,6 +368,9 @@ class Handler(BaseHTTPRequestHandler):
             shared, user = self.identity()
             if shared and not user:
                 raise workflow.WorkflowError('Войдите под своей учётной записью',401)
+            if user and user[2]=='planner' and not (self.command=='POST' and re.fullmatch(
+                    r'/api/workflow/request/(?:\d+/)?(?:save|submit)', self.path)):
+                raise workflow.WorkflowError('Мастер может оформлять только свои заявки',403)
             actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
             if self.command == 'POST' and self.path in ('/api/workflow/labels.pdf', '/api/workflow/labels.print', '/api/workflow/labels/printed'):
                 payload = json.loads(raw)
@@ -374,6 +411,26 @@ class Handler(BaseHTTPRequestHandler):
                 if shared:
                     raise workflow.WorkflowError('В общей базе сотрудники оформляют документы в программе',403)
                 self.json(import_file(io.BytesIO(raw), actor))
+                return
+            if self.path == '/api/production-catalog' and self.command == 'POST':
+                if shared:
+                    workflow.authorize(user, ('engineer','head'))
+                group, value = json.loads(raw)
+                if group not in PRODUCTION_COLUMNS or not isinstance(value, str):
+                    raise ValueError('Укажите справочник и значение')
+                value = clean(value)
+                if not value or len(value) > 4000:
+                    raise ValueError('Введите значение длиной до 4000 символов')
+                with database() as connection:
+                    connection.execute('BEGIN IMMEDIATE')
+                    stored = connection.execute("SELECT value FROM meta WHERE key='production_catalog_additions'").fetchone()
+                    additions = json.loads(stored[0]) if stored else {}
+                    entries = additions.setdefault(group, [])
+                    if value not in entries:
+                        entries.append(value)
+                        connection.execute("INSERT OR REPLACE INTO meta VALUES ('production_catalog_additions',?)", (encode(additions),))
+                        log_action(connection, actor, 'Дополнение производственного справочника', value)
+                self.json({'ok': True})
                 return
             if self.path == '/api/dictionary' and self.command == 'POST':
                 if shared: workflow.authorize(user,('engineer','head'))

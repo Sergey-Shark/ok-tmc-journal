@@ -148,6 +148,10 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(closed.exception.status,409)
             with server.database() as connection:
                 item = next(item for item in workflow.list_tasks(connection,head)['tasks'] if item['id']==task)
+                master = workflow.master_workspace(workflow.list_tasks(connection,planner))
+            self.assertEqual([entry['id'] for entry in master['requests']], [request_id])
+            self.assertEqual([act['id'] for act in master['tasks']], [task])
+            self.assertNotIn('measurements', master['tasks'][0]['card'])
             self.assertEqual([event['action'] for event in item['act']['history']], [
                 'Оформлен акт ОК', workflow.ACT_REVIEWED, workflow.ACT_SUBMITTED, 'Утверждён акт ОК',
             ])

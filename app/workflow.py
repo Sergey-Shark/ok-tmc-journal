@@ -264,6 +264,16 @@ def list_tasks(connection, user):
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 
 
+def master_workspace(data):
+    requests = [item for item in data['requests'] if item['owner'] == data['user']['id']]
+    owned = {item['id'] for item in requests}
+    acts = [dict(id=task['id'], request_id=task['request_id'], act=task['act'],
+                 fields={key: task['fields'].get(key, '') for key in ('product', 'operation', 'operation_no', 'area', 'lot')},
+                 card={key: task['card'][key] for key in ('np', 'description', 'defects')})
+            for task in data['tasks'] if task['act'] and task['request_id'] in owned]
+    return dict(user=data['user'], today=data['today'], employees=[], requests=requests, tasks=acts)
+
+
 def label_tasks(connection, user, data):
     authorize(user, ('inspector', 'head'))
     ids = data.get('tasks') if isinstance(data, dict) else None
@@ -325,7 +335,9 @@ def list_requests(connection, user, tasks):
         result.append(dict(id=id_, created=created, owner=owner, author=author, due=due, state=state,
                            note=note, review_note=review_note, items=items,
                            stage=request_stage(state,items,assigned),
-                           task_count=len(assigned), card_count=sum(bool(task['card']) for task in assigned)))
+                           task_count=len(assigned), card_count=sum(bool(task['card']) for task in assigned),
+                           needs_act_count=sum(bool(task['card'] and task['card']['np'] and not task['act'])
+                                               for task in assigned)))
     return result
 
 

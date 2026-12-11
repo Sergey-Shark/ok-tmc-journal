@@ -319,18 +319,30 @@ function deskReport(items) {
 }
 
 function toolsReport() {
-  const groups = codeGroups.map((label,i)=>[i,label]);
+  const groups = [...codeGroups,...productionCatalogs.map(([,label])=>label)].map((label,i)=>[i,label]);
   const source = codeGroups[codeGroup];
   const entries = Object.entries(data[source] || {}).filter(([code,label])=>normalize(code+' '+label).includes(normalize(codeSearch)))
     .sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true}));
-  return reportOptions(groups,codeGroup) + reportCard('Справочники кодов','Описания используются в формах и отчётах',
+  const catalog = productionCatalogs[codeGroup-codeGroups.length];
+  const body = catalog ? productionCatalogReport(catalog) : reportCard('Справочники кодов','Описания используются в формах и отчётах',
     '<input id="code-search" type="search" aria-label="Поиск кода" placeholder="Код или описание" value="' + escape(codeSearch) + '">' +
     reportTable(['Код','Описание','Действие'],entries.map(([code,label])=>[escape(code),escape(label),
       '<button class="text-button" data-dict="' + escape(code) + '">Изменить</button>'])),
-    '<button class="button secondary" data-dict="new">' + icon('plus') + 'Добавить код</button>') +
+    '<button class="button secondary" data-dict="new">' + icon('plus') + 'Добавить код</button>');
+  return reportOptions(groups,codeGroup) + body +
     reportCard('Журнал изменений','Последние 200 действий в базе; имя оператора указывается вручную',
       reportTable(['Дата и время (UTC)','Оператор','Действие','Объект'],auditLog.map(row=>row.map(escape))),
       '<a class="button secondary" href="/api/backup">' + icon('download') + 'Резервная копия SQLite</a>');
+}
+
+function productionCatalogReport([key,label]) {
+  const entries = (data.production_catalog?.[key] || []).filter(value=>normalize(value).includes(normalize(codeSearch)))
+    .sort(catalogOrder);
+  return reportCard(label,'Значения для формы заявки на контроль',
+    '<input id="code-search" type="search" aria-label="Поиск значения" value="'+escape(codeSearch)+'">'+
+    reportTable([taskFields[key]],entries.map(value=>[escape(value)])),
+    !data.shared || ['engineer','head','admin'].includes(data.user?.role) ?
+      '<button class="button secondary" data-dict="new">'+icon('plus')+'Добавить значение</button>' : '');
 }
 
 function auxiliaryDialog(title, body, save, {submitLabel='Сохранить',secondarySubmit=''}={}) {
@@ -379,6 +391,12 @@ function editStage(key) {
 }
 
 function editDictionary(key) {
+  const catalog = productionCatalogs[codeGroup-codeGroups.length];
+  if (catalog) {
+    auxiliaryDialog(catalog[1],textField(taskFields[catalog[0]],'value',{required:true,limit:4000}),
+      fields=>postJSON('production-catalog',[catalog[0],fields.get('value')]));
+    return;
+  }
   const name = codeGroups[codeGroup];
   const code = key==='new' ? '' : key;
   auxiliaryDialog(name,'<div class="form-grid"><label>Код<input required name="code" value="' + escape(code) + '"' +

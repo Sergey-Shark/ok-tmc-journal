@@ -7,6 +7,9 @@ const requestStages = {
   awaiting_decision:['Контроль выполнен, ожидается решение по акту','amber'], closed:['Заявка закрыта','green']
 };
 const requestPrimaryFields = ['product','designation','lot','serial','area','operation','operation_no','mtp'];
+const productionCatalogs = [['area','Участки'],['operation','Производственные операции'],
+  ['operation_no','Номера производственных операций']];
+const catalogOrder = (a,b)=>a.localeCompare(b,'ru',{numeric:true}) || a.localeCompare(b,'ru');
 
 function requestBadge(stage) {
   const [label,tone] = requestStages[stage];
@@ -25,7 +28,13 @@ function requestReport() {
   const id = Number(location.hash.split('/')[1]);
   const selected = controlData.requests.find(request=>request.id===id);
   if (selected) return requestDetail(selected);
-  return controlRequestRegistry(controlData.requests);
+  return isMaster() ? masterDesk() : controlRequestRegistry(controlData.requests);
+}
+
+function masterDesk() {
+  const requests = [...controlData.requests].sort((a,b)=>
+    Number(b.stage==='returned') - Number(a.stage==='returned') || b.id-a.id);
+  return '<h2>Мои заявки</h2>'+controlRequestRegistry(requests);
 }
 
 function requestDetail(request) {
@@ -40,15 +49,15 @@ function requestDetail(request) {
   const since = request.created.slice(0,10);
   const relatedTasks = controlData.tasks.filter(task=>task.request_id===id);
   const openActs = relatedTasks.filter(task=>task.act && task.act.status!=='approved').length;
-  const needsAct = relatedTasks.filter(task=>task.card?.np && !task.act).length;
+  const needsAct = request.needs_act_count;
   const approvedActs = relatedTasks.filter(task=>task.act?.status==='approved').length;
   const areas = [...new Set(items.map(item=>item.fields.area).filter(Boolean))].join(' · ');
   const positionLinks = items.map((item,index)=>[
     '<a class="text-button" href="#request-risk-'+item.id+'" data-request-risk-link="'+item.id+'">'+escape((index+1)+'. '+item.fields.product)+'</a>',
     escape(item.fields.designation || '—'),escape(item.fields.lot || item.fields.serial || '—'),
     escape(controlOperation(item.fields)),fmt(item.quantity)+' шт.',
-    (related.get(item.id) || []).map(task=>taskLink(task.id)).join(' ') || '—',
-    canAssign ? requestButton('assign','Создать задание',item.id,true) : '—'
+    ...(isMaster() ? [] : [(related.get(item.id) || []).map(task=>taskLink(task.id)).join(' ') || '—',
+      canAssign ? requestButton('assign','Создать задание',item.id,true) : '—'])
   ]);
   const risks = items.map((item,index)=>{
     const fields = item.fields;
@@ -60,7 +69,8 @@ function requestDetail(request) {
         '<details class="request-risk-all"><summary>Все операции по номенклатуре</summary>'+
         operationRisk(productOnly,null,{until:since,history:true})+'</details>' : '')+'</details>';
   }).join('');
-  return '<div class="report-switch"><a class="button secondary" href="#requests">← Все заявки</a></div>'+
+  return '<div class="report-switch"><a class="button secondary" href="'+
+    (isMaster()?'#desk">← Мои заявки':'#requests">← Все заявки')+'</a></div>'+
     reportCard('Заявка № '+id,day(since),'<div class="request-overview">'+
       '<div><h3>'+escape(areas || 'Производственный участок')+'</h3>'+requestBadge(stage)+
         '<small class="control-sub">Следующий шаг</small><b>'+escape(requestNext(request))+'</b></div>'+
@@ -75,11 +85,14 @@ function requestDetail(request) {
       ['Карты контроля',fmt(request.card_count)+' из '+fmt(request.task_count)],
       ['Акты ОК',fmt(openActs)+' в работе · '+fmt(approvedActs)+' утверждено'+(needsAct?' · требуется '+fmt(needsAct):'')]
     ].map(([label,value])=>'<span>'+label+'<b>'+value+'</b></span>').join('')+'</div>'+
-    reportCard('Позиции на проверку','',reportTable(['Продукция','Обозначение','Партия','Операция','Предъявлено','Задания','Назначение'],positionLinks))+
-    reportCard('Задания по заявке','',reportTable(['Задание','Контролёр','Срок','Этап','Карта','Акт ОК'],relatedTasks.map(task=>[
+    reportCard('Позиции на проверку','',reportTable(['Продукция','Обозначение','Партия','Операция','Предъявлено',
+      ...(isMaster()?[]:['Задания','Назначение'])],positionLinks))+
+    (isMaster() ? reportCard('Акты по заявке','',reportTable(['Акт','Дата','Продукция','Этап'],relatedTasks.map(task=>[
+      actLink(task),day(task.act.issued),escape(task.fields.product),escape(controlActStage(task).label)
+    ]))) : reportCard('Задания по заявке','',reportTable(['Задание','Контролёр','Срок','Этап','Карта','Акт ОК'],relatedTasks.map(task=>[
       taskLink(task.id),escape(task.assignee_name),day(task.due),outcome(controlStatus(task)),
       task.card ? resultLink(task.id) : '—',actLink(task)
-    ])));
+    ]))));
 }
 
 document.querySelector('#main').addEventListener('click',event=>{
@@ -94,8 +107,16 @@ document.querySelector('#main').addEventListener('click',event=>{
 });
 
 function requestPosition(index,item) {
-  const field = key=>textField(taskFields[key],key+'-'+index,
-    {required:key==='product',value:item?.fields[key] || '',limit:4000,type:key==='instructions'?'textarea':'text'});
+  const field = key=>{
+    const value = item?.fields[key] || '';
+    const name = key+'-'+index;
+    if (!productionCatalogs.some(([group])=>group===key)) return textField(taskFields[key],name,
+      {required:key==='product',value,limit:4000,type:key==='instructions'?'textarea':'text'});
+    const values = [...new Set([...(data.production_catalog?.[key] || []),value])].filter(Boolean).sort(catalogOrder);
+    return '<label>'+taskFields[key]+'<select name="'+name+'"><option value="">'+
+      (values.length?'Выберите значение':'Справочник пока пуст')+'</option>'+values.map(option=>
+      '<option value="'+escape(option)+'"'+(option===value?' selected':'')+'>'+escape(option)+'</option>').join('')+'</select></label>';
+  };
   return '<fieldset class="measurement-line entry-section" data-request-position="'+index+'"><legend>Позиция</legend>'+
     '<div class="form-grid">'+requestPrimaryFields.map(field).join('')+
     textField('Количество предъявлено, шт.','quantity-'+index,{type:'number',required:true,min:1,value:item?.quantity || ''})+
@@ -247,8 +268,8 @@ function operationRisk(fields,exclude=null,{until='',history=false}={}) {
       const latest = [...matches].sort(newestFirst).slice(0,20);
       content += '<details class="request-risk-all"><summary>Предыдущие проверки · '+fmt(matches.length)+
         (matches.length>latest.length?' · показаны последние '+latest.length:'')+'</summary>'+
-        reportTable(['Дата','Партия','Операция','Проверено','НП','Коды','Что выявлено'],latest.map(row=>[
-          day(row.values[1]),escape(row.values[10] || row.values[5] || '—'),
+        reportTable(['Дата',...(isMaster()?[]:['Партия']),'Операция','Проверено','НП','Коды','Что выявлено'],latest.map(row=>[
+          day(row.values[1]),...(isMaster()?[]:[escape(row.values[10] || row.values[5] || '—')]),
           escape([row.values[13],row.values[12]].filter(Boolean).join(' · ') || '—'),
           fmt(number(row.values[19])),fmt(number(row.values[20])),escape(row.defects.join(', ') || '—'),escape(row.values[45] || '—')
         ]))+'</details>';
