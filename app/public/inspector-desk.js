@@ -19,9 +19,11 @@ function inspectorDateTime(value,short=false) {
 }
 
 function inspectorDueBadge(due) {
-  const [label,tone] = deadlineTypes[queueDeadline(due)];
-  const date = due ? ' · <time datetime="'+escape(due)+'">'+day(due)+'</time>' : '';
-  return '<span class="queue-deadline '+tone+'">'+label+date+'</span>';
+  const deadline = queueDeadline(due);
+  const [label,tone] = deadlineTypes[deadline];
+  const later = deadline==='later';
+  const date = due ? '<time datetime="'+escape(due)+'">'+day(later ? due.slice(5) : due)+'</time>' : '';
+  return '<span class="queue-deadline '+tone+'">'+(later?'Срок: ':label+(due?' · ':''))+date+'</span>';
 }
 
 function inspectorLatestCard(task,tasks,today) {
