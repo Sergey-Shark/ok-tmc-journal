@@ -171,6 +171,10 @@ def import_file(source, actor=None):
     return {'records': added[0], 'stages': added[1]}
 
 
+def production_operation_numbers(value):
+    return [part for part in re.split(r'[,;/\s]+', str(value)) if re.fullmatch(r'[0-9]+', part)]
+
+
 def production_catalog(connection, records, additions):
     values = {key: set() for key in PRODUCTION_COLUMNS}
     for key, index in PRODUCTION_COLUMNS.items():
@@ -180,6 +184,7 @@ def production_catalog(connection, records, additions):
         fields = json.loads(payload)
         for key in values:
             values[key].add(fields.get(key, ''))
+    values['operation_no'] = {part for value in values['operation_no'] for part in production_operation_numbers(value)}
     return {key: sorted({str(clean(value)) for value in options if clean(value) != ''})
             for key, options in values.items()}
 
@@ -275,7 +280,8 @@ class Handler(BaseHTTPRequestHandler):
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
                   '/control-registers.js': ('control-registers.js','text/javascript'),
                   '/head-desk.js': ('head-desk.js','text/javascript'),
-                  '/inspector-desk.js': ('inspector-desk.js','text/javascript')}
+                  '/inspector-desk.js': ('inspector-desk.js','text/javascript'),
+                  '/engineer-desk.js': ('engineer-desk.js','text/javascript')}
         shared, user = self.identity() if self.path.startswith('/api/') else (False,None)
         if self.path == '/api/session':
             self.json({'shared':shared,'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
@@ -421,6 +427,8 @@ class Handler(BaseHTTPRequestHandler):
                 value = clean(value)
                 if not value or len(value) > 4000:
                     raise ValueError('Введите значение длиной до 4000 символов')
+                if group == 'operation_no' and not re.fullmatch(r'[0-9]+', value):
+                    raise ValueError('Введите один номер операции, например 20')
                 with database() as connection:
                     connection.execute('BEGIN IMMEDIATE')
                     stored = connection.execute("SELECT value FROM meta WHERE key='production_catalog_additions'").fetchone()
@@ -616,8 +624,9 @@ def seed_example_tasks():
         row = json.loads(raw)
         key = (row[2],row[4],row[12],row[13])
         if row[2] and row[12] and any(row[32:43]) and key != history:
+            operation_no = next(iter(production_operation_numbers(row[13])), '')
             samples.append(dict(product=str(row[2]),designation=str(row[4]),operation=str(row[12]),
-                                operation_no=str(row[13]),area=str(row[17]),quantity=10))
+                                operation_no=operation_no,area=str(row[17]),quantity=10))
             if len(samples)==2:
                 break
             history = key

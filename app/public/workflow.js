@@ -221,28 +221,6 @@ function employeeDesk() {
       employeeQueueTable(filtered)) + '</div>' + reportCard('Мой день',day(today),daySummary) + '</div>';
 }
 
-function engineerDesk() {
-  const requests = [...controlData.requests].sort((a,b)=>
-    (a.due || '9999').localeCompare(b.due || '9999') || a.created.localeCompare(b.created) || a.id-b.id);
-  const submitted = requests.filter(request=>request.state==='submitted');
-  const unassigned = requests.filter(request=>request.state==='accepted' && request.unassigned_count>0);
-  const queue = (title,items,assigning,emptyMessage)=>reportCard(title,fmt(items.length)+' · по сроку контроля',
-    items.length ? reportTable(['Заявка','Участок и продукция','Постановщик','Срок',assigning?'Без задания':'Позиций','Действие'],
-      items.map(request=>{
-        const areas = [...new Set(request.items.map(item=>item.fields.area).filter(Boolean))].join(' · ');
-        const products = [...new Set(request.items.map(item=>item.fields.product))].join(' · ');
-        const [,tone] = deadlineTypes[queueDeadline(request.due)];
-        return [requestLink(request.id),escape(products)+controlSub(areas),escape(request.author),
-          '<span class="queue-deadline '+tone+'">'+day(request.due)+'</span>',fmt(assigning?request.unassigned_count:request.items.length),
-          controlLink('requests/'+request.id,assigning?'Назначить задания':'Рассмотреть')];
-      })) : empty(emptyMessage));
-  const tasks = employeeQueue();
-  return deskHeader(false)+'<div class="engineer-queues">'+
-    queue('На рассмотрении ОТК',submitted,false,'Заявок на рассмотрении нет')+
-    queue('Требуется назначить задания',unassigned,true,'Все позиции принятых заявок распределены')+'</div>'+
-    reportCard('Мои задачи',fmt(tasks.length)+' · по сроку',employeeQueueTable(tasks));
-}
-
 function employeeSelect(label,key,allowed) {
   return '<label>' + label + '<select required name="' + key + '"><option value="">Выберите сотрудника</option>' +
     controlData.employees.filter(allowed).map(item=>'<option value="' + item.id + '">' + escape(item.name) +

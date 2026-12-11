@@ -373,6 +373,8 @@ def edit_request(connection, user, operation, request_id, data):
     positions = []
     for item in items:
         fields = {key:text(item,key,4000,key=='product') for key in TASK_FIELDS}
+        if fields['operation_no'] and not re.fullmatch(r'[0-9]+', fields['operation_no']):
+            raise WorkflowError('Укажите один номер производственной операции в каждой позиции')
         if not (fields['operation'] or fields['operation_no']):
             raise WorkflowError('Укажите наименование или номер операции для каждой позиции')
         positions.append((positive(item,'quantity'),json_text(fields)))

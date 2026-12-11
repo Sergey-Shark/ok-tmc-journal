@@ -10,6 +10,7 @@ const requestPrimaryFields = ['product','designation','lot','serial','area','ope
 const productionCatalogs = [['area','Участки'],['operation','Производственные операции'],
   ['operation_no','Номера производственных операций']];
 const catalogOrder = (a,b)=>a.localeCompare(b,'ru',{numeric:true}) || a.localeCompare(b,'ru');
+const operationNumbers = value=>String(value ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+$/.test(part));
 
 function requestBadge(stage) {
   const [label,tone] = requestStages[stage];
@@ -110,13 +111,16 @@ document.querySelector('#main').addEventListener('click',event=>{
 
 function requestPosition(index,item) {
   const field = key=>{
-    const value = item?.fields[key] || '';
+    const saved = item?.fields[key] || '';
+    const savedNumbers = key==='operation_no' ? [...new Set(operationNumbers(saved))] : [];
+    const value = key==='operation_no' ? (savedNumbers.length===1 ? savedNumbers[0] : '') : saved;
     const name = key+'-'+index;
     if (!productionCatalogs.some(([group])=>group===key)) return textField(taskFields[key],name,
       {required:key==='product',value,limit:4000,type:key==='instructions'?'textarea':'text'});
-    const values = [...new Set([...(data.production_catalog?.[key] || []),value])].filter(Boolean).sort(catalogOrder);
-    return '<label>'+taskFields[key]+'<select name="'+name+'"><option value="">'+
-      (values.length?'Выберите значение':'Справочник пока пуст')+'</option>'+values.map(option=>
+    const values = [...new Set([...(data.production_catalog?.[key] || []),...savedNumbers,value])].filter(Boolean).sort(catalogOrder);
+    const separate = savedNumbers.length>1;
+    return '<label>'+taskFields[key]+'<select name="'+name+'"'+(separate?' required':'')+'><option value="">'+
+      (separate?'Выберите один номер из '+escape(savedNumbers.join(', ')):values.length?'Выберите значение':'Справочник пока пуст')+'</option>'+values.map(option=>
       '<option value="'+escape(option)+'"'+(option===value?' selected':'')+'>'+escape(option)+'</option>').join('')+'</select></label>';
   };
   return '<fieldset class="measurement-line entry-section" data-request-position="'+index+'"><legend>Позиция</legend>'+
@@ -225,25 +229,25 @@ const normalizedOperationNumber = value=>normalize(value).replace(/^0+(?=\d+$)/,
 function operationProfile(fields) {
   return {
     designation:normalize(fields.designation),product:normalize(fields.product),operation:normalize(fields.operation),
-    opNo:normalizedOperationNumber(fields.operation_no)
+    opNos:operationNumbers(fields.operation_no).map(normalizedOperationNumber)
   };
 }
 
-function matchesOperation({designation,product,operation,opNo},fields) {
+function matchesOperation({designation,product,operation,opNos},fields) {
   return (designation ? normalize(fields.designation)===designation : normalize(fields.product)===product) &&
     (!operation || normalize(fields.operation)===operation) &&
-    (!opNo || normalizedOperationNumber(fields.operation_no)===opNo);
+    (!opNos.length || operationNumbers(fields.operation_no).some(number=>opNos.includes(normalizedOperationNumber(number))));
 }
 
 function operationRisk(fields,exclude=null,{until='',history=false}={}) {
   const profile = operationProfile(fields);
-  const {designation,product,operation,opNo} = profile;
-  if (!(product || designation) || (!history && !(operation || opNo))) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
+  const {designation,product,operation,opNos} = profile;
+  if (!(product || designation) || (!history && !operation && !opNos.length)) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
     '<p>Укажите деталь и производственную операцию для поиска в журнале.</p></section>';
   const matches = rows.filter(({id,values:v})=>id!==exclude &&
     (until ? v[1] && v[1]<until : !controlData.today || v[1]<=controlData.today) &&
     matchesOperation(profile,{designation:v[4],product:v[2],operation:v[12],operation_no:v[13]}));
-  const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNo && '№ операции'].filter(Boolean).join(' · ');
+  const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNos.length && '№ операции'].filter(Boolean).join(' · ');
   const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · журнал по '+day(controlData.today):'');
   let content = '<p>Предыдущих проверок с такими реквизитами в журнале нет.</p>';
   if (matches.length) {

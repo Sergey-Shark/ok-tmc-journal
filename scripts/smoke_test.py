@@ -39,6 +39,7 @@ class JournalSmokeTest(unittest.TestCase):
             sheet.append(headers)
             row = [''] * 54
             row[:3] = [1, '2026-01-12', 'Тестовое изделие']
+            row[13] = '035; 40, 55; 40'
             row[18:21] = [10, 4, 1]
             sheet.append(row)
             book.save(source)
@@ -51,6 +52,7 @@ class JournalSmokeTest(unittest.TestCase):
                     with urlopen(base + '/api/data', timeout=5) as response:
                         payload = json.load(response)
                     self.assertEqual(len(payload['records']), 1)
+                    self.assertEqual(payload['production_catalog']['operation_no'], ['035','40','55'])
                     self.assertEqual(payload.get('version'), getattr(server, 'VERSION', {}).get('version'))
                     id_, *record = payload['records'][0]
                     record[2] = 'Проверено повторно'
@@ -101,6 +103,8 @@ class JournalSmokeTest(unittest.TestCase):
                 dict(product='Деталь',designation='ДСЕ-1',operation='Токарная',operation_no='25',quantity=3),
                 dict(product='Годная деталь',operation_no='30',quantity=3)
             ])
+            with self.assertRaisesRegex(workflow.WorkflowError, 'один номер'):
+                request_action(planner,'submit',None,dict(details,items=[dict(details['items'][0],operation_no='25; 30')]))
             request_id = request_action(planner,'save',None,details)['id']
             self.assertEqual(state(request_id)['stage'],'draft')
             request_action(planner,'submit',request_id,details)
