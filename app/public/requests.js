@@ -265,7 +265,7 @@ function matchesOperation({designation,product,operation,opNos},fields) {
     (!opNos.length || operationNumbers(fields.operation_no).some(number=>opNos.includes(number)));
 }
 
-function operationRisk(fields,exclude=null,{until='',history=false}={}) {
+function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=false}={}) {
   const profile = operationProfile(fields);
   const {designation,product,operation,opNos} = profile;
   if (!(product || designation) || (!history && !operation && !opNos.length)) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
@@ -297,19 +297,22 @@ function operationRisk(fields,exclude=null,{until='',history=false}={}) {
       '</div><p>Числа рядом с кодами показывают количество записей. В одной записи может быть несколько кодов.</p>' :
       '<p>В найденных записях несоответствий нет.</p>');
     if (history) {
-      const latest = [...matches].sort(newestFirst).slice(0,20);
+      const sorted = [...matches].sort(newestFirst);
+      const latest = fullHistory ? sorted : sorted.slice(0,20);
       const documents = controlData.user?.role==='engineer' ? new Map(controlData.tasks.filter(task=>task.entry && task.card)
         .map(task=>[task.entry,task])) : null;
-      content += '<details class="request-risk-all"><summary>Предыдущие проверки · '+fmt(matches.length)+
-        (matches.length>latest.length?' · показаны последние '+latest.length:'')+'</summary>'+
-        reportTable(['Дата',...(isMaster()?[]:['Партия']),'Операция','Проверено','НП','Коды','Что выявлено',
+      const caption = 'Предыдущие проверки · '+fmt(matches.length)+
+        (matches.length>latest.length?' · показаны последние '+latest.length:'');
+      const table = reportTable(['Дата',...(isMaster()?[]:['Партия']),'Операция','Проверено','НП','Коды','Что выявлено',
           ...(documents?['Документы ОТК']:[])],latest.map(row=>{
           const task = documents?.get(row.id);
           return [day(row.values[1]),...(isMaster()?[]:[escape(row.values[10] || row.values[5] || '—')]),
             escape([row.values[13],row.values[12]].filter(Boolean).join(' · ') || '—'),
             fmt(number(row.values[19])),fmt(number(row.values[20])),escape(row.defects.join(', ') || '—'),escape(row.values[45] || '—'),
             ...(documents?[task ? resultLink(task.id)+(task.act?' '+actLink(task):'') : '—']:[])];
-        }))+'</details>';
+        }));
+      content += fullHistory ? '<h4>'+caption+'</h4>'+table :
+        '<details class="request-risk-all"><summary>'+caption+'</summary>'+table+'</details>';
     }
   }
   return '<section class="operation-risk"><h3>История несоответствий</h3><p>'+caption+'</p>'+content+'</section>';
