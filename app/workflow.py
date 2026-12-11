@@ -267,11 +267,12 @@ def list_tasks(connection, user):
 def master_workspace(data):
     requests = [item for item in data['requests'] if item['owner'] == data['user']['id']]
     owned = {item['id'] for item in requests}
-    acts = [dict(id=task['id'], request_id=task['request_id'], act=task['act'],
-                 fields={key: task['fields'].get(key, '') for key in ('product', 'operation', 'operation_no', 'area', 'lot')},
-                 card={key: task['card'][key] for key in ('np', 'description', 'defects')})
-            for task in data['tasks'] if task['act'] and task['request_id'] in owned]
-    return dict(user=data['user'], today=data['today'], employees=[], requests=requests, tasks=acts)
+    fields = ('product', 'designation', 'operation', 'operation_no', 'area', 'lot', 'serial')
+    results = [dict(id=task['id'], request_id=task['request_id'], item_id=task['item_id'],
+                    act=task['act'], card=task['card'], inspector=task['inspector'], check_quantity=task['check_quantity'],
+                    fields={key: task['fields'].get(key, '') for key in fields})
+               for task in data['tasks'] if task['card'] and task['request_id'] in owned]
+    return dict(user=data['user'], today=data['today'], employees=[], requests=requests, tasks=results)
 
 
 def label_tasks(connection, user, data):

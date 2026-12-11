@@ -150,8 +150,9 @@ class JournalSmokeTest(unittest.TestCase):
                 item = next(item for item in workflow.list_tasks(connection,head)['tasks'] if item['id']==task)
                 master = workflow.master_workspace(workflow.list_tasks(connection,planner))
             self.assertEqual([entry['id'] for entry in master['requests']], [request_id])
-            self.assertEqual([act['id'] for act in master['tasks']], [task])
-            self.assertNotIn('measurements', master['tasks'][0]['card'])
+            self.assertEqual([result['id'] for result in master['tasks']], [good,task])
+            self.assertIsNone(master['tasks'][0]['act'])
+            self.assertEqual(master['tasks'][1]['card']['measurements'][0]['first_value'],'0,64')
             self.assertEqual([event['action'] for event in item['act']['history']], [
                 'Оформлен акт ОК', workflow.ACT_REVIEWED, workflow.ACT_SUBMITTED, 'Утверждён акт ОК',
             ])

@@ -261,13 +261,14 @@ function taskDetail(task, view='task') {
   const ownsTask = !master && actor && task.assignee===actor.id;
   const {card,act,fields} = task;
   const values = '<dl class="task-fields">' +
-    Object.entries(fields).filter(([,value])=>value).map(([key,value])=>'<div><dt>' + taskFields[key] +
+    Object.entries(fields).filter(([key,value])=>value && (!master || key!=='product')).map(([key,value])=>'<div><dt>' + taskFields[key] +
       '</dt><dd>' + escape(value) + '</dd></div>').join('') + '</dl>';
   const download = (kind,label)=>'<a class="button secondary" href="/api/workflow/' + task.id + '/' + kind +
     '.xlsx">' + icon('download') + label + '</a>';
   const cardBlock = card && view!=='act' ? '<div class="card-result"><span>Карта <b>ОК-КРК-' + task.id + '</b></span><span>Дата ' +
     day(card.date) + '</span><span>Проверено <b>' + fmt(card.checked) + '</b></span><span>НП <b>' + fmt(card.np) +
-    '</b></span><span>' + escape(task.inspector) + '</span></div>' +
+    '</b></span><span>' + escape(task.inspector) + '</span>' +
+    (master ? outcome(card.np ? 'Не соответствует' : 'Соответствует') : '') + '</div>' +
     (card.defects.length ? '<p class="card-note">Дефекты: ' + escape(card.defects.join(', ')) + '</p>' : '') +
     (card.causes.length ? '<p class="card-note">Причины: ' + escape(card.causes.join(', ')) + '</p>' : '') +
     (card.description ? '<p class="card-note">' + escape(card.description) + '</p>' : '') +
@@ -277,10 +278,11 @@ function taskDetail(task, view='task') {
   const print = (kind,label)=>'<button type="button" class="button secondary" data-print="' + kind +
     '" data-task="' + task.id + '">' + icon('print') + label + '</button>';
   const canPrintLabel = canControl('head') || (actor?.role==='inspector' && task.inspector_id===actor.id);
-  const controls = card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
+  const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl('head') ? controlButton('card','Оформить карту',task.id,true) : '';
-  const resultCard = reportCard('Карта результатов контроля','Результаты из задания ОТК',cardBlock,controls);
+  const resultCard = reportCard('Карта результатов контроля',master ? escape(fields.product) : 'Результаты из задания ОТК',
+    (master ? values : '')+cardBlock,controls);
   if (view==='result') return resultCard;
   let actCard = '';
   if (card?.np && !act) {

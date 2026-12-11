@@ -159,7 +159,7 @@ function isMaster() {
 
 function masterSection() {
   const hash = location.hash;
-  if (/^#(requests|controlActs)\/[1-9]\d*$/.test(hash) || hash==='#controlActs') {
+  if (/^#(?:controlActs|controlResults)(?:\/[1-9]\d*)?$/.test(hash) || /^#requests\/[1-9]\d*$/.test(hash)) {
     return hash.slice(1).split('/')[0];
   }
   if (hash!=='#desk') history.replaceState(null,'','#desk');
@@ -365,8 +365,8 @@ function navigation(analytics) {
     '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
   const master = isMaster();
   const tabs = master ? [] : analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
-  $('#nav').innerHTML = master ? links([['desk','Рабочий стол мастера'],['controlActs','Акты несоответствий']],
-    section==='controlActs'?'controlActs':'desk','page') :
+  $('#nav').innerHTML = master ? links([['desk','Рабочий стол мастера'],['controlResults','Результаты контроля'],
+    ['controlActs','Акты несоответствий']],section==='requests'?'desk':section,'page') :
     links(primaryTabs,analytics?'overview':tabs.length?'requests':section,tabs.length?'location':'page');
   $('#nav').hidden = false;
   $('#subnav').hidden = !tabs.length;
