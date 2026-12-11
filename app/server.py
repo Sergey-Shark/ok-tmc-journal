@@ -652,9 +652,10 @@ def seed_example_tasks():
         key = (row[2],row[4],row[12],row[13])
         if row[2] and row[12] and any(row[32:43]) and key != history:
             operation_no = next(iter(production_operation_numbers(row[13])), '')
+            control_no = next(iter(workflow.control_operation_numbers(str(clean(row[14])))), '015')
             designation = str(row[4]).strip()
             samples.append(dict(product=str(row[2]),designation=designation,operation=str(row[12]),
-                                operation_no=operation_no,control_no=str(clean(row[14]) or '015'),
+                                operation_no=operation_no,control_no=control_no,
                                 standard=f'Учебный пример · КД {designation}' if designation else 'Учебная карта контроля',
                                 area=str(row[17]),quantity=10))
             if len(samples)==2:

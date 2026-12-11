@@ -44,12 +44,16 @@ class JournalSmokeTest(unittest.TestCase):
             with server.database() as connection:
                 workflow.mutate_request(connection,engineer,'accept',request,{})
                 item_id = connection.execute('SELECT id FROM control_request_items WHERE request=?',(request,)).fetchone()[0]
+                connection.execute("UPDATE control_request_items SET data=json_set(data,'$.control_no','130; 145') WHERE id=?",(item_id,))
             task = dict(directory_assignee=directory_id,item=item_id,due=payload['due'],check_quantity=1)
-            for _ in range(2):
+            with self.assertRaisesRegex(workflow.WorkflowError, 'из заявки'), server.database() as connection:
+                workflow.mutate(connection,engineer,'task',None,dict(task,control_no='170'))
+            for number in ('130','145'):
                 with server.database() as connection:
-                    workflow.mutate(connection,engineer,'task',None,task)
+                    workflow.mutate(connection,engineer,'task',None,dict(task,control_no=number))
             with server.database() as connection:
                 listing = workflow.list_tasks(connection,engineer)
+                self.assertEqual([entry['fields']['control_no'] for entry in listing['tasks']],['145','130'])
                 self.assertEqual(len({entry['assignee'] for entry in listing['tasks']}),1)
                 self.assertTrue(all(entry['assignee_name']==name for entry in listing['tasks']))
                 self.assertNotIn(name,[person['name'] for person in listing['employees']])
@@ -157,6 +161,9 @@ class JournalSmokeTest(unittest.TestCase):
             ])
             with self.assertRaisesRegex(workflow.WorkflowError, 'один номер'):
                 request_action(planner,'submit',None,dict(details,items=[dict(details['items'][0],operation_no='25; 30')]))
+            with self.assertRaisesRegex(workflow.WorkflowError, 'номер контрольной операции'):
+                request_action(planner,'submit',None,dict(details,items=[dict(details['items'][0],control_no='130; 145')]))
+            self.assertEqual(workflow.control_operation_number('020.1'),'020.1')
             request_id = request_action(planner,'save',None,details)['id']
             self.assertEqual(state(request_id)['stage'],'draft')
             self.assertEqual(state(request_id)['items'][0]['fields']['operation_no'],'025')

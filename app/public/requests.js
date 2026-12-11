@@ -10,8 +10,17 @@ const requestPrimaryFields = ['product','designation','lot','serial','area','ope
 const productionCatalogs = [['area','Участки'],['operation','Производственные операции'],
   ['operation_no','Номера производственных операций']];
 const catalogOrder = (a,b)=>a.localeCompare(b,'ru',{numeric:true}) || a.localeCompare(b,'ru');
-const operationNumbers = value=>String(value ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+$/.test(part))
-  .map(part=>part.replace(/^0+(?=[0-9])/,'').padStart(3,'0'));
+const formatOperationNumber = number=>number.replace(/^0+(?=[0-9])/,'').padStart(3,'0');
+const operationNumbers = value=>String(value ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+$/.test(part)).map(formatOperationNumber);
+
+function controlOperationField(name,saved,readOnly=false) {
+  const numbers = [...new Set(String(saved ?? '').split(/[,;/\s]+/).filter(part=>/^[0-9]+(?:\.[0-9]+)*$/.test(part))
+    .map(part=>part.replace(/^[0-9]+/,formatOperationNumber)))];
+  if (numbers.length>1) return '<label>'+taskFields.control_no+'<select name="'+name+'" required>'+
+    '<option value="">Выберите один номер из заявки</option>'+numbers.map(number=>'<option>'+escape(number)+'</option>').join('')+
+    '</select></label>';
+  return textField(taskFields.control_no,name,{value:numbers[0] || '',readOnly:readOnly && numbers.length===1,limit:4000});
+}
 
 function requestBadge(stage) {
   const [label,tone] = requestStages[stage];
@@ -117,6 +126,7 @@ function requestPosition(index,item) {
     const savedNumbers = key==='operation_no' ? [...new Set(operationNumbers(saved))] : [];
     const value = key==='operation_no' ? (savedNumbers.length===1 ? savedNumbers[0] : '') : saved;
     const name = key+'-'+index;
+    if (key==='control_no') return controlOperationField(name,saved);
     if (!productionCatalogs.some(([group])=>group===key)) return textField(taskFields[key],name,
       {required:key==='product',value,limit:4000,type:key==='instructions'?'textarea':'text'});
     const values = [...new Set([...(data.production_catalog?.[key] || []),...savedNumbers,value])].filter(Boolean).sort(catalogOrder);
@@ -212,7 +222,7 @@ function assignRequestTask(itemId) {
       requestAssigneeSelect()+
       textField('Срок','due',{type:'date',required:true,value:request.due})+
       textField('Проверить, шт.','check_quantity',{type:'number',required:true,min:1,max:item.quantity,value:item.quantity})+
-      textField(taskFields.control_no,'control_no',{value:fields.control_no,readOnly:Boolean(fields.control_no),limit:4000})+
+      controlOperationField('control_no',fields.control_no,true)+
       textField(taskFields.standard,'standard',{value:fields.standard,readOnly:Boolean(fields.standard),limit:4000})+
       textField(taskFields.instructions,'instructions',{type:'textarea',value:fields.instructions,limit:4000}))+'</div>',
     async form=>{

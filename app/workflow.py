@@ -29,6 +29,7 @@ TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наи�
 MEASUREMENT_FIELDS = ('operation_no', 'parameter', 'tool', 'first', 'first_value',
                       'middle', 'middle_value', 'last', 'last_value', 'np_parts', 'np_decisions', 'note')
 DECISIONS = ('Допустить','Доработать','Брак','Решение факультативно')
+CONTROL_OPERATION_NUMBER = re.compile(r'[0-9]+(?:\.[0-9]+)*')
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS employees(
  id INTEGER PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL,
@@ -296,6 +297,20 @@ def format_operation_number(value):
     return (value.lstrip('0') or '0').zfill(3)
 
 
+def control_operation_number(value):
+    if not value:
+        return ''
+    if not CONTROL_OPERATION_NUMBER.fullmatch(value):
+        raise WorkflowError('Укажите один номер контрольной операции')
+    number, dot, suffix = value.partition('.')
+    return format_operation_number(number) + dot + suffix
+
+
+def control_operation_numbers(value):
+    return list(dict.fromkeys(control_operation_number(part) for part in re.split(r'[,;/\s]+', value or '')
+                              if CONTROL_OPERATION_NUMBER.fullmatch(part)))
+
+
 def label_tasks(connection, user, data):
     authorize(user, ('inspector', 'engineer', 'head'))
     ids = data.get('tasks') if isinstance(data, dict) else None
@@ -398,6 +413,7 @@ def edit_request(connection, user, operation, request_id, data):
             if not re.fullmatch(r'[0-9]+', fields['operation_no']):
                 raise WorkflowError('Укажите один номер производственной операции в каждой позиции')
             fields['operation_no'] = format_operation_number(fields['operation_no'])
+        fields['control_no'] = control_operation_number(fields['control_no'])
         if not (fields['operation'] or fields['operation_no']):
             raise WorkflowError('Укажите наименование или номер операции для каждой позиции')
         positions.append((positive(item,'quantity'),json_text(fields)))
@@ -463,9 +479,16 @@ def create_task(connection, user, data):
     if check_quantity > quantity:
         raise WorkflowError('Объём контроля не может превышать количество изделий в позиции')
     fields = json.loads(details)
-    for key in ('control_no','standard'):
-        if not fields.get(key) and key in data:
-            fields[key] = text(data,key,4000)
+    control_numbers = control_operation_numbers(fields.get('control_no'))
+    if len(control_numbers)==1:
+        fields['control_no'] = control_numbers[0]
+    else:
+        selected = control_operation_number(text(data,'control_no',4000))
+        if control_numbers and selected not in control_numbers:
+            raise WorkflowError('Выберите один номер контрольной операции из заявки')
+        fields['control_no'] = selected
+    if not fields.get('standard') and 'standard' in data:
+        fields['standard'] = text(data,'standard',4000)
     if 'instructions' in data:
         fields['instructions'] = text(data,'instructions',4000)
     task = connection.execute('INSERT INTO control_tasks(created_by,assignee,due,quantity,data) VALUES (?,?,?,?,?)',
