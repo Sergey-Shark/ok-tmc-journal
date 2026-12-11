@@ -592,10 +592,10 @@ def seed_example_tasks():
 
     def task(product, mtp, deadline=due):
         position = dict(product=product,mtp=mtp,quantity=10,area='Учебный участок',
-                        operation='Токарная обработка',operation_no='25')
+                        operation='Токарная обработка',operation_no='25',control_no='30',standard='Учебная карта контроля')
         [item] = example_request([position],deadline,accept=True)
         return action('engineer','task',None,dict(item=item,assignee=roles['inspector'][0],
-                      due=deadline,check_quantity=5,control_no='30',
+                      due=deadline,check_quantity=5,
                       instructions='Проверить размер и шероховатость'))['id']
 
     def card(task_id, np):
@@ -634,8 +634,11 @@ def seed_example_tasks():
         key = (row[2],row[4],row[12],row[13])
         if row[2] and row[12] and any(row[32:43]) and key != history:
             operation_no = next(iter(production_operation_numbers(row[13])), '')
-            samples.append(dict(product=str(row[2]),designation=str(row[4]),operation=str(row[12]),
-                                operation_no=operation_no,area=str(row[17]),quantity=10))
+            designation = str(row[4]).strip()
+            samples.append(dict(product=str(row[2]),designation=designation,operation=str(row[12]),
+                                operation_no=operation_no,control_no=str(clean(row[14]) or '015'),
+                                standard=f'Учебный пример · КД {designation}' if designation else 'Учебная карта контроля',
+                                area=str(row[17]),quantity=10))
             if len(samples)==2:
                 break
             history = key

@@ -6,7 +6,7 @@ const requestStages = {
   in_progress:['Контроль в работе','blue'],
   awaiting_decision:['Контроль выполнен, ожидается решение по акту','amber'], closed:['Заявка закрыта','green']
 };
-const requestPrimaryFields = ['product','designation','lot','serial','area','operation','operation_no','mtp'];
+const requestPrimaryFields = ['product','designation','lot','serial','area','operation','operation_no','mtp','control_no','standard'];
 const productionCatalogs = [['area','Участки'],['operation','Производственные операции'],
   ['operation_no','Номера производственных операций']];
 const catalogOrder = (a,b)=>a.localeCompare(b,'ru',{numeric:true}) || a.localeCompare(b,'ru');
@@ -58,7 +58,7 @@ function requestDetail(request) {
   const positionLinks = items.map((item,index)=>[
     '<a class="text-button" href="#request-risk-'+item.id+'" data-request-risk-link="'+item.id+'">'+escape((index+1)+'. '+item.fields.product)+'</a>',
     escape(item.fields.designation || '—'),escape(item.fields.lot || item.fields.serial || '—'),
-    escape(controlOperation(item.fields)),fmt(item.quantity)+' шт.',
+    escape(controlOperation(item.fields)),escape(item.fields.control_no || '—'),escape(item.fields.standard || '—'),fmt(item.quantity)+' шт.',
     ...(master ? [(related.get(item.id) || []).map(task=>resultLink(task.id)).join(' ') || '—'] : [
       (related.get(item.id) || []).map(task=>taskLink(task.id)).join(' ') || '—',
       canAssign ? requestButton('assign','Создать задание',item.id,true) : '—'])
@@ -89,7 +89,8 @@ function requestDetail(request) {
       ['Карты контроля',fmt(request.card_count)+' из '+fmt(request.task_count)],
       ['Акты ОК',fmt(openActs)+' в работе · '+fmt(approvedActs)+' утверждено'+(needsAct?' · требуется '+fmt(needsAct):'')]
     ].map(([label,value])=>'<span>'+label+'<b>'+value+'</b></span>').join('')+'</div>'+
-    reportCard('Позиции на проверку','',reportTable(['Продукция','Обозначение','Партия','Операция','Предъявлено',
+    reportCard('Позиции на проверку','',reportTable(['Продукция','Обозначение','Партия','Производственная операция',
+      taskFields.control_no,taskFields.standard,'Предъявлено',
       ...(master?['Результаты контроля']:['Задания','Назначение'])],positionLinks))+
     (master ? reportCard('Акты по заявке','',reportTable(['Акт','Дата','Продукция','Этап'],relatedTasks.filter(task=>task.act).map(task=>[
       actLink(task),day(task.act.issued),escape(task.fields.product),escape(controlActStage(task).label)
@@ -196,8 +197,8 @@ function assignRequestTask(itemId) {
       employeeSelect('Назначить контролёра','assignee',person=>person.role==='inspector')+
       textField('Срок','due',{type:'date',required:true,value:request.due})+
       textField('Проверить, шт.','check_quantity',{type:'number',required:true,min:1,max:item.quantity,value:item.quantity})+
-      textField(taskFields.control_no,'control_no',{value:fields.control_no})+
-      textField(taskFields.standard,'standard',{value:fields.standard})+
+      textField(taskFields.control_no,'control_no',{value:fields.control_no,readOnly:Boolean(fields.control_no),limit:4000})+
+      textField(taskFields.standard,'standard',{value:fields.standard,readOnly:Boolean(fields.standard),limit:4000})+
       textField(taskFields.instructions,'instructions',{type:'textarea',value:fields.instructions,limit:4000}))+'</div>',
     async form=>{
       const values = Object.fromEntries(form);

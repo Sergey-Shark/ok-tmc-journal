@@ -100,7 +100,8 @@ class JournalSmokeTest(unittest.TestCase):
             planner, inspector, head = (1,'Постановщик','planner'), (2,'Контролёр','inspector'), (3,'Начальник','head')
             due = '2026-12-10'
             details = dict(due=due,note='',items=[
-                dict(product='Деталь',designation='ДСЕ-1',operation='Токарная',operation_no='25',quantity=3),
+                dict(product='Деталь',designation='ДСЕ-1',operation='Токарная',operation_no='25',quantity=3,
+                     control_no='015',standard='Учебная КД ДСЕ-1'),
                 dict(product='Годная деталь',operation_no='30',quantity=3)
             ])
             with self.assertRaisesRegex(workflow.WorkflowError, 'один номер'):
@@ -124,7 +125,7 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError) as forbidden:
                 action(planner,'task',None,dict(assigned,item=first))
             self.assertEqual(forbidden.exception.status,403)
-            task = action(head,'task',None,dict(assigned,item=first))['id']
+            task = action(head,'task',None,dict(assigned,item=first,control_no='090',standard='Подмена'))['id']
             self.assertEqual(state(request_id)['stage'],'in_progress')
             self.assertEqual(state(request_id)['unassigned_count'],1)
             card = dict(date='2026-12-07',checked=2,np=1,defects='Д1',description='Шероховатость',
@@ -133,7 +134,7 @@ class JournalSmokeTest(unittest.TestCase):
                 action(inspector,'card',task,dict(card,checked=3))
             entry = action(inspector,'card',task,card)['entry']
             self.assertEqual(state(request_id)['stage'],'assigning')
-            good = action(head,'task',None,dict(assigned,item=second))['id']
+            good = action(head,'task',None,dict(assigned,item=second,control_no='020',standard='Учебный стандарт'))['id']
             self.assertEqual(state(request_id)['unassigned_count'],0)
             action(head,'card',good,{**card,'np':0,'defects':'','description':''})
             with self.assertRaises(workflow.WorkflowError) as outcome:
@@ -155,8 +156,11 @@ class JournalSmokeTest(unittest.TestCase):
                 action(head,'task',None,dict(assigned,item=first))
             self.assertEqual(closed.exception.status,409)
             with server.database() as connection:
-                item = next(item for item in workflow.list_tasks(connection,head)['tasks'] if item['id']==task)
+                tasks = {item['id']:item for item in workflow.list_tasks(connection,head)['tasks']}
+                item = tasks[task]
                 master = workflow.master_workspace(workflow.list_tasks(connection,planner))
+            self.assertEqual((item['fields']['control_no'],item['fields']['standard']), ('015','Учебная КД ДСЕ-1'))
+            self.assertEqual((tasks[good]['fields']['control_no'],tasks[good]['fields']['standard']), ('020','Учебный стандарт'))
             self.assertEqual([entry['id'] for entry in master['requests']], [request_id])
             self.assertEqual([result['id'] for result in master['tasks']], [good,task])
             self.assertIsNone(master['tasks'][0]['act'])

@@ -227,9 +227,9 @@ function employeeSelect(label,key,allowed) {
     '</option>').join('') + '</select></label>';
 }
 
-function textField(label,name,{type='text',required=false,value='',limit=500,min,max}={}) {
+function textField(label,name,{type='text',required=false,readOnly=false,value='',limit=500,min,max}={}) {
   const props = ' name="' + name + '"' + (required?' required':'') + ' maxlength="' + limit + '"' +
-    (min===undefined?'':' min="'+min+'"') + (max===undefined?'':' max="'+max+'"');
+    (readOnly?' readonly':'') + (min===undefined?'':' min="'+min+'"') + (max===undefined?'':' max="'+max+'"');
   return '<label>' + label + (type==='textarea' ? '<textarea' + props + '>' + escape(value) + '</textarea>' :
     '<input type="' + type + '"' + props + ' value="' + escape(value) + '">') + '</label>';
 }

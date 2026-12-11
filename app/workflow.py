@@ -422,9 +422,11 @@ def create_task(connection, user, data):
     if check_quantity > quantity:
         raise WorkflowError('Объём контроля не может превышать количество изделий в позиции')
     fields = json.loads(details)
-    for key in ('control_no','standard','instructions'):
-        if key in data:
+    for key in ('control_no','standard'):
+        if not fields.get(key) and key in data:
             fields[key] = text(data,key,4000)
+    if 'instructions' in data:
+        fields['instructions'] = text(data,'instructions',4000)
     task = connection.execute('INSERT INTO control_tasks(created_by,assignee,due,quantity,data) VALUES (?,?,?,?,?)',
                               (user[0],assignee[0],iso_date(data,'due'),quantity,json_text(fields))).lastrowid
     connection.execute('INSERT INTO control_request_tasks(task,item,check_quantity) VALUES (?,?,?)',
