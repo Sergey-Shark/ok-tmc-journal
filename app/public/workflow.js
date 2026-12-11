@@ -54,7 +54,7 @@ function canControl(...roles) {
 }
 
 function controlStatus(task) {
-  if (!task.card) return 'Задание выдано';
+  if (!task.card) return task.started_at ? 'В работе' : 'Задание выдано';
   if (!task.card.np) return 'Контроль завершён';
   if (!task.act) return 'Требуется акт ОК';
   return task.act.status==='approved' ? 'Акт утверждён' : 'Акт в работе';
@@ -251,7 +251,8 @@ function controlReport() {
     const queue = employeeQueue();
     return tabs + reportCard('Мои задачи',fmt(queue.length) + ' поручений по вашей роли',employeeQueueTable(queue));
   }
-  return selected ? '<div class="report-switch"><a class="button secondary" href="#workflow">К заданиям</a></div>'+
+  return selected ? '<div class="report-switch"><a class="button secondary" href="#desk">← На рабочий стол</a>'+
+    '<a class="button secondary" href="#workflow">К заданиям</a></div>'+
     taskDetail(selected) : tabs + controlTaskRegistry(visible);
 }
 
@@ -278,9 +279,13 @@ function taskDetail(task, view='task') {
   const print = (kind,label)=>'<button type="button" class="button secondary" data-print="' + kind +
     '" data-task="' + task.id + '">' + icon('print') + label + '</button>';
   const canPrintLabel = canPrintDepartmentLabels() || (actor?.role==='inspector' && task.inspector_id===actor.id);
+  const inspectionAction = ownsTask && actor.role==='inspector' && !task.started_at
+    ? controlButton('start','Начать контроль',task.id,true)
+    : controlButton('card','Оформить карту',task.id,true)+
+      (ownsTask && actor.role==='inspector' ? controlButton('return-to-queue','Вернуть в очередь',task.id) : '');
   const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
-    ownsTask || canControl('head') ? controlButton('card','Оформить карту',task.id,true) : '';
+    ownsTask || canControl('head') ? inspectionAction : '';
   const resultCard = reportCard('Карта результатов контроля',master ? escape(fields.product) : 'Результаты из задания ОТК',
     (master ? values : '')+cardBlock,controls);
   if (view==='result') return resultCard;
@@ -383,7 +388,7 @@ function focusControlRoute() {
   const target = measure || (step==='card' ? $('#task-card') : step==='act' || step==='measure' ? $('#task-act') : null)
     || $('#task-detail');
   if (target) {
-    target.scrollIntoView({block:'start'});
+    if (step) target.scrollIntoView({block:'start'});
     target.focus({preventScroll:true});
   }
 }

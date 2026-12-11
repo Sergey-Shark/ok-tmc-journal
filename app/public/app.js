@@ -469,6 +469,7 @@ function render() {
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
   const pageTitle = '<div class="page-heading' + (analytics?' analytics-heading':'') + '"><div><h1>' + title + '</h1>' +
     (description?'<p>'+description+'</p>':'') + '</div>' +
+    (inspector && !supervisoryView ? '<span class="inspector-heading-meta">'+escape(controlData.user.name)+' · '+day(controlData.today)+'</span>' : '')+
     (workflowPage || analytics ? '' : '<div class="period-label">' + icon('calendar') + '<span>' +
        day(filters.from || dates[0]) + ' — ' + day(filters.to || dates.at(-1)) + '</span></div>') + '</div>';
   const content = report ? report(items) : section==='overview' ?

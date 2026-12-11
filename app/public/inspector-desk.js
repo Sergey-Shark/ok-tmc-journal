@@ -5,50 +5,79 @@ let inspectorFilter = 'all';
 let inspectorDeskOwner = '';
 let inspectorUnprinted = true;
 const inspectorSelectedLabels = new Set();
+const inspectorTimestamp = new Intl.DateTimeFormat('ru-RU',{
+  timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'
+});
+const inspectorClock = new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'});
+
+function inspectorDateTime(value,short=false) {
+  const iso = value.replace(' ','T')+'Z';
+  const date = new Date(iso);
+  const sameDay = inspectorTimestamp.format(date).startsWith(day(controlData.today));
+  const display = (short && sameDay ? inspectorClock : inspectorTimestamp).format(date).replace(', ',' · ');
+  return '<time datetime="'+escape(iso)+'">'+escape(display)+'</time>';
+}
+
+function inspectorDueBadge(due) {
+  const deadline = queueDeadline(due);
+  const [label,tone] = deadlineTypes[deadline];
+  const later = deadline==='later';
+  const date = due ? '<time datetime="'+escape(due)+'">'+day(later ? due.slice(5) : due)+'</time>' : '';
+  return '<span class="queue-deadline '+tone+'">'+(later?'Срок':label)+(due?' · ':'')+date+'</span>';
+}
 
 function inspectorLatestCard(task,tasks,today) {
   if (!task) return null;
   const profile = operationProfile(task.fields);
-  if (!(profile.designation || profile.product) || !(profile.operation || profile.opNo)) return null;
+  if (!(profile.designation || profile.product) || !(profile.operation || profile.opNos.length)) return null;
   return tasks.filter(candidate=>candidate.id!==task.id && candidate.card?.date && candidate.card.date<=today &&
     matchesOperation(profile,candidate.fields))
     .sort((a,b)=>b.card.date.localeCompare(a.card.date) || b.id-a.id)[0] || null;
 }
 
 function inspectorTaskCard(task) {
-  if (!task) return reportCard('Текущее задание','',empty('В выбранном списке нет открытых заданий на контроль'));
+  const personal = !canControl('head');
+  if (!task) return reportCard('Текущее задание','',empty(personal ?
+    'Нет задания в работе. Откройте задание из очереди и нажмите «Начать контроль».' :
+    'В выбранном списке нет открытых заданий на контроль'));
   const {fields} = task;
-  const deadline = queueDeadline(task.due);
-  const [label,tone] = deadlineTypes[deadline];
-  const facts = [
-    ['Заявка и участок',[task.request_id && '№ '+task.request_id,fields.area].filter(Boolean).join(' · ')],
-    ['Партия или серия',fields.lot || fields.serial],['Операция',controlOperation(fields)],
-    ['Объём контроля',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.']
-  ];
-  const claim = '<div class="inspector-task-head"><span class="queue-kind lilac">Задание ОТК № '+task.id+
-    (canControl('head')?' · '+escape(task.assignee_name):'')+'</span>'+
-    '<span class="queue-deadline '+tone+'">'+label+(task.due?' · '+day(task.due):'')+'</span></div>';
-  const brief = '<dl class="inspector-facts scope">'+[
+  const request = ['Заявка и участок',[task.request_id && '№ '+task.request_id,fields.area].filter(Boolean).join(' · ')];
+  const quantity = ['Объём контроля',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
+  const batch = ['Партия или серия',fields.lot || fields.serial];
+  const facts = personal ? [
+    request,quantity,['Производственная операция',controlOperation(fields)],
+    ['№ контрольной операции',fields.control_no],['НД на контроль',fields.standard],['Что проверить',fields.instructions]
+  ] : [request,batch,['Операция',controlOperation(fields)],quantity];
+  if (personal && batch[1]) facts.push(batch);
+  const status = (personal ? '<span class="inspector-started"><span class="queue-deadline mint">В работе</span> С '+
+    inspectorDateTime(task.started_at,true)+'</span>' : '')+
+    inspectorDueBadge(task.due);
+  const taskLabel = personal ? '<a class="queue-kind lilac" href="#workflow/'+task.id+'">Задание ОТК № '+task.id+'</a>' :
+    '<span class="queue-kind lilac">Задание ОТК № '+task.id+' · '+escape(task.assignee_name)+'</span>';
+  const claim = '<div class="inspector-task-head">'+(personal?'':taskLabel)+status+'</div>';
+  const brief = personal ? '' : '<dl class="inspector-facts scope">'+[
     ['Что проверить',fields.instructions],['Требования',fields.standard]
   ].map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+escape(value || 'Не указано в задании')+'</dd></div>').join('')+'</dl>';
-  return '<section class="card chart-card inspector-task-card">'+claim+'<h2>'+escape(fields.product)+'</h2>'+
+  const history = '<button type="button" class="button secondary inspector-history-button" data-nomenclature-history="'+
+    task.id+'">История</button>';
+  return '<section class="card chart-card inspector-task-card">'+claim+
+    '<div class="inspector-nomenclature"><h2>'+escape(fields.product)+'</h2>'+history+'</div>'+
+    (personal?'<div class="inspector-task-no">'+taskLabel+'</div>':'')+
     '<dl class="inspector-facts">'+facts.map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+escape(value || '—')+'</dd></div>').join('')+
     '</dl>'+brief+'<div class="actions">'+controlButton('card','Внести результат',task.id,true)+
     '<a class="button secondary" href="#workflow/'+task.id+'">Открыть задание</a>'+
-    (task.request_id?'<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>':'')+'</div></section>';
+    (!personal && task.request_id?'<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>':'')+
+    '</div></section>';
 }
 
-function inspectorParameters(task,previous) {
-  if (!task) return reportCard('Параметры проверки','',empty('Здесь будут параметры выбранного задания'));
+function inspectorParameters(previous) {
   const content = previous?.card.measurements.length ?
     reportTable(['Параметр из предыдущей карты','Средство измерений','Последний записанный замер'],previous.card.measurements.map(line=>[
       escape(line.parameter || '—'),escape(line.tool || '—'),escape(line.last_value || line.middle_value || line.first_value || '—')
     ])) : empty('По этой детали и операции предыдущих карт с замерами нет');
   const source = previous ? '<a class="text-button" href="#controlResults/'+previous.id+'">ОК-КРК-'+previous.id+' ›</a>' : '';
-  return reportCard('Параметры текущей проверки',previous ? 'Замеры по совпадающей детали и операции · '+day(previous.card.date) :
-    'Результаты этой проверки появятся после оформления карты',content+
-      '<details class="inspector-history" open><summary>Предыдущие несоответствия по детали и операции</summary>'+
-      operationRisk(task.fields,task.entry)+'</details>',source);
+  return reportCard('Последние замеры по этой операции',previous ? day(previous.card.date) : '',
+    content,source);
 }
 
 function inspectorInstruments(previous) {
@@ -58,25 +87,37 @@ function inspectorInstruments(previous) {
       empty('В предыдущих картах средства измерений не указаны'));
 }
 
-function inspectorQueue(inspections,followups,task) {
+function inspectorQueue(inspections,task) {
   const filters = [['all','Все'],['today','Сегодня'],['late','Просрочено']];
   const tabs = '<div class="inspector-switch" aria-label="Фильтр заданий">'+filters.map(([key,label])=>
     '<button type="button" class="button '+(inspectorFilter===key?'primary':'secondary')+'" data-inspector-filter="'+key+
     '" aria-pressed="'+(inspectorFilter===key)+'">'+label+'</button>').join('')+'</div>';
   const selected = inspections.filter(item=>inspectorFilter==='all' || queueDeadline(item.due)===inspectorFilter);
   const items = selected.map(({task:item,due})=>{
-    const [label,tone] = deadlineTypes[queueDeadline(due)];
     const description = ['№ '+item.id,item.fields.area,controlOperation(item.fields),item.fields.lot,
       canControl('head') && item.assignee_name].filter(Boolean).join(' · ');
     return '<button class="inspector-queue-row" type="button" data-inspector-task="'+item.id+'" aria-pressed="'+
       (item===task)+'"><span class="badge blue">ОК</span><span><strong>'+escape(item.fields.product)+'</strong><small>'+
       escape(description)+'</small></span><span class="inspector-queue-qty"><b>'+fmt(item.check_quantity)+' шт.</b>'+
-      '<span class="queue-deadline '+tone+'">'+label+(due?' · '+day(due):'')+'</span></span></button>';
+      inspectorDueBadge(due)+'</span></button>';
   });
-  const related = followups.length ? '<details class="inspector-history"><summary>Другие поручения · '+fmt(followups.length)+
-    '</summary>'+employeeQueueTable(followups)+'</details>' : '';
   return reportCard((canControl('head')?'Задания ОТК':'Мои задания ОТК')+' · '+fmt(selected.length),'Выберите задание для проверки',
-    (items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'))+related,tabs);
+    items.length ? '<div class="inspector-queue">'+items.join('')+'</div>' : empty('По выбранным срокам заданий нет'),tabs);
+}
+
+function inspectorWaitingQueue(inspections,current) {
+  const waiting = inspections.filter(({task})=>task!==current);
+  const items = waiting.map(({task,due},index)=>{
+    const description = ['№ '+task.id,controlOperation(task.fields),fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
+    return '<li class="inspector-waiting-row"><span class="inspector-position">'+(index+1)+'</span><span class="inspector-waiting-info">'+
+      '<strong>'+escape(task.fields.product)+'</strong><small>'+escape(description.filter(Boolean).join(' · '))+'</small></span>'+
+      '<span class="inspector-created"><small>Создано</small>'+inspectorDateTime(task.created)+'</span>'+
+      inspectorDueBadge(due)+
+      '<a class="button secondary" href="#workflow/'+task.id+'" aria-label="Открыть задание № '+task.id+'">Открыть</a></li>';
+  });
+  return reportCard('Очередь заданий ОТК <span class="inspector-queue-count">'+fmt(waiting.length)+'</span>','',
+    items.length ? '<ol class="inspector-queue inspector-waiting-list">'+items.join('')+'</ol>' : empty('В очереди нет заданий'),
+    '<small class="inspector-heading-meta">По сроку контроля ↑</small>');
 }
 
 function canPrintDepartmentLabels() {
@@ -98,7 +139,7 @@ function inspectorLabelCards() {
     .sort((a,b)=>b.card.date.localeCompare(a.card.date) || b.id-a.id);
 }
 
-function inspectorLabels(ownerSelector='') {
+function inspectorLabels(ownerSelector='',compact=false) {
   const cards = inspectorLabelCards();
   const ids = new Set(cards.map(task=>task.id));
   for (const id of inspectorSelectedLabels) if (!ids.has(id)) inspectorSelectedLabels.delete(id);
@@ -111,12 +152,14 @@ function inspectorLabels(ownerSelector='') {
     '<div class="inspector-label-grid">'+tasks.map(task=>{
       const {card,fields} = task;
       const title = card.np ? 'НЕ БРАТЬ' : 'СООТВЕТСТВУЕТ';
-      return '<div class="inspector-label-item"><button type="button" class="inspector-label '+(card.np?'hold':'good')+
+    const printStatus = (card.np?'НП '+fmt(card.np)+' шт. · ':'')+(task.label_printed_at?'Печать отмечена':'Без отметки о печати');
+    return '<div class="inspector-label-item"><button type="button" class="inspector-label '+(card.np?'hold':'good')+
+        '" title="'+escape(printStatus)+
         '" aria-pressed="'+inspectorSelectedLabels.has(task.id)+'" data-inspector-label="'+task.id+'"><small>ОК-КРК-'+task.id+
         '</small><strong>'+title+'</strong><span>'+escape(fields.drawing || fields.product)+'</span>'+
-        (canPrintDepartmentLabels()?'<small>'+escape(task.inspector)+'</small>':'')+'<small>'+
-        (card.np?'НП '+fmt(card.np)+' шт. · ':'')+(task.label_printed_at?'Печать отмечена':'Без отметки о печати')+
-        '</small></button>'+resultLink(task.id)+'</div>';
+        (canPrintDepartmentLabels()?'<small>'+escape(task.inspector)+'</small>':'')+
+        (compact?'':'<small>'+printStatus+'</small>')+'</button>'+
+        (!compact || inspectorSelectedLabels.has(task.id)?resultLink(task.id):'')+'</div>';
     }).join('')+'</div></section>');
   const tools = '<div class="inspector-label-controls"><button type="button" class="button secondary" data-label-unprinted aria-pressed="'+
     inspectorUnprinted+'">Только ненапечатанные</button><button type="button" class="button secondary" data-label-all'+
@@ -124,8 +167,12 @@ function inspectorLabels(ownerSelector='') {
   const actions = '<div class="inspector-label-controls"><button type="button" class="button primary" data-label-action="print"'+
     (selected?'':' disabled')+'>'+icon('print')+'Печать ярлыков</button><button type="button" class="button secondary" data-label-action="printed"'+
     (selected?'':' disabled')+'>Отметить напечатанными</button></div>';
-  return reportCard('Печать ярлыков','100 × 70 мм · '+(canPrintDepartmentLabels()?'по картам отдела':'по оформленным вами картам'),ownerSelector+tools+actions+
-    (groups.length?'<div class="inspector-results">'+groups.join('')+'</div>':empty('В выбранном списке ярлыков нет')));
+  const results = groups.length?'<div class="inspector-results">'+groups.join('')+'</div>':empty('В выбранном списке ярлыков нет');
+  if (compact) {
+    return reportCard('Печать ярлыков','',tools+actions+results,
+      '<small class="inspector-heading-meta">100 × 70 мм</small>');
+  }
+  return reportCard('Печать ярлыков','100 × 70 мм · '+(canPrintDepartmentLabels()?'по картам отдела':'по оформленным вами картам'),ownerSelector+tools+actions+results);
 }
 
 async function actOnInspectorLabels(button,action) {
@@ -186,25 +233,63 @@ function inspectorOwnerSelector(tasks,label='Сотрудник') {
       escape(person.name)+'</option>').join('')+'</select></label>';
 }
 
+function showNomenclatureHistory(task) {
+  const {product,designation} = task.fields;
+  const previous = inspectorLatestCard(task,controlData.tasks,controlData.today);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'inspector-history-dialog';
+  dialog.setAttribute('aria-labelledby','inspector-history-title');
+  dialog.innerHTML = '<form method="dialog"><div class="dialog-heading"><div>'+
+    '<h2 id="inspector-history-title">История · '+escape(product || designation)+'</h2>'+
+    (designation && product ? '<p class="muted">'+escape(designation)+'</p>' : '')+
+    '</div><button class="icon-button" aria-label="Закрыть" autofocus>'+icon('close')+'</button></div>'+
+    '<div class="dialog-body">'+operationRisk({product,designation},task.entry,{history:true,fullHistory:true})+
+    inspectorParameters(previous)+'</div></form>';
+  dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+  dialog.addEventListener('click',event=>{ if (event.target.closest('a[href^="#"]')) dialog.close(); });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function inspectorDesk() {
   const {tasks,today} = controlData;
   const supervisor = canControl('head');
   const queue = employeeQueue();
   const inspections = supervisor ? tasks.filter(task=>!task.card && inspectorScope(task.assignee))
-    .map(task=>({task,due:task.due})).sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') || b.task.id-a.task.id) :
+    .map(task=>({task,due:task.due})) :
     queue.filter(item=>item.kind==='inspect');
-  const followups = supervisor ? [] : queue.filter(item=>item.kind!=='inspect');
+  inspections.sort((a,b)=>Number(!a.due)-Number(!b.due) ||
+    (a.due || '').localeCompare(b.due || '') ||
+    a.task.created.localeCompare(b.task.created) || a.task.id-b.task.id);
   const cards = inspectorCards();
-  const current = inspections.find(({task})=>task.id===inspectorSelection)?.task || inspections[0]?.task;
+  const current = supervisor ? inspections.find(({task})=>task.id===inspectorSelection)?.task || inspections[0]?.task :
+    inspections.find(({task})=>task.started_at)?.task;
   const previous = inspectorLatestCard(current,tasks,today);
-  return deskHeader(false)+(supervisor?inspectorOwnerSelector(tasks):'')+'<div class="inspector-desk-grid">'+
-    '<div class="inspector-main">'+inspectorTaskCard(current)+'</div><div class="inspector-day">'+inspectorDay(cards,inspections,today)+'</div>'+
-    '<div class="inspector-parameters">'+inspectorParameters(current,previous)+'</div><div class="inspector-equipment">'+inspectorInstruments(previous)+'</div>'+
-    '<div class="inspector-active">'+inspectorQueue(inspections,followups,current)+'</div><div class="inspector-recent">'+inspectorLabels()+'</div>'+
-    '<div class="inspector-history-week">'+inspectorWeek(cards,today)+'</div></div>';
+  return (supervisor ? deskHeader(false)+inspectorOwnerSelector(tasks) : '')+
+    '<div class="inspector-desk-grid inspector-desk-current">'+
+    '<div class="inspector-stack inspector-overview">'+inspectorDay(cards,inspections,today)+
+    inspectorInstruments(previous)+inspectorWeek(cards,today)+'</div>'+
+    '<div class="inspector-stack inspector-work">'+inspectorTaskCard(current)+
+    (supervisor ? inspectorQueue(inspections,current) : inspectorWaitingQueue(inspections,current))+'</div>'+
+    '<div class="inspector-stack inspector-print">'+inspectorLabels('',true)+'</div></div>';
 }
 
 function handleInspectorDeskClick(button) {
+  if (button.hasAttribute('data-nomenclature-history')) {
+    const task = controlData.tasks.find(item=>item.id===Number(button.dataset.nomenclatureHistory));
+    if (task) showNomenclatureHistory(task);
+    return true;
+  }
+  const action = button.dataset.control;
+  if (action==='start' || action==='return-to-queue') {
+    button.disabled = true;
+    postJSON('workflow/'+button.dataset.id+'/'+action,{}).then(async ()=>{
+      await refreshControl();
+      if (location.hash!=='#desk') location.hash = 'desk';
+      else render();
+    }).catch(issue=>notify(issue.message,true)).finally(()=>{button.disabled = false;});
+    return true;
+  }
   const {inspectorFilter:filter,inspectorTask:task,inspectorLabel:label,labelDay,labelAction} = button.dataset;
   if (labelAction) {
     actOnInspectorLabels(button,labelAction);
