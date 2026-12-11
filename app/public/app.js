@@ -116,6 +116,7 @@ async function refresh() {
     return;
   }
   $('#operator').hidden = data.shared;
+  if (!data.shared) $('#operator-staff').replaceChildren(...staffNames().map(name=>new Option(name,name)));
   $('#add').hidden = data.shared;
   $('#import').hidden = data.shared;
   $('#sign-out').hidden = !data.shared;
@@ -515,7 +516,9 @@ function editRecord(id) {
       return '<label>' + label + '<select name="f' + i + '"><option value="">—</option>' +
         options.map(v=>'<option' + (v===values[i]?' selected':'') + '>' + escape(v) + '</option>').join('') + '</select></label>';
     }
-    const suggestions = filterFields.some(([key])=>key===i) ? [...new Set(rows.map(({values:v})=>String(v[i])).filter(Boolean))] : [];
+    const staff = i===46 ? staffNames('otk') : i===57 ? staffNames() : [];
+    const historical = filterFields.some(([key])=>key===i) ? rows.map(({values:v})=>String(v[i])).filter(Boolean) : [];
+    const suggestions = [...new Set([...staff,...historical])];
     return '<label'+(long.has(i)?' class="entry-wide"':'')+'>' + label + (long.has(i) ? '<textarea name="f' + i + '">' + value + '</textarea>' :
       '<input name="f' + i + '" type="' + type + '" value="' + value + '"' + (i===1 || i===2 ? ' required' : '') +
       (numeric.has(i) ? ' min="0" step="' + (i>=51 ? 'any' : '1') + '"' : '') + (suggestions.length ? ' list="options-' + i + '"' : '') + '>' +
@@ -649,6 +652,7 @@ async function printDocument(button) {
 
 $('#main').addEventListener('change', event => {
   const target = event.target;
+  if (target.id==='staff-directory-group') { staffGroup = target.value; render(); $('#staff-directory-group').focus(); return; }
   const key = target.dataset.filter;
   if (key) {
     const filterScroll = $('#filters')?.scrollTop || 0;
@@ -732,7 +736,7 @@ $('#main').addEventListener('click', event => {
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }
   if (mode !== undefined) {
-    if (section==='tools') { codeGroup = Number(mode); codeSearch = ''; }
+    if (section==='tools') { codeGroup = mode==='staff' ? mode : Number(mode); codeSearch = ''; }
     else reportMode = mode;
     reportChoice = '';
     remarkStatus = '';

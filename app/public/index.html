@@ -25,7 +25,8 @@
       <span id="session-name" hidden></span>
       <button id="sign-out" class="button secondary" hidden>Выйти</button>
       <span id="app-version" class="app-version" hidden></span>
-      <input id="operator" class="operator" aria-label="ФИО оператора" placeholder="ФИО оператора" maxlength="120">
+      <input id="operator" class="operator" aria-label="ФИО оператора" placeholder="ФИО оператора" maxlength="120" list="operator-staff">
+      <datalist id="operator-staff"></datalist>
       <button id="import" class="button secondary"><span data-icon="upload"></span>Импорт Excel</button>
       <button id="add" class="button primary"><span data-icon="plus"></span>Новая запись</button>
       <input id="file" type="file" accept=".xlsx" hidden>

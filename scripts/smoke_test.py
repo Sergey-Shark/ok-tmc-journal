@@ -53,6 +53,20 @@ class JournalSmokeTest(unittest.TestCase):
                         payload = json.load(response)
                     self.assertEqual(len(payload['records']), 1)
                     self.assertEqual(payload['production_catalog']['operation_no'], ['005','035','040','055','099','100','101'])
+                    staff = {group['key']:group['people'] for group in payload['staff_directory']}
+                    self.assertEqual(len(staff['otk']), 8)
+                    self.assertFalse(staff['supply'])
+                    entry = staff['otk'][0]
+                    saved = Request(base + '/api/staff-directory', data=json.dumps({
+                        'directory':'otk', 'id':entry['id'], 'name':entry['name'], 'position':'Проверочная должность',
+                    }).encode())
+                    with urlopen(saved, timeout=5) as response:
+                        self.assertTrue(json.load(response)['ok'])
+                    server.initialize()
+                    staff = next(group for group in server.load(include_catalog=True)['staff_directory'] if group['key']=='otk')
+                    self.assertEqual(len(staff['people']), 8)
+                    self.assertEqual(next(person for person in staff['people'] if person['id']==entry['id'])['position'],
+                                     'Проверочная должность')
                     self.assertEqual(payload.get('version'), getattr(server, 'VERSION', {}).get('version'))
                     id_, *record = payload['records'][0]
                     record[2] = 'Проверено повторно'

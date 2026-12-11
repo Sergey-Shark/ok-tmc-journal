@@ -454,6 +454,8 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .engineer-labels .card-heading h2 { font-size: var(--ui-small); text-transform: uppercase; }
 .engineer-labels .inspector-owner { display: grid; width: 100%; gap: 4px; }
 .engineer-labels .inspector-label-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,93px),1fr)); }
+.staff-catalog-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; }
+.staff-catalog-controls > label { display: grid; gap: 4px; flex: 0 1 300px; min-width: 0; }
 .engineer-lane > header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 1px 9px; }
 .engineer-lane h2 { margin: 0; color: var(--muted); font-size: var(--ui-small); text-transform: uppercase; }
 .engineer-lane > header span { border-radius: 999px; padding: 2px 7px; background: var(--control-base); font-size: var(--ui-small); }

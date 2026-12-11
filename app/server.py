@@ -18,6 +18,7 @@ from pathlib import Path
 import openpyxl
 
 import workflow
+import staff_directory
 from browser_print import printable_pages
 from print_forms import PrintError, render_pdf
 from print_labels import render_labels
@@ -195,6 +196,7 @@ def load(*, master=False, include_catalog=False):
     with database() as connection:
         payload = {k: json.loads(v) for k, v in connection.execute('SELECT key,value FROM meta')}
         additions = payload.pop('production_catalog_additions', {})
+        payload.pop('vk_staff_directory_seeded', None)
         if not master:
             payload['production_remarks'] = payload.get('production_remarks', []) + workflow.native_remarks(connection)
         for table in ('records', 'stages'):
@@ -203,6 +205,8 @@ def load(*, master=False, include_catalog=False):
             payload[table] = [[i, *json.loads(v)] for i, v in connection.execute(f'SELECT id,data FROM {table} ORDER BY id')]
         if include_catalog:
             catalog = production_catalog(connection, payload['records'], additions)
+            if not master:
+                payload['staff_directory'] = staff_directory.catalog(connection)
     if master:
         # Risk history needs only these journal fields. Hide full records and register metadata.
         history = [[index, *(value if col in RISK_COLUMNS else '' for col, value in enumerate(row))]
@@ -420,6 +424,19 @@ class Handler(BaseHTTPRequestHandler):
                     raise workflow.WorkflowError('В общей базе сотрудники оформляют документы в программе',403)
                 self.json(import_file(io.BytesIO(raw), actor))
                 return
+            if self.path == '/api/staff-directory' and self.command == 'POST':
+                if shared:
+                    workflow.authorize(user, ('engineer','head'))
+                payload = json.loads(raw)
+                if not isinstance(payload,dict) or any(not isinstance(payload.get(key,''),str)
+                                                       for key in ('directory','name','position','department')):
+                    raise ValueError('Неверные данные справочника ФИО')
+                with database() as connection:
+                    connection.execute('BEGIN IMMEDIATE')
+                    name = staff_directory.save(connection, payload)
+                    log_action(connection, actor, 'Изменение справочника ФИО', name)
+                self.json({'ok': True})
+                return
             if self.path == '/api/production-catalog' and self.command == 'POST':
                 if shared:
                     workflow.authorize(user, ('engineer','head'))
@@ -524,6 +541,7 @@ def initialize(source_path=None):
             CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
         ''')
         connection.executescript(workflow.SCHEMA)
+        staff_directory.initialize(connection)
         initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
     if not initialized:
         if source_path:
