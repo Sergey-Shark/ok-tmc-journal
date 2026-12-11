@@ -251,7 +251,8 @@ function controlReport() {
     const queue = employeeQueue();
     return tabs + reportCard('Мои задачи',fmt(queue.length) + ' поручений по вашей роли',employeeQueueTable(queue));
   }
-  return selected ? '<div class="report-switch"><a class="button secondary" href="#workflow">К заданиям</a></div>'+
+  return selected ? '<div class="report-switch"><a class="button secondary" href="#desk">← На рабочий стол</a>'+
+    '<a class="button secondary" href="#workflow">К заданиям</a></div>'+
     taskDetail(selected) : tabs + controlTaskRegistry(visible);
 }
 
@@ -387,7 +388,7 @@ function focusControlRoute() {
   const target = measure || (step==='card' ? $('#task-card') : step==='act' || step==='measure' ? $('#task-act') : null)
     || $('#task-detail');
   if (target) {
-    target.scrollIntoView({block:'start'});
+    if (step) target.scrollIntoView({block:'start'});
     target.focus({preventScroll:true});
   }
 }
