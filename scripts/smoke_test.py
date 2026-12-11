@@ -275,7 +275,8 @@ class JournalSmokeTest(unittest.TestCase):
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):
             with self.subTest(installed=installed), tempfile.TemporaryDirectory() as temp:
-                home = Path(temp)
+                # Windows TEMP can use an 8.3 alias while the launcher uses the resolved path.
+                home = Path(temp).resolve()
                 maintenance = Maintenance(home)
                 maintenance.db = home / 'production.sqlite3'
                 maintenance.db.write_bytes(b'working journal')
