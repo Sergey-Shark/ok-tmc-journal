@@ -64,6 +64,7 @@ const queueTypes = {
   inspect: ['Карта контроля','Оформить карту','scan','lilac'],
   act: ['Акт ОК','Оформить акт','journal','lilac'],
   measure: ['Корректирующая мера','Внести результат','check','mint'],
+  route: ['Согласование акта','Открыть акт','check','lilac'],
   approve: ['Утверждение акта','Открыть акт','check','mint'],
   issued: ['Выданное задание','Открыть задание','box','muted']
 };
@@ -96,12 +97,14 @@ function employeeQueue() {
     for (const measure of task.act.measures) {
       if (measure.owner===user.id && !measure.completed) items.push({task,kind:'measure',due:measure.due,measure});
     }
-    if (isLead && task.act.measures.every(measure=>measure.completed)) items.push({task,kind:'approve',due:''});
+    if (task.act.route?.options.some(o=>o.target!=='amend')) items.push({task,kind:'route',due:''});
+    if (!task.act.route && isLead && task.act.measures.every(measure=>measure.completed)) items.push({task,kind:'approve',due:''});
   }
   return items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') || b.task.id-a.task.id);
 }
 
 function queueLink({task,kind,measure}) {
+  if (kind==='route') return '#controlActs/'+task.id;
   const target = kind==='inspect' ? '/card' : kind==='measure' ? '/measure/'+measure.id :
     ['act','approve'].includes(kind) ? '/act' : '';
   return '#workflow/'+task.id+target;
@@ -299,14 +302,14 @@ function taskDetail(task, view='task') {
     let actions = master ? '' : print('act','Печать акта') + download('act','Акт Excel');
     if (isOpen && canControl('engineer','head')) {
       const stage = controlActStage(task);
-      if (stage.index===0) actions += controlButton('act-review','Перейти к определению мер',task.id);
-      if (stage.index<4 && !act.measures.some(measure=>!measure.completed)) {
+      if (!act.route && stage.index===0) actions += controlButton('act-review','Перейти к определению мер',task.id);
+      if (!act.route && stage.index<4 && !act.measures.some(measure=>!measure.completed)) {
         actions += controlButton('act-submit','Передать на утверждение',task.id);
       }
       actions += controlButton('measure','Назначить меру',task.id);
     }
-    if (isOpen && (ownsTask || canControl('engineer','head'))) actions += controlButton('recheck','Повторный контроль',task.id);
-    if (isOpen && canControl('head')) actions += controlButton('approve','Утвердить акт',task.id,true);
+    if (!act.route && isOpen && (ownsTask || canControl('engineer','head'))) actions += controlButton('recheck','Повторный контроль',task.id);
+    if (!act.route && isOpen && canControl('head')) actions += controlButton('approve','Утвердить акт',task.id,true);
     const measures = reportTable(['Вид','Код дефекта','Причина','Мера','Исполнитель','Срок','Результат',master?'Выполнено':'Действие'],
       act.measures.map(measure=>[
         measure.kind==='design'?'Конструкторская':'Технологическая',escape(measure.defect || '—'),
@@ -314,10 +317,10 @@ function taskDetail(task, view='task') {
         escape(measure.result || '—'),!master && isOpen && !measure.completed && (actor?.id===measure.owner || canControl('head')) ?
           controlButton('measure-result','Внести результат',task.id+'-'+measure.id) : escape(measure.completed ? day(measure.completed) : '—')
       ]));
-    actCard = reportCard('Акт ОК № ' + escape(act.number),
+    actCard = act.route ? actEditor(task,actions) : reportCard('Акт ОК № ' + escape(act.number),
       day(act.issued) + ' · ' + (act.status==='approved' ? 'Утверждён · ' + escape(act.decision) : 'В работе'),
-      (act.recheck ? '<div class="card-note">Повторный контроль: ' + escape(act.recheck) + '</div>' : '') + measures +
-        (act.history?.length ? '<h3>История действий по акту</h3>' + reportTable(['Дата','Сотрудник','Действие'],act.history.map(event=>[
+      (act.recheck ? '<div class="card-note">Повторный контроль: ' + escape(act.recheck) + '</div>' : '') + (act.route && !act.measures.length ? '' : measures) +
+        (!act.route && act.history?.length ? '<h3>История действий по акту</h3>' + reportTable(['Дата','Сотрудник','Действие'],act.history.map(event=>[
           day(event.at.slice(0,10)),escape(event.actor),escape(event.action)
         ])) : ''),
       actions ? '<div class="actions">' + actions + '</div>' : '');
@@ -410,8 +413,10 @@ function handleControl(action, id) {
     $('#task-detail').scrollIntoView({block:'start'});
   }
   if (action==='card') createControlCard(task);
+
   if (action==='act') controlMutation('Оформить акт ОК',task,action,
-    '<p>Задание № ' + task.id + ' · Несоответствующая продукция: ' + fmt(task.card.np) + ' шт.</p>');
+    '<p>Задание № ' + task.id + ' · Несоответствующая продукция: ' + fmt(task.card.np) + ' шт.</p>'+
+    actChoice('Направление производства','direction',['ЗРА','КиГО'],task.fields.direction));
   if (action==='act-review' || action==='act-submit') {
     controlMutation(action==='act-review'?'Определение мер':'Передать акт на утверждение',task,action,
       '<p>Акт ОК № '+escape(task.act.number)+'</p>');
@@ -430,4 +435,17 @@ function handleControl(action, id) {
   if (action==='approve') controlMutation('Утвердить акт ОК',task,action,
     '<label>Решение по акту<select required name="decision"><option value="">Выберите решение</option>' +
     ['Допустить','Доработать','Брак','Решение факультативно'].map(text=>'<option>'+text+'</option>').join('') + '</select></label>');
+}
+
+function actChoice(label,name,choices,value='') {
+  return '<label>'+escape(label)+'<select required name="'+name+'"><option value="">Выберите</option>'+
+    choices.map(item=>'<option'+(value===item?' selected':'')+'>'+escape(item)+'</option>').join('')+'</select></label>';
+}
+
+function actNotices() {
+  const notices=controlData.tasks.filter(t=>t.act?.route?.notices.length);
+  if (!notices.length) return '';
+  return '<details class="act-log"><summary>Уведомления по актам · '+notices.length+'</summary>'+
+    notices.map(t=>'<article>'+actLink(t)+' · '+escape(t.fields.product)+' · '+escape(t.act.route.notices.at(-1))+
+      ' ('+t.act.route.notices.length+')</article>').join('')+'</details>';
 }

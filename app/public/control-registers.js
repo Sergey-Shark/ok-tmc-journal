@@ -225,6 +225,7 @@ function controlResultsReport() {
 function controlActStage(task) {
   const {act} = task;
   if (act.status==='approved') return {label:'Утверждён',index:5,owners:[]};
+  if (act.route) return {...act.route,assigned:act.route.options.some(o=>o.target!=='amend')};
   const latest = act.history?.at(-1)?.action;
   if (latest==='Акт ОК передан на утверждение') {
     return {label:'На утверждении',index:4,owners:['Руководитель ОТК'],assigned:canControl('head')};
@@ -244,6 +245,7 @@ function controlActsReport() {
   if (!data.shared || !controlData.user) return empty('Акты ОК доступны в общей базе');
   const selected = controlRegistryTask('act');
   const master = isMaster();
+  if (selected?.act.route) return taskDetail(selected,'act');
   if (selected) return controlRelated(selected,'controlActs')+
     reportCard('Несоответствующая продукция',escape(selected.fields.product),
       '<div class="card-result"><span>Операция <b>'+escape(controlOperation(selected.fields))+'</b></span>'+
@@ -257,10 +259,10 @@ function controlActsReport() {
     const decision = act.decision || 'Ещё не принято';
     const owner = stage.owners.join(', ') || '—';
     const late = act.measures.some(measure=>!measure.completed && measure.due && measure.due<controlData.today);
-    const since = (act.history?.at(-1)?.at || act.issued).slice(0,10);
+    const since = (act.route?.events.at(-1)?.at || act.history?.at(-1)?.at || act.issued).slice(0,10);
     return {stage:stage.label,area:fields.area || '—',decision,owner,late:late?'Да':'Нет',mine:stage.assigned?'Да':'Нет',
       open:act.status!=='approved',search:[act.number,fields.product,fields.lot,fields.area,task.request_id,owner].join(' '),
-      cells:[actLink(task)+controlSub(day(act.issued)), 'ОК',
+      cells:[actLink(task)+controlSub(day(act.issued)), escape(act.route?.direction || 'ОК'),
         '<div class="control-act-track" aria-hidden="true">'+Array.from({length:6},(_,i)=>'<i'+(i<=stage.index?' class="current"':'')+'></i>').join('')+'</div>'+
           escape(stage.label)+(stage.assigned?controlSub('Ждёт вас'):''),
         escape(fields.area || '—')+controlSub(fields.lot)+requestLink(task.request_id),

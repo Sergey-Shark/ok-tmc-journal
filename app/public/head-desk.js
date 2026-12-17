@@ -80,7 +80,7 @@ function headDeskDecisionPanel(requests, inspections, pendingActs, acts, measure
     if (!stage.assigned || task.act.measures.some(measure=>!measure.completed)) continue;
     items.push({title:task.act.number+' · '+task.fields.product,note:stage.label,
       kind:stage.index===4?'Ждёт вас':'Акт в работе',href:'#controlActs/'+task.id,
-      action:stage.index>=3?'Утвердить':'Открыть акт',act:true});
+      action:stage.index===4 && (!task.act.route || task.act.route.stage==='final')?'Утвердить':'Открыть акт',act:true});
   }
   for (const task of inspections.filter(task=>queueDeadline(task.due)==='late')) {
     items.push({title:'Задание № '+task.id+' · '+task.fields.product,note:task.assignee_name,due:task.due,

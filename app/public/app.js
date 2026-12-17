@@ -482,7 +482,7 @@ function render() {
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
     '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
   $('#main').classList.toggle('analytics-page',analytics);
-  $('#main').innerHTML = pageTitle + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
+  $('#main').innerHTML = pageTitle + (['desk','controlActs'].includes(section) && controlData.user ? actNotices() : '') + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
     '<div class="analytics-content">' + summary + content + info + '</div></div>' :
     (workflowPage || section==='tools' ? '' : filterPanel()) + summary + content + info);
 

@@ -20,7 +20,7 @@ REMOTE = f'https://github.com/{REPO}.git'
 MAIN = 'refs/remotes/origin/main'
 BRANCHES = 'refs/remotes/origin/codex/'
 FORM_TEMPLATES = {'app/forms/inspection-card.xlsx','app/forms/nonconformity-act.xlsx'}
-PROGRAM_FILES = FORM_TEMPLATES | {'app/workflow.py','app/print_forms.py','app/forms/journal-headers.json','app/public/workflow.js','app/desktop.py', 'app/server.py', 'app/run.bat',
+PROGRAM_FILES = FORM_TEMPLATES | {'app/act_route.py','app/workflow.py','app/print_forms.py','app/forms/journal-headers.json','app/public/workflow.js','app/desktop.py', 'app/server.py', 'app/run.bat',
                  'app/public/index.html', 'app/public/app.js', 'app/public/reports.js',
                  'app/public/style.css', 'requirements.txt', 'requirements-desktop.txt',
                  'version.json', 'scripts/manage.py', 'scripts/smoke_test.py', 'scripts/maintenance.bat'}
