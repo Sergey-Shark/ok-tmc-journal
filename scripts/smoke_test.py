@@ -199,7 +199,17 @@ class JournalSmokeTest(unittest.TestCase):
                 action(inspector,'act',good,{})
             self.assertEqual(outcome.exception.status,409)
             self.assertEqual(state(request_id)['stage'],'awaiting_decision')
-            number = action(inspector,'act',task,{})['number']
+            number = action(inspector,'act',task,dict(direction='ЗРА'))['number']
+            with self.assertRaises(workflow.WorkflowError):
+                action(head,'approve',task,dict(decision='Допустить'))
+            with self.assertRaises(workflow.WorkflowError):
+                action(planner,'route',task,dict(version=0,target='facts'))
+            action(head,'route',task,dict(version=0,target='facts'))
+            with self.assertRaises(workflow.WorkflowError):
+                action(head,'route',task,dict(version=0,target='facts'))
+            # Simulate an existing pre-v.11 act for the legacy compatibility checks below.
+            with server.database() as connection:
+                connection.execute('DELETE FROM act_routes WHERE task=?', (task,))
             self.assertEqual(state(request_id)['stage'],'awaiting_decision')
             with self.assertRaises(workflow.WorkflowError) as forbidden:
                 action(inspector,'act-submit',task,{})
@@ -271,6 +281,82 @@ class JournalSmokeTest(unittest.TestCase):
                     printable = printable_pages(payload)['pages']
                     paper_size = (297,210) if kind == 'card' else (210,297)
                     self.assertEqual([(sheet['width'],sheet['height']) for sheet in printable], [paper_size] * pages)
+
+    def test_act_v11(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'acts.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                for role, name in workflow.ROLES.items():
+                    workflow.create_user(db,'review-'+role,name,role,'Test-only-password')
+                actors = {r:(i,n,r) for i,n,r in db.execute('SELECT id,name,role FROM employees')}
+            server.seed_example_tasks()
+
+            def get(task, role='head'):
+                with server.database() as db:
+                    return next(t for t in workflow.list_tasks(db,actors[role])['tasks'] if t['id']==task)
+
+            def step(role, target, **fields):
+                with server.database() as db:
+                    version = len(get(task)['act']['route']['events'])
+                    workflow.mutate(db,actors[role],'route',task,dict(version=version,target=target,**fields))
+
+            self.assertEqual(get(7)['act']['status'],'approved')
+            self.assertEqual(get(6)['act']['route']['stage'],'final')
+            task = 6
+            step('head','redirect',reason='Уточнить причину')
+            step('engineer','design',reason='Дополнить заключение')
+            self.assertFalse(get(6,'planner')['act']['route']['options'])
+            for task, direction, manager, other in [(4,'ЗРА','project','shop'),(5,'КиГО','shop','project')]:
+                if task == 4:
+                    with server.database() as db:
+                        workflow.mutate(db,actors['engineer'],'act',task,dict(direction=direction))
+                else:
+                    with server.database() as db:
+                        workflow.mutate(db,actors['executor'],'measure-result',task,
+                                        dict(measure=get(task)['act']['measures'][0]['id'],result='Выполнено'))
+                with self.assertRaises(workflow.WorkflowError):
+                    step('head','correct')
+                step('head','correct',reason='Уточнить')
+                step('engineer','head',correction='Уточнено')
+                step('head','facts')
+                step('production','tech',facts='Обработка')
+                decision = dict(decision='Доработать',cause='Износ',actions='Заменить инструмент')
+                step('tech','techlead',**decision)
+                step('techlead','design')
+                step('design','designlead',**decision)
+                step('designlead','estimate')
+                estimate = dict(term='2027-01-10',cost='123',resources='Станок')
+                with self.assertRaises(workflow.WorkflowError):
+                    step(other,'deputy',**estimate)
+                step(manager,'deputy',**estimate)
+                step('deputy','work')
+                step('production','check',work='Заменён инструмент')
+                step('engineer','review',check='В допуске')
+                if task == 4:
+                    step('engineer','tech_again',opinion='Повторно')
+                    step('tech','lead_again',opinion='Соответствует')
+                    step('techlead','design_again')
+                    step('design','designlead',opinion='Годно',decision='Допустить')
+                    step('designlead','agree')
+                    step(manager,'deputy')
+                    step('deputy','analysis')
+                    step('engineer','final')
+                else:
+                    step('engineer','final',opinion='Годно')
+                step('head','done')
+                result = get(task)
+                self.assertEqual(result['act']['status'],'approved')
+                self.assertEqual(result['act']['recheck'],'В допуске')
+                self.assertTrue(result['act']['route']['notices'])
+                payload = workflow.workbook_document(result,'act',{})
+                book = openpyxl.load_workbook(io.BytesIO(payload))
+                self.assertEqual(book.active['F93'].value,'В допуске')
+                self.assertTrue(any('Обработка' in str(book.active[f'B{i}'].value) for i in range(118,126)))
+                book.close()
+                with server.database() as db:
+                    row = db.execute('SELECT data FROM records WHERE id=?',(result['entry'],)).fetchone()
+                    self.assertEqual(json.loads(row[0])[47], 'Допустить' if task==4 else 'Доработать')
 
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):

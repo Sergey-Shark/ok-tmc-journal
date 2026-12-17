@@ -838,3 +838,27 @@ button.control-summary-line:hover { color: var(--control-mint); }
   #print-surface > img { display:block; max-width:none; break-inside:avoid; }
   #print-surface > img + img { break-before:page; }
 }
+
+/* Согласование акта ОК */
+.act-path {display:grid;grid-template-columns:repeat(auto-fit,minmax(148px,1fr));gap:6px;margin:12px 0}
+.act-path>div,.act-log article,.act-current {background:#191f2e;border:1px solid #30394f;border-radius:10px;padding:10px 12px}
+.act-path b,.act-path small,.act-current small,.act-log small {display:block;font-size:12px}
+.act-path small,.act-current small,.act-log small {color:#a7b2ce;margin-top:3px}
+.act-path .done {border-color:#38645b;color:#78d5af}
+.act-path .now {background:linear-gradient(135deg,#3a2f7a,#252a55);border-color:#a6a1f7;color:white;box-shadow:0 0 16px #a6a1f733}
+.act-path .skip {border-style:dashed;color:#95a0ba}
+.act-path .skip b {text-decoration:line-through}
+.act-current {display:flex;align-items:center;flex-wrap:wrap;gap:14px;font-size:13px;margin-bottom:8px}
+.act-current h3,.act-log h4 {margin:4px 0;font-size:15px}
+.act-current strong {background:#44392b;color:#ffda72;border-radius:16px;padding:5px 12px}
+.act-current .actions {margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}
+.act-log {margin:8px 0;font-size:13px;overflow-wrap:anywhere}
+.act-log summary {color:#b7afff;cursor:pointer;padding:7px 0}
+.act-log article {margin-bottom:6px;line-height:1.55;white-space:pre-wrap}
+.act-log article.returned,.act-reason {border-left:3px solid #ffab70}
+.act-reason {padding:10px;color:#ffd082;overflow-wrap:anywhere}
+.act-inputs {display:grid;gap:12px}
+.act-inputs label,.act-inputs textarea,.act-inputs select,.act-inputs input {display:block;width:100%}
+
+.act-decisions {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(285px,100%),1fr));gap:8px}
+.act-decisions h4 {color:#81d6b3}

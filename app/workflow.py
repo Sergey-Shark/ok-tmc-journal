@@ -12,12 +12,13 @@ from itertools import groupby
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import act_route
 import openpyxl
 from openpyxl.drawing.image import Image
 from openpyxl.utils import get_column_letter
 
 FORMS = Path(__file__).resolve().parent / 'forms'
-ROLES = {'planner': 'Постановщик заявки', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
+ROLES = {**act_route.ROLES, 'planner': 'Постановщик заявки', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
          'executor': 'Исполнитель мер', 'head': 'Начальник ОТК', 'admin': 'Администратор'}
 TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наименование по КД', 'designation': 'Обозначение ТМЦ',
                'mtp': '№ МТП', 'operation': 'Производственная операция', 'operation_no': '№ производственной операции',
@@ -73,6 +74,8 @@ CREATE TABLE IF NOT EXISTS control_acts(
  task INTEGER PRIMARY KEY REFERENCES control_cards(task), number TEXT NOT NULL UNIQUE,
  issued TEXT NOT NULL, author INTEGER NOT NULL REFERENCES employees(id), status TEXT NOT NULL,
  decision TEXT NOT NULL DEFAULT '', recheck TEXT NOT NULL DEFAULT '', approved_by INTEGER REFERENCES employees(id));
+CREATE TABLE IF NOT EXISTS act_routes(
+ task INTEGER PRIMARY KEY REFERENCES control_acts(task) ON DELETE CASCADE, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS control_measures(
  id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER NOT NULL REFERENCES control_acts(task),
  assignee INTEGER NOT NULL REFERENCES employees(id), kind TEXT NOT NULL, cause TEXT NOT NULL,
@@ -258,6 +261,8 @@ def list_tasks(connection, user):
     '''):
         measures.setdefault(task, []).append(dict(id=id_, owner=owner, name=name, kind=kind, cause=cause,
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
+    routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS)
+              for key, raw in connection.execute('SELECT task,data FROM act_routes')}
     act_history = {}
     act_actions = (
         'Оформлен акт ОК', 'Назначена корректирующая мера',
@@ -280,7 +285,7 @@ def list_tasks(connection, user):
                           started_at=started_at if not card else None,
                           check_quantity=check_quantity if check_quantity is not None else qty, label_printed_at=label_printed_at,
                           card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
-                          act=dict(number=number, issued=issued, status=status, decision=decision, recheck=recheck,
+                          act=dict(route=routes.get(id_), number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
                                    history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
@@ -615,16 +620,38 @@ def mutate(connection, user, operation, task_id, data):
         authorize(user, ('engineer','head'), task[0])
         if act:
             return {'number':act[0]}
+        route = act_route.new(data.get('direction', task[2].get('direction')), WorkflowError)
         today = local_day()
         number = f'ОК-{task_id}/{today:%y}'
         connection.execute("INSERT INTO control_acts(task,number,issued,author,status) VALUES (?,?,?,?,'open')",
                            (task_id,number,today.isoformat(),user[0]))
+        connection.execute('INSERT INTO act_routes VALUES (?,?)', (task_id, json_text(route)))
         change_journal_act(connection,entry,number,'На согласовании')
         audit(connection,user,'Оформлен акт ОК',number)
         return {'number':number}
     if not act or act[1]!='open':
         raise WorkflowError('Акт отсутствует или уже утверждён',409)
     number = act[0]
+    saved_route = connection.execute('SELECT data FROM act_routes WHERE task=?', (task_id,)).fetchone()
+    if saved_route and operation not in ('measure', 'measure-result'):
+        if operation != 'route':
+            raise WorkflowError('Используйте текущий этап согласования акта', 403)
+        route = json.loads(saved_route[0])
+        event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError)
+        if route['stage'] in ('final', 'done') and connection.execute(
+                'SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL', (task_id,)).fetchone():
+            raise WorkflowError('Сначала завершите назначенные меры', 409)
+        connection.execute('UPDATE act_routes SET data=? WHERE task=?', (json_text(route), task_id))
+        connection.execute('UPDATE control_acts SET decision=? WHERE task=?', (route['decision'], task_id))
+        if 'check' in event['values']:
+            connection.execute('UPDATE control_acts SET recheck=? WHERE task=?', (event['values']['check'], task_id))
+        if route['stage'] == 'done':
+            connection.execute("UPDATE control_acts SET status='approved', approved_by=? WHERE task=?", (user[0], task_id))
+            change_journal_act(connection, entry, number, route['decision'])
+            audit(connection, user, 'Утверждён акт ОК', number)
+        else:
+            audit(connection, user, event['title']+' · '+event['action'], number)
+        return {'stage':route['stage']}
     if operation in ('act-review','act-submit'):
         authorize(user,('engineer','head'))
         event = ACT_REVIEWED if operation=='act-review' else ACT_SUBMITTED
@@ -807,6 +834,19 @@ def workbook_document(task, kind, dictionaries):
             for i, code in enumerate(codes,40):
                 put(f'{column}{i}',code)
                 put(f'{desc_column}{i}',dictionaries.get(name,{}).get(code,''))
+        if act.get('route'):
+            events = act['route']['events']
+            checks = [e for e in events if 'check' in e['values']]
+            for i, check in enumerate(checks[-24:],93):
+                at = dt.datetime.fromisoformat(check['at']).astimezone(dt.timezone(dt.timedelta(hours=3)))
+                assign({f'F{i}':check['values']['check'], f'I{i}':check['actor'], f'M{i}':at.date()})
+            notes = {}
+            for event in events:
+                for key in ('facts','cause','actions','work','opinion','correction'):
+                    if key in event['values']:
+                        notes[key] = event['values'][key]
+            for i,(key,value) in enumerate(notes.items(),118):
+                assign({f'A{i}':i-117, f'B{i}':act_route.FIELDS[key]+' — '+value})
         for i, measure in enumerate(act['measures'][:36],53):
             assign({f'A{i}':i-52,f'B{i}':measure['description'],f'J{i}':measure['name'],
                     f'L{i}':dt.date.fromisoformat(measure['due']),

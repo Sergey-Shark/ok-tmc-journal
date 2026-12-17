@@ -411,7 +411,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(result)
                 return
             if self.path.startswith('/api/workflow/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|route|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
                 if route is None:
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')
@@ -586,7 +586,7 @@ def seed_example_tasks():
     with database() as connection:
         roles = {role:(id_,name,role) for id_,name,role in connection.execute(
             "SELECT id,name,role FROM employees WHERE login LIKE 'review-%'")}
-    if not {'planner','inspector','engineer','executor','head'} <= roles.keys():
+    if not {'planner','inspector','engineer','executor','head',*workflow.act_route.ROLES} <= roles.keys():
         return
 
     def action(role, operation, task, data):
@@ -629,16 +629,27 @@ def seed_example_tasks():
     card(task('Пример · Требуется акт ОК','УЧ-03'),2)
     open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
     card(open_act,1)
-    action('engineer','act',open_act,{})
+    action('engineer','act',open_act,{'direction':'КиГО'})
     action('engineer','measure',open_act,dict(assignee=roles['executor'][0],kind='technical',
            due=overdue,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
-    action('engineer','act',ready,{})
+    def sample_route(task_id, direction):
+        number = action('engineer','act',task_id,dict(direction=direction))['number']
+        decision = dict(decision='Брак', cause='Нарушение режима обработки', actions='Проверить инструмент')
+        for version, (role, target, values) in enumerate([
+                ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
+                ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
+                ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
+                ('deputy','analysis',{}), ('engineer','final',{})]):
+            action(role,'route',task_id,dict(target=target, version=version, **values))
+        return number
+
+    sample_route(ready,'ЗРА')
     approved = task('Пример · Акт утверждён','УЧ-05')
     card(approved,1)
-    number = action('engineer','act',approved,{})['number']
-    action('head','approve',approved,dict(decision='Брак'))
+    number = sample_route(approved,'КиГО')
+    action('head','route',approved,dict(target='done',version=9))
     with database() as connection:
         historical = connection.execute("""
             SELECT data FROM records WHERE json_extract(data,'$[20]') > 0 AND
