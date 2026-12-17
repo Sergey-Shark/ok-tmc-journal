@@ -634,15 +634,20 @@ def seed_example_tasks():
            due=overdue,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
-    def sample_route(task_id, direction):
+    def sample_route(task_id, direction, *, for_design=False):
         number = action('engineer','act',task_id,dict(direction=direction))['number']
         decision = dict(decision='Брак', cause='Нарушение режима обработки', actions='Проверить инструмент')
+        if for_design:
+            decision = dict(decision='Доработать', cause='Износ режущей пластины',
+                            actions='Заменить пластину и проверить шероховатость после доработки')
         for version, (role, target, values) in enumerate([
                 ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
                 ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
                 ('deputy','analysis',{}), ('engineer','final',{})]):
             action(role,'route',task_id,dict(target=target, version=version, **values))
+            if for_design and target == 'design':
+                break
         return number
 
     sample_route(ready,'ЗРА')
@@ -676,6 +681,9 @@ def seed_example_tasks():
         example_request(samples)
     first_queued = task('Крышка DN400 с наплавкой','УЧ-08')
     newest_task = task('Переход приварной DN250','УЧ-09',today.isoformat())
+    design_task = task('Пример · Решение конструктора','УЧ-10')
+    card(design_task,1)
+    sample_route(design_task,'КиГО',for_design=True)
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()

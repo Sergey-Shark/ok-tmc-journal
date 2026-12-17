@@ -445,10 +445,15 @@ function actChoice(label,name,choices,value='') {
 function routeDialog(task,index) {
   const route=task.act.route, option=route.options[index];
   if (!option) return;
+  const design=route.stage==='design' && option.target==='designlead';
+  const source=design && route.events.slice().reverse().find(e=>
+    e.stage==='tech' && e.values.cause && e.values.actions);
+  const preset=source ? {...source.values,decision:route.decision} : {};
+  const hint=source ? '<p class="act-source">Причина и мероприятия из решения ОГТ. Проверьте данные и при необходимости дополните их. Исходная запись ОГТ сохранится.</p>' : '';
   const fields=option.fields.map(key=>key==='decision' ?
-    actChoice(route.fields[key],key,route.decisions) :
-    textField(route.fields[key],key,{type:key==='term'?'date':key==='cost'?'text':'textarea',required:true,limit:3000})).join('');
-  auxiliaryDialog(escape(option.label),'<p>'+escape(task.act.number)+' · '+escape(task.fields.product)+' · '+route.direction+'</p>'+
+    actChoice(route.fields[key],key,route.decisions,preset.decision) :
+    textField(route.fields[key],key,{value:preset[key] || '',type:key==='term'?'date':key==='cost'?'text':'textarea',required:true,limit:3000})).join('');
+  auxiliaryDialog(escape(option.label),'<p>'+escape(task.act.number)+' · '+escape(task.fields.product)+' · '+route.direction+'</p>'+hint+
     '<div class="act-inputs">'+fields+textField('Комментарий (необязательно)','note',{type:'textarea',limit:3000})+'</div>',
     form=>postJSON('workflow/'+task.id+'/route',{...Object.fromEntries(form),target:option.target,version:route.events.length}),
     {submitLabel:escape(option.label)});
@@ -468,7 +473,7 @@ function actPath(task) {
   const buttons=r.options.map((o,i)=>controlButton('route',escape(o.label),task.id+'-'+i,!o.back && !i)).join('');
   const decisions=['tech','design','design_again'].map(stage=>r.events.slice().reverse()
     .find(e=>e.stage===stage && e.values.decision)).filter(Boolean);
-  const cards=decisions.map(e=>'<article><small>'+escape(e.role)+' · '+escape(e.actor)+'</small><h4>'+
+  const cards=decisions.map(e=>'<article><small>'+escape(e.title)+' · '+escape(e.actor)+'</small><h4>'+
     escape(e.values.decision)+'</h4>'+escape(e.values.cause || e.values.opinion)+
     (e.values.actions?'<div>Меры · '+escape(e.values.actions)+'</div>':'')+'</article>').join('');
   const records=r.events.slice().reverse().map(e=>{
