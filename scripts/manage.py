@@ -260,7 +260,7 @@ class Maintenance:
         if not branch.startswith('codex/') or main != checked['main'] or self.git(
                 'rev-parse', 'refs/remotes/origin/' + branch) != sha:
             raise RuntimeError('Ветка или main изменились. Проверьте правку заново.')
-        if input(f'Слить {branch} ({sha[:12]}) в main? Введите ДА: ').strip().casefold() != 'да':
+        if input(f'Принять {branch} ({sha[:12]}) в main и выпустить версию? Введите ДА: ').strip().casefold() != 'да':
             print('Слияние отменено.')
             return
         gh = ['gh', 'pr']
@@ -277,7 +277,9 @@ class Maintenance:
                      capture=True)
         run([*gh, 'merge', pr, '--repo', REPO, '--merge', '--match-head-commit', sha])
         self.checked.unlink()
-        print('Правки приняты. Теперь запустите «Обновить программу».')
+        print('Правки приняты. Проверяю сборку перед выпуском.')
+        self.release(accepted=(main, sha))
+        print('Версия опубликована. Теперь запустите «Обновить программу».')
 
     def update(self):
         sha = self.sync()
@@ -300,8 +302,10 @@ class Maintenance:
         folder, _ = self.installed_program()
         self.start_window(folder, self.python(folder), self.db, wait=False)
 
-    def release(self):
+    def release(self, *, accepted=None):
         sha = self.sync()
+        if accepted and self.git('rev-parse', sha+'^1', sha+'^2').splitlines() != list(accepted):
+            raise RuntimeError('Состав main изменился. Автоматический выпуск остановлен.')
         folder = self.snapshot(sha)
         version = program_version(folder)
         tag = 'v' + version['version']
@@ -309,7 +313,7 @@ class Maintenance:
         tags = run(['git', 'ls-remote', '--tags', REMOTE, f'refs/tags/{tag}'], capture=True)
         if tags:
             raise RuntimeError(f'Тег {tag} уже существует. Поднимите номер в новой проверенной правке.')
-        if input(f'Выпустить {tag} из main ({sha[:12]})? Введите ДА: ').strip().casefold() != 'да':
+        if not accepted and input(f'Выпустить {tag} из main ({sha[:12]})? Введите ДА: ').strip().casefold() != 'да':
             print('Выпуск отменён.')
             return
         with tempfile.TemporaryDirectory(dir=self.state) as temp:
