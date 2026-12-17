@@ -245,6 +245,7 @@ function controlActsReport() {
   if (!data.shared || !controlData.user) return empty('Акты ОК доступны в общей базе');
   const selected = controlRegistryTask('act');
   const master = isMaster();
+  if (selected?.act.route) return taskDetail(selected,'act');
   if (selected) return controlRelated(selected,'controlActs')+
     reportCard('Несоответствующая продукция',escape(selected.fields.product),
       '<div class="card-result"><span>Операция <b>'+escape(controlOperation(selected.fields))+'</b></span>'+

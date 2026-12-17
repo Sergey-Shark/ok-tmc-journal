@@ -1,3 +1,4 @@
+from urllib.parse import quote
 import datetime as dt
 import os
 from collections import Counter
@@ -282,7 +283,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
-                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
+                  '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/act-editor.js': ('act-editor.js','text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
                   '/control-registers.js': ('control-registers.js','text/javascript'),
                   '/head-desk.js': ('head-desk.js','text/javascript'),
@@ -305,6 +306,15 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith('/api/workflow'):
             try:
                 with database() as connection:
+                    material = re.fullmatch(r'/api/workflow/(\d+)/material/(\d+)',self.path)
+                    if material:
+                        workflow.authorize(user,tuple(workflow.ROLES))
+                        row = connection.execute('SELECT content,mime,name FROM act_materials WHERE task=? AND id=?',
+                                                 material.groups()).fetchone()
+                        if not row:
+                            raise workflow.WorkflowError('Файл не найден',404)
+                        self.send(row[0],row[1],filename=None if row[1].startswith('image/') else quote(row[2],safe=''))
+                        return
                     data = workflow.list_tasks(connection,user)
                     if self.path == '/api/workflow':
                         if master:
@@ -411,7 +421,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(result)
                 return
             if self.path.startswith('/api/workflow/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|route|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|draft|material|route|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
                 if route is None:
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')

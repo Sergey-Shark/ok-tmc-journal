@@ -1,0 +1,195 @@
+'use strict';
+
+function actRibbon(task) {
+  const {act}=task, r=act.route;
+  const phases=[
+    ['Оформлено',[],'ОТК'],
+    ['Согласование ОТК',['head','correct'],'Начальник ОТК'],
+    ['Причины и решение',['facts','tech','techlead','design','designlead'],'Производство, ОГТ, ОИиР / КО'],
+    ['Согласование решения',['estimate','agree','deputy','analysis'],r.direction==='ЗРА'?'Менеджер проекта, ЗНУ':'Начальник цеха, ЗНУ'],
+    ['Доработка',['work'],'Производство'],
+    ['Повторный контроль',['check','review','tech_again','lead_again','design_again'],'ОТК, ОГТ, ОИиР / КО'],
+    ['На утверждении',['final','redirect'],'Начальник ОТК'],
+    ['Утверждено',['done'],'Начальник ОТК']
+  ];
+  const current=phases.findIndex(([,keys])=>keys.includes(r.stage));
+  return '<div class="ae-path">'+phases.map(([title,keys,owner],i)=>{
+    const event=r.events.slice().reverse().find(e=>keys.includes(e.stage) && !e.back);
+    const skip=[4,5].includes(i) && !r.reworked && r.decision!=='Доработать' && current>=3;
+    const state=skip?'skip':i<current || r.stage==='done'?'done':i===current?'now':'';
+    const info=skip?'Не требуется':!i?day(act.issued)+' · '+act.author:
+      state==='now'?r.owners.join(', '):state==='done' && event?new Date(event.at).toLocaleDateString('ru-RU')+' · '+event.actor:
+      i===7 && act.approver?act.approver:owner;
+    return '<div class="'+state+'"><b>'+(state==='done'?'✓ ':state==='now'?'● ':'')+title+'</b><small title="'+escape(info)+'">'+escape(info)+'</small></div>';
+  }).join('')+'</div>';
+}
+
+function actDecision(value) {
+  const choices=[['Доработать','Оценка доработки → повторный контроль','gold'],
+    ['Брак','Согласование без доработки','red'],['Допустить','Обоснование допуска → согласование','green']];
+  return '<fieldset><legend>Решение по акту</legend><div class="ae-grid">'+choices.map(([name,desc,tone])=>
+    '<label class="ae-choice '+tone+'"><input type="radio" name="decision" value="'+name+'" '+(name===value?'checked':'')+'><b>'+name+
+    '</b><small>'+desc+'</small></label>').join('')+'</div><label class="ae-extra"><input type="radio" name="decision" value="Решение факультативно" '+
+    (value==='Решение факультативно'?'checked':'')+'> Решение факультативно</label></fieldset>';
+}
+
+function actInputs(task) {
+  const r=task.act.route;
+  const primary=r.options.filter(o=>!o.back);
+  const returns=r.options.filter(o=>o.back && o.target!=='amend');
+  const amend=r.options.find(o=>o.target==='amend');
+  const source=r.stage==='design' && r.events.slice().reverse().find(e=>e.stage==='tech' && e.values.cause);
+  const preset={...(source?{cause:source.values.cause,actions:source.values.actions,decision:r.decision}:{}),...r.draft};
+  const keys=new Set(primary.flatMap(o=>o.fields));
+  const fields=[...keys].map(key=>key==='decision'?actDecision(preset.decision):
+    textField(r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
+  const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'">'+(o.back?'← ':'')+escape(o.label)+(o.back?'':' →')+'</button>';
+  const main=primary.length || returns.length ? '<form class="ae-step">'+
+    (source?'<div class="ae-note">Данные ОГТ подставлены. Дополнения ОИиР / КО сохранятся отдельной записью.</div>':'')+fields+
+    textField('Комментарий к шагу'+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
+    '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
+  return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
+    textField('Основание изменения','correction',{type:'textarea',limit:3000})+button(amend)+'</form></details>':'');
+}
+
+function actEvent(r,e) {
+  return '<article><small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small><b>'+escape(e.title)+' → '+escape(e.action)+'</b>'+
+    Object.entries(e.values).map(([k,v])=>'<div>'+escape(r.fields[k])+' · '+escape(v)+'</div>').join('')+'</article>';
+}
+
+function actFiles(task,photo) {
+  return (task.act.route.files||[]).filter(f=>f.photo===photo).map(f=>{
+    const url='/api/workflow/'+task.id+'/material/'+f.id;
+    return '<a href="'+url+'" download="'+escape(f.name)+'">'+(photo?'<img loading="lazy" src="'+url+'" alt="">':'')+escape(f.name)+'</a>';
+  }).join('') || '<p>Пока нет вложений</p>';
+}
+
+function actMaterials(task) {
+  const {card,act}=task, r=act.route;
+  const history=r.events.slice().reverse().map(e=>actEvent(r,e)).join('')+'<article>'+day(act.issued)+' · '+escape(act.author)+' · Оформлен акт</article>';
+  const results='<div class="ae-grid"><div><small>Карта контроля</small>'+resultLink(task.id)+'</div><div><small>Итог</small><span class="ae-badge red">Не соответствует</span></div></div>'+
+    '<h4 class="red">Несоответствие · '+fmt(card.np)+' шт.</h4><p>'+escape(card.description)+'</p>'+
+    card.measurements.map(m=>'<div class="ae-reading"><div><small>Параметр</small>'+escape(m.parameter)+'<small>'+escape(m.tool)+'</small></div>'+
+      '<div><small>Факт</small>'+escape([m.first_value,m.middle_value,m.last_value].filter(Boolean).join(' · ') || '—')+
+      '<small>'+escape(m.np_decisions || m.note)+'</small></div></div>').join('')+
+    controlLink('controlResults/'+task.id,'Открыть результат контроля ›')+
+    '<h4>Фото акта</h4><div class="ae-files" data-files="photo">'+actFiles(task,true)+'</div>';
+  const files=r.files||[], count=files.filter(f=>f.photo).length;
+  const tabs=[['Результат контроля',1,results],['Фото',count,'<div class="ae-files" data-files="photo">'+actFiles(task,true)+'</div>'],
+    ['Файлы',files.length-count,'<div class="ae-files" data-files="file">'+actFiles(task,false)+'</div>'],['История',r.events.length+1,history]];
+  return '<aside class="ae-panel"><h3>Материалы акта</h3><div class="ae-tabs">'+tabs.map(([name,n],i)=>
+    '<button class="button secondary" data-tab="'+i+'" aria-pressed="'+(!i)+'">'+name+' <span>'+n+'</span></button>').join('')+'</div>'+
+    tabs.map(([,n,body],i)=>'<section data-panel="'+i+'" '+(i?'hidden':'')+'>'+body+'</section>').join('')+
+    (r.options.length?'<label class="ae-upload">＋ Фото / файл<input type="file" hidden></label>':'')+'</aside>';
+}
+
+function actMeasureRows(task) {
+  const measures=task.act.measures;
+  if (!measures.length) return '';
+  return '<h4>Выполнение мер · '+measures.filter(m=>m.completed).length+' из '+measures.length+'</h4>'+
+    measures.map((m,i)=>{
+      const canFinish=!isMaster() && task.act.status==='open' && (m.owner===controlData.user.id || canControl('head'));
+      const late=!m.completed && m.due<controlData.today;
+      return '<div class="ae-measure"><div><b>'+(i+1)+'. '+escape(m.description)+'</b><small>'+
+        escape([m.name,m.cause,m.defect].filter(Boolean).join(' · '))+'</small></div><span class="'+(late?'red':'')+'">Срок · '+day(m.due)+'</span>'+
+        (m.completed?'<span class="green">✓ '+day(m.completed)+'</span>':canFinish?controlButton('measure-result','Внести результат',task.id+'-'+m.id):'В работе')+
+        (m.result?'<div>'+escape(m.result)+'</div>':'')+'</div>';
+    }).join('');
+}
+
+function actEditor(task,actions) {
+  const {act,fields:f,card:c}=task, r=act.route, last=r.events.at(-1);
+  const own=r.options.some(o=>o.target!=='amend'), done=r.stage==='done';
+  const tone=r.decision==='Брак'?'red':r.decision==='Допустить'?'green':'gold';
+  const block=(title,summary,body)=>'<details><summary><b>'+title+'</b> '+escape(summary)+'</summary>'+body+'</details>';
+  const fact=(label,value)=>'<div><small>'+label+'</small><b>'+escape(value || '—')+'</b></div>';
+  const decisions=r.events.filter(e=>e.values.decision).map(e=>actEvent(r,e)).join('');
+  const info=done?fact('Утвердил',act.approver)+fact('Дата',last && new Date(last.at).toLocaleDateString('ru-RU')):
+    fact('НП из проверенных',c.np+' из '+c.checked+' шт.')+fact('Подготовил',act.author);
+  const blocks=block('Блок 1 · ТМЦ',f.product,'<div class="ae-grid">'+Object.entries(f).filter(([k,v])=>v).map(([k,v])=>fact(taskFields[k]||k,v)).join('')+'</div>')+
+    block('Блок 2 · Несоответствия',c.description,'<p>'+escape([...c.causes,...c.defects].map(code=>[code,data['Код дефекта НП']?.[code]||data['Код причины НП']?.[code]].filter(Boolean).join(' · ')).join(', '))+'</p>')+
+    block('Блок 3 · Решения и меры',r.decision || 'Ожидает решения',decisions || 'Решений пока нет')+
+    block('Блок 4 · После доработки',act.recheck || 'Результаты повторного контроля',r.events.filter(e=>e.values.check || e.values.work).map(e=>actEvent(r,e)).join('')||'Нет записей')+
+    block('Участники',act.author,[...new Set(r.events.map(e=>e.role+' · '+e.actor))].map(x=>'<p>'+escape(x)+'</p>').join('')||'Согласование начато')+
+    block('Реквизиты акта',r.direction+' · '+act.number,day(act.issued)+' · '+requestLink(task.request_id)+' '+(isMaster()?'':taskLink(task.id)));
+  const prior=r.events.slice().reverse().find(e=>e.values.decision);
+  const review=r.stage==='design' && r.options.some(o=>o.target==='designlead');
+  return '<div class="ae" data-act="'+task.id+'"><div class="ae-bar">'+controlLink('controlActs','← Все акты')+
+    '<h2>Акт несоответствия ОК № '+escape(act.number)+' от '+day(act.issued)+'</h2><span class="ae-badge">'+escape(r.label)+'</span><span>'+
+    escape(f.product)+' · '+r.direction+'</span><div>'+(own?'<button class="button ae-go" data-save-act>Сохранить</button>':'')+actions+'</div></div>'+
+    actRibbon(task)+'<div class="ae-line">Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b> · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
+    '<div class="ae-layout"><div><section class="ae-panel"><h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(r.label))+'</h3>'+
+    (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b> · ':'Ответственный · ')+escape(r.owners.join(', '))+'</p>')+
+    '<div class="ae-grid">'+fact(done?'Решение':'Коды дефектов',done?r.decision:c.defects.join(', '))+info+'</div>'+
+    (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
+    (prior && !done && !review?actEvent(r,prior):'')+
+    (last && last!==prior && !done && Object.keys(last.values).length?actEvent(r,last):'')+
+    actMeasureRows(task)+
+    actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task)+'</div></div>';
+}
+
+function actContext(el) {
+  const root=el.closest('[data-act]');
+  const task=controlData.tasks.find(t=>t.id===Number(root.dataset.act));
+  return {root,task,version:task.act.route.events.length};
+}
+
+document.addEventListener('submit',e=>{if(e.target.closest('.ae')) e.preventDefault();});
+document.addEventListener('click',async e=>{
+  const btn=e.target.closest('.ae button');
+  if (!btn) return;
+  const {root,task,version}=actContext(btn);
+  const {tab,next}=btn.dataset;
+  if (tab!==undefined) {
+    root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tab));
+    root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==tab);
+    return;
+  }
+  if (!next && !btn.hasAttribute('data-save-act')) return;
+  const form=btn.closest('form') || root.querySelector('.ae-step');
+  const fields=Object.fromEntries(new FormData(form));
+  if (next) {
+    const option=task.act.route.options.find(o=>o.target===next);
+    if (option.fields.includes('reason')) {
+      fields.reason=fields.note;
+      delete fields.note;
+    }
+    const missing=option.fields.find(k=>!fields[k]?.trim());
+    if (missing) {
+      notify('Заполните поле «'+task.act.route.fields[missing]+'»');
+      form.querySelector('[name="'+(missing==='reason'?'note':missing)+'"]')?.focus();
+      return;
+    }
+  }
+  btn.disabled=true;
+  try {
+    await postJSON('workflow/'+task.id+'/'+(next?'route':'draft'),{...fields,target:next,version});
+    await refresh();
+    notify(next?'Этап записан':'Черновик сохранён');
+  } catch(err) {notify(err.message,true);}
+  finally {btn.disabled=false;}
+});
+
+document.addEventListener('change',async e=>{
+  const input=e.target;
+  if (!input.matches('.ae-upload input') || !input.files.length) return;
+  const {root,task,version}=actContext(input);
+  const file=input.files[0];
+  input.disabled=true;
+  try {
+    if (!file.size || file.size>10485760) throw new Error('Выберите непустой файл до 10 МБ');
+    const content=await new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.onerror=()=>reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+    const item=await (await postJSON('workflow/'+task.id+'/material',{name:file.name,content,version})).json();
+    (task.act.route.files ??= []).push(item);
+    root.querySelectorAll('[data-files]').forEach(p=>p.innerHTML=actFiles(task,p.dataset.files==='photo'));
+    const count=root.querySelector('[data-tab="'+(item.photo?1:2)+'"] span');
+    count.textContent=Number(count.textContent)+1;
+    notify('Материал добавлен');
+  } catch(err) {notify(err.message,true);}
+  finally {input.value='';input.disabled=false;}
+});

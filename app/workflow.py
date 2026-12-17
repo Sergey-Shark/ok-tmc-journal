@@ -1,4 +1,5 @@
 """Operational-control documents and role-based transitions."""
+import base64
 import datetime as dt
 import hashlib
 import hmac
@@ -76,6 +77,12 @@ CREATE TABLE IF NOT EXISTS control_acts(
  decision TEXT NOT NULL DEFAULT '', recheck TEXT NOT NULL DEFAULT '', approved_by INTEGER REFERENCES employees(id));
 CREATE TABLE IF NOT EXISTS act_routes(
  task INTEGER PRIMARY KEY REFERENCES control_acts(task) ON DELETE CASCADE, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS act_materials(
+ id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES act_routes(task) ON DELETE CASCADE,
+ author INTEGER NOT NULL REFERENCES employees(id), name TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS act_drafts(
+ task INTEGER NOT NULL REFERENCES act_routes(task) ON DELETE CASCADE, author INTEGER NOT NULL REFERENCES employees(id),
+ data TEXT NOT NULL, PRIMARY KEY(task,author));
 CREATE TABLE IF NOT EXISTS control_measures(
  id INTEGER PRIMARY KEY AUTOINCREMENT, task INTEGER NOT NULL REFERENCES control_acts(task),
  assignee INTEGER NOT NULL REFERENCES employees(id), kind TEXT NOT NULL, cause TEXT NOT NULL,
@@ -263,6 +270,11 @@ def list_tasks(connection, user):
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
     routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS)
               for key, raw in connection.execute('SELECT task,data FROM act_routes')}
+    for key, raw in connection.execute('SELECT task,data FROM act_drafts WHERE author=?', (user[0],)):
+        routes[key]['draft'] = json.loads(raw)
+    if user[2] != 'planner':
+        for key, item, name, mime in connection.execute('SELECT task,id,name,mime FROM act_materials ORDER BY id'):
+            routes[key].setdefault('files', []).append(dict(id=item, name=name, photo=mime.startswith('image/')))
     act_history = {}
     act_actions = (
         'Оформлен акт ОК', 'Назначена корректирующая мера',
@@ -634,6 +646,31 @@ def mutate(connection, user, operation, task_id, data):
     number = act[0]
     saved_route = connection.execute('SELECT data FROM act_routes WHERE task=?', (task_id,)).fetchone()
     if saved_route and operation not in ('measure', 'measure-result'):
+        if operation in ('draft','material'):
+            route = json.loads(saved_route[0])
+            state = act_route.view(route, user, ROLES, DECISIONS)
+            if not state['options']:
+                raise WorkflowError('Нет прав на изменение этого этапа',403)
+            if data.get('version') != len(route['events']):
+                raise WorkflowError('Этап изменился. Обновите карточку.',409)
+            if operation == 'draft':
+                fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
+                connection.execute('INSERT OR REPLACE INTO act_drafts VALUES (?,?,?)',
+                                   (task_id,user[0],json_text(fields)))
+                return {'ok':True}
+            name = text(data,'name',255,True)
+            content = base64.b64decode(text(data,'content',15000000,True),validate=True)
+            if not content or len(content)>10*1024*1024:
+                raise WorkflowError('Допустимый размер файла до 10 МБ')
+            mime = 'application/octet-stream'
+            if content.startswith(b'\xff\xd8\xff'):
+                mime = 'image/jpeg'
+            elif content.startswith(b'\x89PNG\r\n\x1a\n'):
+                mime = 'image/png'
+            item = connection.execute('INSERT INTO act_materials(task,author,name,mime,content) VALUES (?,?,?,?,?)',
+                                      (task_id,user[0],name,mime,content)).lastrowid
+            audit(connection,user,'Добавлен материал акта',number+' · '+name)
+            return dict(id=item, name=name, photo=mime.startswith('image/'))
         if operation != 'route':
             raise WorkflowError('Используйте текущий этап согласования акта', 403)
         route = json.loads(saved_route[0])
@@ -641,6 +678,7 @@ def mutate(connection, user, operation, task_id, data):
         if route['stage'] in ('final', 'done') and connection.execute(
                 'SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL', (task_id,)).fetchone():
             raise WorkflowError('Сначала завершите назначенные меры', 409)
+        connection.execute('DELETE FROM act_drafts WHERE task=?',(task_id,))
         connection.execute('UPDATE act_routes SET data=? WHERE task=?', (json_text(route), task_id))
         connection.execute('UPDATE control_acts SET decision=? WHERE task=?', (route['decision'], task_id))
         if 'check' in event['values']:

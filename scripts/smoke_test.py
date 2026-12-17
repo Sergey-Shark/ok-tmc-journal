@@ -317,7 +317,16 @@ class JournalSmokeTest(unittest.TestCase):
                                         dict(measure=get(task)['act']['measures'][0]['id'],result='Выполнено'))
                 with self.assertRaises(workflow.WorkflowError):
                     step('head','correct')
+                with server.database() as db:
+                    workflow.mutate(db,actors['head'],'draft',task,dict(version=0,note='Проверить'))
+                self.assertEqual(get(task)['act']['route']['draft']['note'],'Проверить')
+                self.assertNotIn('draft',get(task,'tech')['act']['route'])
+                with server.database() as db:
+                    workflow.mutate(db,actors['head'],'material',task,dict(version=0,name='акт.txt',content='YWJj'))
+                self.assertNotIn('files',get(task,'planner')['act']['route'])
                 step('head','correct',reason='Уточнить')
+                self.assertNotIn('draft',get(task)['act']['route'])
+                self.assertEqual(get(task)['act']['route']['files'][0]['name'],'акт.txt')
                 step('engineer','head',correction='Уточнено')
                 step('head','facts')
                 step('production','tech',facts='Обработка')

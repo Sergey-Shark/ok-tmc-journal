@@ -317,9 +317,9 @@ function taskDetail(task, view='task') {
         escape(measure.result || '—'),!master && isOpen && !measure.completed && (actor?.id===measure.owner || canControl('head')) ?
           controlButton('measure-result','Внести результат',task.id+'-'+measure.id) : escape(measure.completed ? day(measure.completed) : '—')
       ]));
-    actCard = reportCard('Акт ОК № ' + escape(act.number),
+    actCard = act.route ? actEditor(task,actions) : reportCard('Акт ОК № ' + escape(act.number),
       day(act.issued) + ' · ' + (act.status==='approved' ? 'Утверждён · ' + escape(act.decision) : 'В работе'),
-      actPath(task) + (act.recheck ? '<div class="card-note">Повторный контроль: ' + escape(act.recheck) + '</div>' : '') + (act.route && !act.measures.length ? '' : measures) +
+      (act.recheck ? '<div class="card-note">Повторный контроль: ' + escape(act.recheck) + '</div>' : '') + (act.route && !act.measures.length ? '' : measures) +
         (!act.route && act.history?.length ? '<h3>История действий по акту</h3>' + reportTable(['Дата','Сотрудник','Действие'],act.history.map(event=>[
           day(event.at.slice(0,10)),escape(event.actor),escape(event.action)
         ])) : ''),
@@ -413,7 +413,7 @@ function handleControl(action, id) {
     $('#task-detail').scrollIntoView({block:'start'});
   }
   if (action==='card') createControlCard(task);
-  if (action==='route') return routeDialog(task,measure);
+
   if (action==='act') controlMutation('Оформить акт ОК',task,action,
     '<p>Задание № ' + task.id + ' · Несоответствующая продукция: ' + fmt(task.card.np) + ' шт.</p>'+
     actChoice('Направление производства','direction',['ЗРА','КиГО'],task.fields.direction));
@@ -440,55 +440,6 @@ function handleControl(action, id) {
 function actChoice(label,name,choices,value='') {
   return '<label>'+escape(label)+'<select required name="'+name+'"><option value="">Выберите</option>'+
     choices.map(item=>'<option'+(value===item?' selected':'')+'>'+escape(item)+'</option>').join('')+'</select></label>';
-}
-
-function routeDialog(task,index) {
-  const route=task.act.route, option=route.options[index];
-  if (!option) return;
-  const design=route.stage==='design' && option.target==='designlead';
-  const source=design && route.events.slice().reverse().find(e=>
-    e.stage==='tech' && e.values.cause && e.values.actions);
-  const preset=source ? {...source.values,decision:route.decision} : {};
-  const hint=source ? '<p class="act-source">Причина и мероприятия из решения ОГТ. Проверьте данные и при необходимости дополните их. Исходная запись ОГТ сохранится.</p>' : '';
-  const fields=option.fields.map(key=>key==='decision' ?
-    actChoice(route.fields[key],key,route.decisions,preset.decision) :
-    textField(route.fields[key],key,{value:preset[key] || '',type:key==='term'?'date':key==='cost'?'text':'textarea',required:true,limit:3000})).join('');
-  auxiliaryDialog(escape(option.label),'<p>'+escape(task.act.number)+' · '+escape(task.fields.product)+' · '+route.direction+'</p>'+hint+
-    '<div class="act-inputs">'+fields+textField('Комментарий (необязательно)','note',{type:'textarea',limit:3000})+'</div>',
-    form=>postJSON('workflow/'+task.id+'/route',{...Object.fromEntries(form),target:option.target,version:route.events.length}),
-    {submitLabel:escape(option.label)});
-}
-
-function actPath(task) {
-  const r=task.act.route;
-  if (!r) return '';
-  const last=r.events.at(-1);
-  const steps=r.groups.map((label,i)=>{
-    const skip=i===3 && !r.reworked && r.decision && r.decision!=='Доработать' && r.index>=2;
-    const done=i<r.index || r.stage==='done', now=i===r.index && !done;
-    return '<div class="'+(skip?'skip':done?'done':now?'now':'')+'"><b>'+
-      (skip?'':done?'✓ ':now?'● ':'')+label+'</b><small>'+
-      (skip?'Не требуется':done?'Завершено':now?'Сейчас':'Ожидает')+'</small></div>';
-  }).join('');
-  const buttons=r.options.map((o,i)=>controlButton('route',escape(o.label),task.id+'-'+i,!o.back && !i)).join('');
-  const decisions=['tech','design','design_again'].map(stage=>r.events.slice().reverse()
-    .find(e=>e.stage===stage && e.values.decision)).filter(Boolean);
-  const cards=decisions.map(e=>'<article><small>'+escape(e.title)+' · '+escape(e.actor)+'</small><h4>'+
-    escape(e.values.decision)+'</h4>'+escape(e.values.cause || e.values.opinion)+
-    (e.values.actions?'<div>Меры · '+escape(e.values.actions)+'</div>':'')+'</article>').join('');
-  const records=r.events.slice().reverse().map(e=>{
-    const details=Object.entries(e.values).map(([key,val])=>'<div><b>'+escape(r.fields[key])+'</b> · '+escape(val)+'</div>').join('');
-    return '<article class="'+(e.back?'returned':'')+'"><small>'+escape(e.role)+' · '+escape(e.actor)+' · '+
-      new Date(e.at).toLocaleString('ru-RU')+'</small><h4>'+escape(e.title)+' → '+escape(e.action)+'</h4>'+details+'</article>';
-  });
-  return '<div class="act-path">'+steps+'</div><div class="act-current"><div><small>'+r.direction+' · БП v.11</small><h3>'+
-    escape(r.label)+'</h3>'+escape(r.owners.join(' / ') || task.act.approver || '')+'</div>'+
-    (r.decision?'<strong>'+escape(r.decision)+'</strong>':'')+'<div class="actions">'+buttons+'</div></div>'+
-    (last?.values.reason?'<div class="act-reason">Замечания · '+escape(last.values.reason)+'</div>':'')+
-    (cards?'<div class="act-log act-decisions">'+cards+'</div>':'')+
-    (records.length && !decisions.includes(last)?'<div class="act-log">'+records[0]+'</div>':'')+
-    '<details class="act-log"><summary>История согласования · '+(records.length+1)+'</summary>'+
-    records.join('')+'<article>'+day(task.act.issued)+' · '+escape(task.act.author)+' · Оформлен акт ОК</article></details>';
 }
 
 function actNotices() {
