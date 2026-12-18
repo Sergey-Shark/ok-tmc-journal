@@ -737,7 +737,7 @@ $('#main').addEventListener('click', event => {
   if (stage !== undefined) { editStage(stage); return; }
   if (dict !== undefined) { editDictionary(dict); return; }
   if (mode !== undefined) {
-    if (section==='tools') { codeGroup = mode==='staff' ? mode : Number(mode); codeSearch = ''; }
+    if (section==='tools') { codeGroup = ['staff','participants'].includes(mode) ? mode : Number(mode); codeSearch = ''; }
     else reportMode = mode;
     reportChoice = '';
     remarkStatus = '';

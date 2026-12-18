@@ -49,6 +49,10 @@ function controlButton(action,label,id='',primary=false) {
     escape(id) + '">' + label + '</button>';
 }
 
+function canAct(...roles) {
+  return canControl() || roles.some(role=>controlData.grants?.includes(role));
+}
+
 function canControl(...roles) {
   return controlData.user && (controlData.user.role==='admin' || roles.includes(controlData.user.role));
 }
@@ -90,7 +94,7 @@ function employeeQueue() {
     const own = task.assignee===user.id;
     if (!task.card && own) items.push({task,kind:'inspect',due:task.due});
     if (!task.card && !own && task.creator_id===user.id) items.push({task,kind:'issued',due:task.due});
-    if (task.card?.np && !task.act && (own || isLead || user.role==='engineer')) {
+    if (task.card?.np && !task.act && ((own && canAct('inspector')) || canAct('head','engineer'))) {
       items.push({task,kind:'act',due:''});
     }
     if (task.act?.status!=='open') continue;
@@ -104,7 +108,7 @@ function employeeQueue() {
 }
 
 function queueLink({task,kind,measure}) {
-  if (kind==='route') return '#controlActs/'+task.id;
+  if (kind==='route' || (kind==='measure' && task.act.route)) return '#controlActs/'+task.id;
   const target = kind==='inspect' ? '/card' : kind==='measure' ? '/measure/'+measure.id :
     ['act','approve'].includes(kind) ? '/act' : '';
   return '#workflow/'+task.id+target;
@@ -295,12 +299,12 @@ function taskDetail(task, view='task') {
   let actCard = '';
   if (card?.np && !act) {
     actCard = reportCard('Акт операционного контроля','По карте выявлено несоответствие',
-      empty('Акт по карте ещё не оформлен'),ownsTask || canControl('engineer','head') ?
+      empty('Акт по карте ещё не оформлен'),(ownsTask && canAct('inspector')) || canAct('engineer','head') ?
         controlButton('act','Оформить акт ОК',task.id,true) : '');
   } else if (act) {
     const isOpen = act.status==='open';
     let actions = master ? '' : print('act','Печать акта') + download('act','Акт Excel');
-    if (isOpen && canControl('engineer','head')) {
+    if (!act.route && isOpen && canControl('engineer','head')) {
       const stage = controlActStage(task);
       if (!act.route && stage.index===0) actions += controlButton('act-review','Перейти к определению мер',task.id);
       if (!act.route && stage.index<4 && !act.measures.some(measure=>!measure.completed)) {
@@ -428,6 +432,13 @@ function handleControl(action, id) {
     employeeSelect('Ответственный','assignee',()=>true) + textField('Срок','due',{type:'date',required:true}) +
     textField('Причина отклонения','cause',{type:'textarea',limit:3000}) +
     textField('Описание меры','description',{type:'textarea',required:true,limit:6000}));
+  const assignedMeasure=task.act?.measures.find(m=>m.id===measure);
+  if (action==='delegate' && assignedMeasure) return controlMutation('Передать поручение',task,action,
+    '<label>Новый исполнитель<select required name="assignee">'+executorOptions(null,assignedMeasure.owner)+'</select></label>'+
+    textField('Причина передачи','reason',{required:true}),{measure});
+  if (action==='measure-result' && task.act.route && assignedMeasure) return controlMutation('Выполнить мероприятие',task,action,
+    '<p>'+escape(assignedMeasure.description)+'</p>'+textField('Результат','result',{type:'textarea',required:true,limit:6000})+
+    (assignedMeasure.due<controlData.today?textField('Причина просрочки','delay',{type:'textarea',required:true,limit:1000}):''),{measure});
   if (action==='measure-result' || action==='recheck') controlMutation(
     action==='recheck' ? 'Повторный контроль' : 'Результат корректирующей меры',task,action,
     textField('Результат','result',{type:'textarea',required:true,limit:6000,

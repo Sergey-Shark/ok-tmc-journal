@@ -918,3 +918,29 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 .ae-measure>div:first-child {flex:1;min-width:160px}
 .ae-measure>div:last-child {width:100%}
 .ae details summary:after {margin-left:10px}
+
+/* Справочник участников и персональные меры */
+#act-people {font-size:12px}
+#act-people h3 {margin:0}
+.ap-tools,.ap-checks {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ap-tools {margin:10px 0;justify-content:space-between}
+.ap-tools h4 {margin:0}
+#act-people .ap-tools input {width:min(360px,100%)}
+.ap-scroll {overflow:auto;max-height:68vh}
+.ap-line {display:grid;grid-template-columns:16fr 13fr 11fr 45fr 15fr;align-items:center;gap:10px;padding:12px;background:#1a2030;min-width:1050px;margin-bottom:6px;border-radius:10px}
+.ap-line[hidden] {display:none}
+.ap-line:first-child {position:sticky;top:0;background:#141926;z-index:1}
+#act-people .ap-line input:not([type=checkbox]) {font-size:12px;padding:7px;background:#141925;opacity:1}
+#act-people .ap-checks label {display:flex;align-items:center;gap:5px;border-radius:14px;padding:5px 9px;background:#262f43;color:#9eacc9;font-size:11px;cursor:pointer}
+#act-people .ap-checks input {width:13px;height:13px;min-height:0;margin:0;padding:0;accent-color:#52509e}
+#act-people .ap-checks label:has(:checked) {background:#b4adff;color:#151c32}
+.ap-plans {border-left:4px solid #b5aefa;border-radius:10px;background:#202638;padding:10px;margin:10px 0}
+.ap-plan {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(135px,1fr) minmax(0,1fr) 32px;align-items:center;gap:7px;padding:8px;margin:4px 0;border-radius:8px;background:#151b29}
+.ap-plan select {width:100%;font-size:12px}
+.ap-label {text-transform:uppercase;font-size:10px;background:#293145}
+.ap-label b,.ap-files a {color:#ffd16b}
+.ap-lines:empty::after {content:"Мероприятия не указаны";display:block;padding:18px;text-align:center;color:#99aac5}
+.ae-measure .ae-upload {margin:0}
+@media(max-width:1150px){.ap-plan{grid-template-columns:1fr 1fr}.ap-label{display:none}.ap-plan textarea{grid-column:1/-1}}
+.ap-stages {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;color:#a6b6d2}
+.ap-stages span {background:#262f43;color:#c5d3eb;padding:5px 9px;border-radius:14px}

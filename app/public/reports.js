@@ -322,6 +322,10 @@ function deskReport(items) {
 function toolsReport() {
   const groups = [...codeGroups,...productionCatalogs.map(([,label])=>label)].map((label,i)=>[i,label]);
   groups.push(['staff','ФИО сотрудников']);
+  if (data.participants) {
+    groups.push(['participants','Участники актов и роли']);
+    if (codeGroup==='participants') return participantReport();
+  }
   const source = codeGroups[codeGroup];
   const entries = Object.entries(data[source] || {}).filter(([code,label])=>normalize(code+' '+label).includes(normalize(codeSearch)))
     .sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true}));
@@ -456,3 +460,69 @@ async function refreshAudit() {
     if (section==='tools') render();
   } catch (error) { notify(error.message,true); }
 }
+
+function participantReport() {
+  const {rows,roles,tips}=data.participants;
+  const admin=data.user.role==='admin';
+  const stages=['Оформление','Согласование ОТК','Причины и решение','Согласование решения','Доработка','Повторный контроль','Утверждение ОТК','Утверждён'];
+  const columns=['ФИО','Должность','Подразделение','Роли · наведите для подсказки','E-mail для уведомлений'];
+  const header='<div class="ap-line">'+columns.map(x=>'<b>'+x+'</b>').join('')+'</div>';
+  const people=rows.map(p=>{
+    const field=(key,label)=>'<input aria-label="'+label+'" name="'+key+'" type="'+(key==='email'?'email':'text')+
+      '" disabled maxlength="300" value="'+escape(p[key])+'" placeholder="'+label+'">';
+    const checks=Object.entries(roles).map(([key,title])=>'<label title="'+escape(tips[key])+'"><input type="checkbox" disabled name="roles" value="'+key+'" '+
+      (p.roles.includes(key)?'checked':'')+'>'+escape(title)+'</label>').join('');
+    return '<div class="ap-line" data-person="'+p.id+'"><div><b>'+escape(p.name)+'</b><small>'+
+      (p.account==='admin'?'Администратор · все этапы':p.account?'Учётная запись ОК':'Нет учётной записи ОК')+'</small></div>'+
+      field('position','Должность')+field('department','Подразделение')+'<div class="ap-checks">'+checks+'</div>'+field('email','E-mail')+'</div>';
+  }).join('');
+  return '<section id="act-people" class="ae"><div class="ae-bar"><button class="button secondary" data-report-mode="0">← Все справочники</button>'+
+    '<h3>Участники актов и роли</h3><span>БП v.11 · '+rows.length+' сотрудников</span></div>'+
+    '<div class="ae-note">Роли действуют только в актах ОК. Участники без учётной записи пока недоступны для назначения. '+
+    'Добавить сотрудника можно в разделе «ФИО сотрудников» → «Участники актов».</div>'+
+    '<div class="ap-stages">Этапы акта '+stages.map((s,i)=>'<span>'+(i+1)+'. '+s+'</span>').join('')+'</div>'+
+    '<div class="ap-tools"><input type="search" placeholder="Поиск по ФИО и должности" id="ap-search">'+
+    '<span>Роли защищены от случайных изменений</span>'+
+    (admin?'<button class="button primary" data-people="edit">Изменить</button>':'<b>Просмотр</b>')+'</div>'+
+    '<div class="ap-scroll">'+header+people+'</div></section>';
+}
+
+document.addEventListener('input',e=>{
+  if (e.target.id!=='ap-search') return;
+  const q=normalize(e.target.value);
+  document.querySelectorAll('[data-person]').forEach(row=>{
+    row.hidden=!normalize(row.firstElementChild.textContent+' '+row.querySelector('input').value).includes(q);
+  });
+});
+
+document.addEventListener('click',async e=>{
+  const button=e.target.closest('[data-people]');
+  if (!button) return;
+  const root=button.closest('#act-people');
+  if (button.dataset.people==='cancel') return render();
+  if (button.dataset.people==='edit') {
+    root.querySelectorAll('[data-person] input').forEach(x=>x.disabled=false);
+    button.dataset.people='save';
+    button.textContent='Сохранить';
+    button.insertAdjacentHTML('beforebegin','<button class="button secondary" data-people="cancel">Отмена</button>');
+    root.querySelector('.ap-tools span').textContent='Можно выбрать несколько ролей';
+    return;
+  }
+  const rows=[...root.querySelectorAll('[data-person]')].map(row=>({
+    id:Number(row.dataset.person),
+    roles:[...row.querySelectorAll(':checked')].map(x=>x.value),
+    position:row.querySelector('[name=position]').value,
+    department:row.querySelector('[name=department]').value,
+    email:row.querySelector('[name=email]').value
+  })).filter((p,i)=>{
+    const old=data.participants.rows[i];
+    return ['position','department','email'].some(k=>p[k]!==old[k]) || p.roles.length!==old.roles.length ||
+      p.roles.some(key=>!old.roles.includes(key));
+  });
+  button.disabled=true;
+  try {
+    await postJSON('act-people',{rows});
+    await refresh();
+    notify('Роли сохранены');
+  } catch(err) {notify(err.message,true);button.disabled=false;}
+});

@@ -311,10 +311,6 @@ class JournalSmokeTest(unittest.TestCase):
                 if task == 4:
                     with server.database() as db:
                         workflow.mutate(db,actors['engineer'],'act',task,dict(direction=direction))
-                else:
-                    with server.database() as db:
-                        workflow.mutate(db,actors['executor'],'measure-result',task,
-                                        dict(measure=get(task)['act']['measures'][0]['id'],result='Выполнено'))
                 with self.assertRaises(workflow.WorkflowError):
                     step('head','correct')
                 with server.database() as db:
@@ -331,7 +327,9 @@ class JournalSmokeTest(unittest.TestCase):
                 step('head','facts')
                 step('production','tech',facts='Обработка')
                 decision = dict(decision='Доработать',cause='Износ',actions='Заменить инструмент')
-                step('tech','techlead',**decision)
+                plan = [dict(category='correction',description='Замена',due='2020-01-01',owner=actors['executor'][0])]
+                step('tech','techlead',plan=plan,**decision)
+                self.assertFalse(get(task)['act']['measures'])
                 step('techlead','design')
                 step('design','designlead',**decision)
                 step('designlead','estimate')
@@ -340,6 +338,13 @@ class JournalSmokeTest(unittest.TestCase):
                     step(other,'deputy',**estimate)
                 step(manager,'deputy',**estimate)
                 step('deputy','work')
+                m = get(task)['act']['measures'][0]
+                self.assertEqual(m['category'],'correction')
+                with self.assertRaises(workflow.WorkflowError), server.database() as db:
+                    workflow.mutate(db,actors['executor'],'measure-result',task,dict(measure=m['id'],result='Готово'))
+                with server.database() as db:
+                    workflow.mutate(db,actors['executor'],'measure-result',task,
+                                    dict(measure=m['id'],result='Готово',delay='Ожидание инструмента'))
                 step('production','check',work='Заменён инструмент')
                 step('engineer','review',check='В допуске')
                 if task == 4:
@@ -366,6 +371,51 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     row = db.execute('SELECT data FROM records WHERE id=?',(result['entry'],)).fetchone()
                     self.assertEqual(json.loads(row[0])[47], 'Допустить' if task==4 else 'Доработать')
+
+    def test_act_roles_and_delegation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'roles.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                for role, name in workflow.ROLES.items():
+                    workflow.create_user(db,'review-'+role,name,role,'Test-only-password')
+                actors = {r:(i,n,r) for i,n,r in db.execute('SELECT id,name,role FROM employees')}
+            server.seed_example_tasks()
+            tech, executor = actors['tech'],actors['executor']
+            def assign(person, roles):
+                with server.database() as db:
+                    server.act_people.save(db,dict(rows=[dict(id=person,roles=roles)]),workflow.WorkflowError)
+            def action(actor,operation,task,**fields):
+                with server.database() as db:
+                    workflow.mutate(db,actor,operation,task,fields)
+            with server.database() as db:
+                staff = next(p for i,p in server.act_people.directory(db).items() if i<0)
+                measure = db.execute('SELECT id FROM control_measures WHERE task=11').fetchone()[0]
+            assign(staff['id'],['production','executor'])
+            with server.database() as db:
+                workflow.create_user(db,'linked',staff['name'],'production','Test-only-password')
+                linked = next(p for p in server.act_people.directory(db).values() if p['name']==staff['name'])
+                self.assertGreater(linked['id'],0)
+                self.assertEqual(set(linked['roles']),{'production','executor'})
+            with self.assertRaises(workflow.WorkflowError):
+                assign(tech[0],['admin'])
+            assign(tech[0],['tech','head','executor'])
+            with server.database() as db:
+                task = next(t for t in workflow.list_tasks(db,tech)['tasks'] if t['id']==5)
+                self.assertTrue(task['act']['route']['options'])
+            assign(tech[0],['tech','executor'])
+            with self.assertRaises(workflow.WorkflowError) as denied:
+                action(tech,'route',5,version=0,target='facts')
+            self.assertEqual(denied.exception.status,403)
+            action(executor,'delegate',11,measure=measure,assignee=tech[0],reason='Замещение')
+            with self.assertRaises(workflow.WorkflowError):
+                assign(tech[0],['tech'])
+            with self.assertRaises(workflow.WorkflowError):
+                action(executor,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+            action(tech,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+            assign(tech[0],['tech'])
+            with self.assertRaises(workflow.WorkflowError):
+                action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
 
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):

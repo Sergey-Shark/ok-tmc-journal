@@ -13,6 +13,7 @@ from itertools import groupby
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import act_people
 import act_route
 import openpyxl
 from openpyxl.drawing.image import Image
@@ -32,7 +33,7 @@ MEASUREMENT_FIELDS = ('operation_no', 'parameter', 'tool', 'first', 'first_value
                       'middle', 'middle_value', 'last', 'last_value', 'np_parts', 'np_decisions', 'note')
 DECISIONS = ('Допустить','Доработать','Брак','Решение факультативно')
 CONTROL_OPERATION_NUMBER = re.compile(r'[0-9]+(?:\.[0-9]+)*')
-SCHEMA = """
+SCHEMA = act_people.SCHEMA + """
 CREATE TABLE IF NOT EXISTS employees(
  id INTEGER PRIMARY KEY, login TEXT NOT NULL UNIQUE, name TEXT NOT NULL, role TEXT NOT NULL,
  salt TEXT NOT NULL, secret TEXT NOT NULL);
@@ -131,9 +132,12 @@ def create_user(connection, login, name, role, password):
     if pending:
         connection.execute('UPDATE employees SET login=?,name=?,salt=?,secret=? WHERE id=?',
                            (login,name.strip(),salt,secret(password,salt),pending[0]))
-        return
-    connection.execute('INSERT INTO employees(login,name,role,salt,secret) VALUES (?,?,?,?,?)',
-                       (login, name.strip(), role, salt, secret(password, salt)))
+        employee_id = pending[0]
+    else:
+        employee_id = connection.execute('INSERT INTO employees(login,name,role,salt,secret) VALUES (?,?,?,?,?)',
+                       (login, name.strip(), role, salt, secret(password, salt))).lastrowid
+    if role!='planner':
+        act_people.link_profile(connection,employee_id,name)
 
 
 def employee_name_key(name):
@@ -261,20 +265,24 @@ def list_tasks(connection, user):
         LEFT JOIN control_request_tasks rt ON rt.task=t.id
         LEFT JOIN control_request_items ri ON ri.id=rt.item ORDER BY t.id DESC
     '''
+    people = act_people.directory(connection)
+    grants = act_people.assigned(people,user)
     measures = {}
+    meta = {i:json.loads(raw) for i,raw in connection.execute('SELECT measure,info FROM act_measure_info')}
     for id_, task, owner, name, kind, cause, desc, due, result, completed, defect in connection.execute('''
         SELECT m.id,m.task,m.assignee,e.name,m.kind,m.cause,m.description,m.due,m.result,m.completed,m.defect
         FROM control_measures m JOIN employees e ON e.id=m.assignee ORDER BY m.id
     '''):
-        measures.setdefault(task, []).append(dict(id=id_, owner=owner, name=name, kind=kind, cause=cause,
+        measures.setdefault(task, []).append(dict(**meta.get(id_,{}),id=id_, owner=owner, name=name, kind=kind, cause=cause,
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
-    routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS)
+    routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS, grants)
               for key, raw in connection.execute('SELECT task,data FROM act_routes')}
     for key, raw in connection.execute('SELECT task,data FROM act_drafts WHERE author=?', (user[0],)):
         routes[key]['draft'] = json.loads(raw)
     if user[2] != 'planner':
-        for key, item, name, mime in connection.execute('SELECT task,id,name,mime FROM act_materials ORDER BY id'):
-            routes[key].setdefault('files', []).append(dict(id=item, name=name, photo=mime.startswith('image/')))
+        for key, item, name, mime, measure in connection.execute(
+                'SELECT task,id,name,mime,measure FROM act_materials LEFT JOIN act_measure_files ON file=id ORDER BY id'):
+            routes[key].setdefault('files', []).append(dict(id=item, name=name, measure=measure, photo=mime.startswith('image/')))
     act_history = {}
     act_actions = (
         'Оформлен акт ОК', 'Назначена корректирующая мера',
@@ -302,7 +310,8 @@ def list_tasks(connection, user):
                                    history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
     return dict(tasks=items, requests=list_requests(connection,user,items),
-                employees=employees, today=local_day().isoformat(),
+                executors=[dict(id=i,name=v['name']) for i,v in people.items() if i>0 and 'executor' in v['roles']],
+                grants=sorted(grants),employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 
 
@@ -605,6 +614,36 @@ def change_inspection_progress(connection, user, operation, task_id, assignee):
     return {'ok':True}
 
 
+def measure_plan(rows, people, user, stage, draft=False):
+    if not isinstance(rows,list) or len(rows)>36:
+        raise WorkflowError('В акте допускается до 36 мер')
+    result = []
+    for row in rows:
+        if not isinstance(row,dict) or row.get('category') not in ('correction','corrective'):
+            raise WorkflowError('Проверьте вид мероприятия')
+        owner = row.get('owner')
+        name = '' if draft and not owner else act_people.executor(people,owner,WorkflowError)
+        result.append(dict(category=row['category'],owner=owner,name=name,author=user[1],
+                           stage=stage,description=text(row,'description',3000,not draft),
+                           due=text(row,'due',10) if draft else iso_date(row,'due')))
+    return result
+
+
+def issue_measures(db,task_id,route,people):
+    rows = route.pop('plan',[])
+    count = db.execute('SELECT COUNT(*) FROM control_measures WHERE task=?',(task_id,)).fetchone()[0]
+    if count+len(rows)>36:
+        raise WorkflowError('В акте допускается до 36 мер')
+    for row in rows:
+        act_people.executor(people,row['owner'],WorkflowError)
+        key = db.execute("""INSERT INTO control_measures(task,assignee,kind,cause,description,due)
+                            VALUES (?,?,?,?,?,?)""",
+                         (task_id,row['owner'],'technical' if row['stage']=='tech' else 'design',
+                          row['cause'],row['description'],row['due'])).lastrowid
+        info = dict(category=row['category'],author=row['author'])
+        db.execute('INSERT INTO act_measure_info VALUES (?,?)',(key,json_text(info)))
+
+
 def mutate(connection, user, operation, task_id, data):
     if not isinstance(data,dict):
         raise WorkflowError('Некорректные данные формы')
@@ -628,8 +667,11 @@ def mutate(connection, user, operation, task_id, data):
     entry,card_data = saved
     card = json.loads(card_data)
     act = connection.execute('SELECT number,status,decision FROM control_acts WHERE task=?',(task_id,)).fetchone()
+    people = act_people.directory(connection)
+    grants = act_people.assigned(people,user)
     if operation=='act':
-        authorize(user, ('engineer','head'), task[0])
+        if not (grants.intersection(act_route.OTK) or ('inspector' in grants and user[0]==task[0])):
+            authorize(user, ())
         if act:
             return {'number':act[0]}
         route = act_route.new(data.get('direction', task[2].get('direction')), WorkflowError)
@@ -645,16 +687,24 @@ def mutate(connection, user, operation, task_id, data):
         raise WorkflowError('Акт отсутствует или уже утверждён',409)
     number = act[0]
     saved_route = connection.execute('SELECT data FROM act_routes WHERE task=?', (task_id,)).fetchone()
-    if saved_route and operation not in ('measure', 'measure-result'):
+    if saved_route and operation not in ('measure', 'measure-result','delegate'):
         if operation in ('draft','material'):
             route = json.loads(saved_route[0])
-            state = act_route.view(route, user, ROLES, DECISIONS)
-            if not state['options']:
+            state = act_route.view(route, user, ROLES, DECISIONS, grants)
+            attachment = data.get('measure') if operation=='material' else None
+            if attachment is not None:
+                owner = connection.execute('SELECT assignee FROM control_measures WHERE task=? AND id=? AND completed IS NULL',
+                                           (task_id,positive(data,'measure'))).fetchone()
+                if not owner or (owner[0]!=user[0] and not grants.intersection(act_route.OTK) and user[2]!='admin'):
+                    raise WorkflowError('Недоступная мера',403)
+            elif not state['options']:
                 raise WorkflowError('Нет прав на изменение этого этапа',403)
             if data.get('version') != len(route['events']):
                 raise WorkflowError('Этап изменился. Обновите карточку.',409)
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
+                if 'plan' in data:
+                    fields['plan'] = measure_plan(data['plan'],people,user,route['stage'],True)
                 connection.execute('INSERT OR REPLACE INTO act_drafts VALUES (?,?,?)',
                                    (task_id,user[0],json_text(fields)))
                 return {'ok':True}
@@ -669,12 +719,30 @@ def mutate(connection, user, operation, task_id, data):
                 mime = 'image/png'
             item = connection.execute('INSERT INTO act_materials(task,author,name,mime,content) VALUES (?,?,?,?,?)',
                                       (task_id,user[0],name,mime,content)).lastrowid
+            if attachment:
+                connection.execute('INSERT INTO act_measure_files VALUES (?,?)',(item,attachment))
             audit(connection,user,'Добавлен материал акта',number+' · '+name)
-            return dict(id=item, name=name, photo=mime.startswith('image/'))
+            return dict(id=item, name=name, measure=attachment, photo=mime.startswith('image/'))
         if operation != 'route':
             raise WorkflowError('Используйте текущий этап согласования акта', 403)
         route = json.loads(saved_route[0])
-        event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError)
+        event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants)
+        stage = event['stage']
+        if stage in ('tech','design') and not event['back']:
+            previous = route.get('plan',[])
+            keep = [m for m in previous if m['stage']!=stage]
+            additions = measure_plan(data.get('plan',[]),people,user,stage)
+            for row in additions:
+                row['cause'] = event['values']['cause']
+            route['plan'] = additions + keep if stage=='tech' else keep + additions
+            if stage=='design' and route['decision']=='Доработать' and not any(
+                    m['category']=='correction' for m in route['plan']):
+                raise WorkflowError('Для доработки добавьте строку в раздел «Коррекция»')
+            if len(route['plan'])>36:
+                raise WorkflowError('В акте допускается до 36 мер')
+            event['plan'] = additions
+        if stage=='deputy' and not event['back']:
+            issue_measures(connection,task_id,route,people)
         if route['stage'] in ('final', 'done') and connection.execute(
                 'SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL', (task_id,)).fetchone():
             raise WorkflowError('Сначала завершите назначенные меры', 409)
@@ -705,6 +773,8 @@ def mutate(connection, user, operation, task_id, data):
             raise WorkflowError('Сначала завершите назначенные меры',409)
         audit(connection,user,event,number)
     elif operation=='measure':
+        if saved_route:
+            raise WorkflowError('Укажите меры при принятии решения ОГТ или ОИиР / КО',409)
         authorize(user,('engineer','head'))
         assignee = employee(connection,positive(data,'assignee'))
         kind = text(data,'kind')
@@ -719,15 +789,40 @@ def mutate(connection, user, operation, task_id, data):
             INSERT INTO control_measures(task,assignee,kind,cause,description,due,defect) VALUES (?,?,?,?,?,?,?)
         ''',(task_id,assignee[0],kind,text(data,'cause',3000),text(data,'description',6000,True),iso_date(data,'due'),defect))
         audit(connection,user,'Назначена корректирующая мера',f'{number} · мера {result.lastrowid}')
-    elif operation=='measure-result':
+    elif operation in ('measure-result','delegate'):
         measure = positive(data,'measure')
-        assigned = connection.execute('SELECT assignee,completed FROM control_measures WHERE task=? AND id=?',
+        assigned = connection.execute('SELECT assignee,completed,due FROM control_measures WHERE task=? AND id=?',
                                       (task_id,measure)).fetchone()
         if not assigned:
             raise WorkflowError('Мера не найдена',404)
-        authorize(user,('head',),assigned[0])
+        if saved_route:
+            if not grants.intersection(act_route.OTK):
+                authorize(user,(),assigned[0])
+        else:
+            authorize(user,('head',),assigned[0])
         if assigned[1]:
             raise WorkflowError('Результат по мере уже сохранён',409)
+        raw = connection.execute('SELECT info FROM act_measure_info WHERE measure=?',(measure,)).fetchone()
+        info = json.loads(raw[0]) if raw else {}
+        if operation=='delegate':
+            if not saved_route:
+                raise WorkflowError('Делегирование доступно для актов БП v.11')
+            target = positive(data,'assignee')
+            name = act_people.executor(people,target,WorkflowError)
+            if target == assigned[0]:
+                raise WorkflowError('Выберите другого исполнителя')
+            info.setdefault('transfers',[]).append(dict(actor=user[1],before=people[assigned[0]]['name'],
+                after=name,day=local_day().isoformat(),reason=text(data,'reason',500,True)))
+            connection.execute('INSERT OR REPLACE INTO act_measure_info VALUES (?,?)',(measure,json_text(info)))
+            connection.execute('UPDATE control_measures SET assignee=? WHERE id=?',(target,measure))
+            audit(connection,user,'Передана мера',f'{number} · мера {measure} · {name}')
+            return {'ok':True}
+        if saved_route and assigned[2]<local_day().isoformat():
+            info['delay'] = text(data,'delay',1000)
+            if not info['delay']:
+                raise WorkflowError('Укажите причину просрочки')
+        info['completed_by'] = user[1]
+        connection.execute('INSERT OR REPLACE INTO act_measure_info VALUES (?,?)',(measure,json_text(info)))
         connection.execute('UPDATE control_measures SET result=?,completed=? WHERE id=?',
                            (text(data,'result',6000,True),local_day().isoformat(),measure))
         audit(connection,user,'Выполнена корректирующая мера',f'{number} · мера {measure}')

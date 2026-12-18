@@ -18,6 +18,7 @@ from pathlib import Path
 
 import openpyxl
 
+import act_people
 import workflow
 import staff_directory
 from browser_print import printable_pages
@@ -301,7 +302,12 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error':'Раздел недоступен мастеру'},403)
             return
         if self.path == '/api/data':
-            self.json({**load(master=master, include_catalog=True), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+            participants = None
+            if user and not master:
+                with database() as connection:
+                    participants = dict(rows=list(act_people.directory(connection).values()),
+                        roles={k:workflow.ROLES[k] for k in act_people.HELP}, tips=act_people.HELP)
+            self.json({**load(master=master, include_catalog=True), 'participants':participants, 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
@@ -421,7 +427,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(result)
                 return
             if self.path.startswith('/api/workflow/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|draft|material|route|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|draft|material|route|act-review|act-submit|measure|delegate|measure-result|recheck|approve))',self.path)
                 if route is None:
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')
@@ -433,6 +439,14 @@ class Handler(BaseHTTPRequestHandler):
                 if shared:
                     raise workflow.WorkflowError('В общей базе сотрудники оформляют документы в программе',403)
                 self.json(import_file(io.BytesIO(raw), actor))
+                return
+            if self.path == '/api/act-people' and self.command=='POST':
+                workflow.authorize(user, ())
+                with database() as connection:
+                    connection.execute('BEGIN IMMEDIATE')
+                    act_people.save(connection,json.loads(raw),workflow.WorkflowError)
+                    workflow.audit(connection,user,'Изменены роли участников актов','Справочник')
+                self.json({'ok':True})
                 return
             if self.path == '/api/staff-directory' and self.command == 'POST':
                 if shared:
@@ -637,25 +651,32 @@ def seed_example_tasks():
     current_task = task('Корпус дискового затвора DN400','УЧ-06',today.isoformat())
     card(task('Пример · Изделие соответствует','УЧ-02'),0)
     card(task('Пример · Требуется акт ОК','УЧ-03'),2)
-    open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
+    open_act = task('Пример · Согласование акта','УЧ-04')
     card(open_act,1)
     action('engineer','act',open_act,{'direction':'КиГО'})
-    action('engineer','measure',open_act,dict(assignee=roles['executor'][0],kind='technical',
-           due=overdue,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
-    def sample_route(task_id, direction, *, for_design=False):
+    def sample_route(task_id, direction, *, for_design=False, for_execution=False):
         number = action('engineer','act',task_id,dict(direction=direction))['number']
         decision = dict(decision='Брак', cause='Нарушение режима обработки', actions='Проверить инструмент')
-        if for_design:
+        if for_design or for_execution:
             decision = dict(decision='Доработать', cause='Износ режущей пластины',
                             actions='Заменить пластину и проверить шероховатость после доработки')
+            decision['plan'] = [dict(category=key,description=description,owner=roles['executor'][0],due=limit)
+                for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
+                                              ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
                 ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
                 ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
                 ('deputy','analysis',{}), ('engineer','final',{})]):
             action(role,'route',task_id,dict(target=target, version=version, **values))
+            if for_execution and target=='design':
+                action('design','route',task_id,dict(target='designlead',version=4,**dict(decision,plan=[])))
+                action('designlead','route',task_id,dict(target='estimate',version=5))
+                action('shop','route',task_id,dict(target='deputy',version=6,resources='Станок',term=due))
+                action('deputy','route',task_id,dict(target='work',version=7))
+                break
             if for_design and target == 'design':
                 break
         return number
@@ -694,6 +715,9 @@ def seed_example_tasks():
     design_task = task('Пример · Решение конструктора','УЧ-10')
     card(design_task,1)
     sample_route(design_task,'КиГО',for_design=True)
+    execution = task('Пример · Выполнение мер','УЧ-11')
+    card(execution,1)
+    sample_route(execution,'КиГО',for_execution=True)
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()

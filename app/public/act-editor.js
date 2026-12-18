@@ -42,19 +42,21 @@ function actInputs(task) {
   const preset={...(source?{cause:source.values.cause,actions:source.values.actions,decision:r.decision}:{}),...r.draft};
   const keys=new Set(primary.flatMap(o=>o.fields));
   const fields=[...keys].map(key=>key==='decision'?actDecision(preset.decision):
-    textField(r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
+    textField(key==='actions'?'Техническое решение и условия выполнения':r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
   const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'">'+(o.back?'← ':'')+escape(o.label)+(o.back?'':' →')+'</button>';
   const main=primary.length || returns.length ? '<form class="ae-step">'+
     (source?'<div class="ae-note">Данные ОГТ подставлены. Дополнения ОИиР / КО сохранятся отдельной записью.</div>':'')+fields+
+    (keys.has('actions')?measureTables(r,true):'')+
     textField('Комментарий к шагу'+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
     '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
   return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
     textField('Основание изменения','correction',{type:'textarea',limit:3000})+button(amend)+'</form></details>':'');
 }
 
-function actEvent(r,e) {
+function actEvent(r,e,history=false) {
   return '<article><small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small><b>'+escape(e.title)+' → '+escape(e.action)+'</b>'+
-    Object.entries(e.values).map(([k,v])=>'<div>'+escape(r.fields[k])+' · '+escape(v)+'</div>').join('')+'</article>';
+    Object.entries(e.values).map(([k,v])=>'<div>'+escape(r.fields[k])+' · '+escape(v)+'</div>').join('')+
+    (history?(e.plan||[]).map(m=>'<div>'+escape([planKinds[m.category],m.description,m.name,day(m.due)].join(' · '))+'</div>').join(''):'')+'</article>';
 }
 
 function actFiles(task,photo) {
@@ -66,7 +68,7 @@ function actFiles(task,photo) {
 
 function actMaterials(task) {
   const {card,act}=task, r=act.route;
-  const history=r.events.slice().reverse().map(e=>actEvent(r,e)).join('')+'<article>'+day(act.issued)+' · '+escape(act.author)+' · Оформлен акт</article>';
+  const history=r.events.slice().reverse().map(e=>actEvent(r,e,true)).join('')+'<article>'+day(act.issued)+' · '+escape(act.author)+' · Оформлен акт</article>';
   const results='<div class="ae-grid"><div><small>Карта контроля</small>'+resultLink(task.id)+'</div><div><small>Итог</small><span class="ae-badge red">Не соответствует</span></div></div>'+
     '<h4 class="red">Несоответствие · '+fmt(card.np)+' шт.</h4><p>'+escape(card.description)+'</p>'+
     card.measurements.map(m=>'<div class="ae-reading"><div><small>Параметр</small>'+escape(m.parameter)+'<small>'+escape(m.tool)+'</small></div>'+
@@ -88,12 +90,15 @@ function actMeasureRows(task) {
   if (!measures.length) return '';
   return '<h4>Выполнение мер · '+measures.filter(m=>m.completed).length+' из '+measures.length+'</h4>'+
     measures.map((m,i)=>{
-      const canFinish=!isMaster() && task.act.status==='open' && (m.owner===controlData.user.id || canControl('head'));
+      const canFinish=!m.completed && !isMaster() && task.act.status==='open' && (m.owner===controlData.user.id || canAct('head','engineer'));
       const late=!m.completed && m.due<controlData.today;
-      return '<div class="ae-measure"><div><b>'+(i+1)+'. '+escape(m.description)+'</b><small>'+
-        escape([m.name,m.cause,m.defect].filter(Boolean).join(' · '))+'</small></div><span class="'+(late?'red':'')+'">Срок · '+day(m.due)+'</span>'+
+      const extra=(m.transfers||[]).map(t=>'<small>'+escape(t.day+' · '+t.actor+' · '+t.before+' → '+t.after+' · '+t.reason)+'</small>').join('');
+      const files=(task.act.route.files||[]).filter(f=>f.measure===m.id).map(f=>'<a href="/api/workflow/'+task.id+'/material/'+f.id+'" download="'+escape(f.name)+'">'+escape(f.name)+'</a>').join(' · ');
+      return '<div class="ae-measure" data-measure="'+m.id+'"><div><small>'+escape(planKinds[m.category] || 'Мера')+' · '+escape(m.author||task.act.author)+'</small><b>'+(i+1)+'. '+escape(m.description)+'</b><small>'+
+        escape([m.name,m.cause,m.defect].filter(Boolean).join(' · '))+'</small>'+extra+'<div class="ap-files">'+files+'</div></div><span class="'+(late?'red':'')+'">Срок · '+day(m.due)+'</span>'+
         (m.completed?'<span class="green">✓ '+day(m.completed)+'</span>':canFinish?controlButton('measure-result','Внести результат',task.id+'-'+m.id):'В работе')+
-        (m.result?'<div>'+escape(m.result)+'</div>':'')+'</div>';
+        (canFinish?controlButton('delegate','Передать',task.id+'-'+m.id)+'<label class="ae-upload">＋ Файл<input type="file" hidden></label>':'')+
+        (m.result?'<div>'+escape([m.completed_by,m.result,m.delay && 'Причина просрочки · '+m.delay].filter(Boolean).join(' · '))+'</div>':'')+'</div>';
     }).join('');
 }
 
@@ -125,6 +130,7 @@ function actEditor(task,actions) {
     (prior && !done && !review?actEvent(r,prior):'')+
     (last && last!==prior && !done && Object.keys(last.values).length?actEvent(r,last):'')+
     actMeasureRows(task)+
+    (['tech','design'].includes(r.stage) && own?'':measureTables(r,false))+
     actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task)+'</div></div>';
 }
 
@@ -136,10 +142,17 @@ function actContext(el) {
 
 document.addEventListener('submit',e=>{if(e.target.closest('.ae')) e.preventDefault();});
 document.addEventListener('click',async e=>{
-  const btn=e.target.closest('.ae button');
+  const btn=e.target.closest('.ae[data-act] button');
   if (!btn) return;
   const {root,task,version}=actContext(btn);
-  const {tab,next}=btn.dataset;
+  const {tab,next,addPlan}=btn.dataset;
+  if (addPlan) {
+    const lines=btn.closest('section').querySelector('.ap-lines');
+    lines.insertAdjacentHTML('beforeend',planRow({category:addPlan},true));
+    lines.lastElementChild.querySelector('textarea').focus();
+    return;
+  }
+  if (btn.hasAttribute('data-remove-plan')) return btn.closest('.ap-plan').remove();
   if (tab!==undefined) {
     root.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tab));
     root.querySelectorAll('[data-panel]').forEach(p=>p.hidden=p.dataset.panel!==tab);
@@ -148,6 +161,16 @@ document.addEventListener('click',async e=>{
   if (!next && !btn.hasAttribute('data-save-act')) return;
   const form=btn.closest('form') || root.querySelector('.ae-step');
   const fields=Object.fromEntries(new FormData(form));
+  if (form.querySelector('.ap-plans') && (!next || ['designlead','techlead'].includes(next))) {
+    fields.plan=[...form.querySelectorAll('[data-plan-row]')].map(row=>({
+      category:row.dataset.planRow,description:row.querySelector('textarea').value,
+      owner:Number(row.querySelector('select').value),due:row.querySelector('input').value
+    }));
+    if (next && fields.plan.some(x=>!x.description.trim() || !x.owner || !x.due)) {
+      notify('Укажите мероприятие, исполнителя и срок в каждой строке',true);
+      return;
+    }
+  }
   if (next) {
     const option=task.act.route.options.find(o=>o.target===next);
     if (option.fields.includes('reason')) {
@@ -184,7 +207,10 @@ document.addEventListener('change',async e=>{
       reader.onerror=()=>reject(reader.error);
       reader.readAsDataURL(file);
     });
-    const item=await (await postJSON('workflow/'+task.id+'/material',{name:file.name,content,version})).json();
+    const measure=Number(input.closest('[data-measure]')?.dataset.measure)||undefined;
+    const item=await (await postJSON('workflow/'+task.id+'/material',{name:file.name,content,version,measure})).json();
+    if (measure) input.closest('[data-measure]').querySelector('.ap-files').insertAdjacentHTML('beforeend',
+      '<a href="/api/workflow/'+task.id+'/material/'+item.id+'" download="'+escape(item.name)+'">'+escape(item.name)+'</a>');
     (task.act.route.files ??= []).push(item);
     root.querySelectorAll('[data-files]').forEach(p=>p.innerHTML=actFiles(task,p.dataset.files==='photo'));
     const count=root.querySelector('[data-tab="'+(item.photo?1:2)+'"] span');
@@ -193,3 +219,30 @@ document.addEventListener('change',async e=>{
   } catch(err) {notify(err.message,true);}
   finally {input.value='';input.disabled=false;}
 });
+
+const planKinds={correction:'Коррекция — устранение несоответствия',corrective:'Корректирующие действия — устранение причины'};
+
+function executorOptions(id,exclude) {
+  return '<option value="">Выберите исполнителя</option>'+controlData.executors.filter(p=>p.id!==exclude)
+    .map(p=>'<option value="'+p.id+'" '+(id===p.id?'selected':'')+'>'+escape(p.name)+'</option>').join('');
+}
+
+function planRow(row,edit) {
+  const description=escape(row.description);
+  if (!edit) return '<div class="ap-plan"><div>'+description+'</div><div>'+escape(row.name)+'</div><div>'+day(row.due)+'</div><div>'+escape(row.author)+'</div></div>';
+  return '<div class="ap-plan" data-plan-row="'+row.category+'"><textarea aria-label="Мероприятие" maxlength="3000" placeholder="Что сделать">'+description+
+    '</textarea><select aria-label="Исполнитель">'+executorOptions(row.owner)+'</select><input aria-label="Срок" type="date" value="'+escape(row.due)+'"><small>'+
+    escape(controlData.user.name)+'</small><button type="button" class="button secondary" data-remove-plan aria-label="Удалить строку">×</button></div>';
+}
+
+function measureTables(route,edit) {
+  const existing=route.plan||[];
+  const saved=route.draft?.plan || existing.filter(x=>x.stage===route.stage);
+  if (!edit && !existing.length) return '';
+  return '<div class="ap-plans">'+Object.entries(planKinds).map(([key,title])=>{
+    const fixed=existing.filter(x=>x.category===key && (!edit || (route.stage==='design' && x.stage==='tech')));
+    return '<section><div class="ap-tools"><h4>'+title+'</h4>'+(edit?'<button type="button" class="button secondary" data-add-plan="'+key+'">+ Строка</button>':'')+'</div>'+
+      '<div class="ap-plan ap-label"><b>Мероприятие</b><b>Исполнитель</b><b>Срок</b><b>Автор</b></div>'+
+      '<div class="ap-lines">'+fixed.map(x=>planRow(x,false)).join('')+(edit?saved.filter(x=>x.category===key).map(x=>planRow(x,true)).join(''):'')+'</div></section>';
+  }).join('')+'</div>';
+}

@@ -266,6 +266,8 @@ function inspectorDesk() {
     inspections.find(({task})=>task.started_at)?.task;
   const previous = inspectorLatestCard(current,tasks,today);
   return (supervisor ? deskHeader(false)+inspectorOwnerSelector(tasks) : '')+
+    (!supervisor && queue.some(i=>['measure','route'].includes(i.kind)) ?
+      reportCard('Акты и меры','',employeeQueueTable(queue.filter(i=>['measure','route'].includes(i.kind)))):'')+
     '<div class="inspector-desk-grid inspector-desk-current">'+
     '<div class="inspector-stack inspector-overview">'+inspectorDay(cards,inspections,today)+
     inspectorInstruments(previous)+inspectorWeek(cards,today)+'</div>'+

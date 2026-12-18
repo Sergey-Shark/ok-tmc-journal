@@ -130,28 +130,28 @@ def actions(route):
     return options
 
 
-def view(route, user, roles, decisions):
+def view(route, user, roles, decisions, grants):
     stage = route['stage']
     label, owners, index = STAGES[stage]
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
-    allowed = user[2] in owners or user[2] == 'admin'
+    allowed = bool(grants.intersection(owners)) or user[2] == 'admin'
     notices = []
     for event in route['events']:
         if event['stage'] == 'head' and not event['back'] and user[1] in RECIPIENTS:
             notices.append('Оформлен Акт о несоответствии.')
-        if ('decision' in event['values'] or (event['stage'] == 'tech_again' and not event['back'])) and user[2] in (*OTK, 'inspector'):
+        if ('decision' in event['values'] or (event['stage'] == 'tech_again' and not event['back'])) and grants.intersection((*OTK,'inspector')):
             notices.append('По Акту о несоответствии принято решение.')
     options = actions(route) if allowed else []
-    if route['decision'] and stage not in ('done','correct','head','facts','tech') and user[2] in (*OTK, 'admin'):
+    if route['decision'] and stage not in ('done','correct','head','facts','tech') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
     return dict(**route, label=label, index=index, groups=GROUPS, owners=[roles[r] for r in owners],
                 fields=FIELDS, decisions=decisions, options=options, notices=notices)
 
 
-def advance(route, user, roles, decisions, data, error):
-    state = view(route, user, roles, decisions)
+def advance(route, user, roles, decisions, data, error, grants):
+    state = view(route, user, roles, decisions, grants)
     if data.get('version') != len(route['events']):
         raise error('Этап уже изменился. Обновите карточку акта.', 409)
     option = next((o for o in state['options'] if o['target'] == data.get('target')), None)

@@ -77,7 +77,7 @@ function headDeskDecisionPanel(requests, inspections, pendingActs, acts, measure
   }
   for (const task of acts) {
     const stage = controlActStage(task);
-    if (!stage.assigned || task.act.measures.some(measure=>!measure.completed)) continue;
+    if (!stage.assigned || (!task.act.route && task.act.measures.some(measure=>!measure.completed))) continue;
     items.push({title:task.act.number+' · '+task.fields.product,note:stage.label,
       kind:stage.index===4?'Ждёт вас':'Акт в работе',href:'#controlActs/'+task.id,
       action:stage.index===4 && (!task.act.route || task.act.route.stage==='final')?'Утвердить':'Открыть акт',act:true});
