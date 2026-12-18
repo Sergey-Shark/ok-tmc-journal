@@ -186,10 +186,13 @@ class JournalSmokeTest(unittest.TestCase):
             task = action(head,'task',None,dict(assigned,item=first,control_no='090',standard='Подмена'))['id']
             self.assertEqual(state(request_id)['stage'],'in_progress')
             self.assertEqual(state(request_id)['unassigned_count'],1)
-            card = dict(date='2026-12-07',checked=2,np=1,defects='Д1',description='Шероховатость',
+            card = dict(date='2026-12-07',checked=2,np=1,description='Шероховатость',
                         measurements=[dict(parameter='Ra',first_value='0,64')])
             with self.assertRaises(workflow.WorkflowError):
                 action(inspector,'card',task,dict(card,checked=3))
+            for field in ('causes','defects'):
+                with self.assertRaises(workflow.WorkflowError):
+                    action(inspector,'card',task,{**card,field:'Д1'})
             entry = action(inspector,'card',task,card)['entry']
             self.assertEqual(state(request_id)['stage'],'assigning')
             good = action(head,'task',None,dict(assigned,item=second,control_no='020',standard='Учебный стандарт'))['id']
@@ -199,12 +202,23 @@ class JournalSmokeTest(unittest.TestCase):
                 action(inspector,'act',good,{})
             self.assertEqual(outcome.exception.status,409)
             self.assertEqual(state(request_id)['stage'],'awaiting_decision')
-            number = action(inspector,'act',task,dict(direction='ЗРА'))['number']
+            engineer = (4,'Инженер','engineer')
+            with self.assertRaises(workflow.WorkflowError):
+                action(inspector,'act',task,dict(direction='ЗРА'))
+            number = action(engineer,'act',task,dict(direction='ЗРА'))['number']
+            with server.database() as db:
+                db.executemany('INSERT OR REPLACE INTO meta VALUES (?,?)',[
+                    ('Код причины НП',json.dumps({'П120':'Ошибка технологии'})),
+                    ('Код дефекта НП',json.dumps({'Д1':'Шероховатость'}))])
             with self.assertRaises(workflow.WorkflowError):
                 action(head,'approve',task,dict(decision='Допустить'))
             with self.assertRaises(workflow.WorkflowError):
                 action(planner,'route',task,dict(version=0,target='facts'))
-            action(head,'route',task,dict(version=0,target='facts'))
+            issues = [dict(serial='1',description='Шероховатость',defect='Д1')]
+            with self.assertRaises(workflow.WorkflowError):
+                action(inspector,'route',task,dict(version=0,target='head',issues=issues))
+            action(engineer,'route',task,dict(version=0,target='head',issues=issues))
+            action(head,'route',task,dict(version=1,target='facts'))
             with self.assertRaises(workflow.WorkflowError):
                 action(head,'route',task,dict(version=0,target='facts'))
             # Simulate an existing pre-v.11 act for the legacy compatibility checks below.
@@ -287,9 +301,9 @@ class JournalSmokeTest(unittest.TestCase):
             server.DB = Path(temp) / 'acts.sqlite3'
             server.initialize()
             with server.database() as db:
-                for role, name in workflow.ROLES.items():
-                    workflow.create_user(db,'review-'+role,name,role,'Test-only-password')
-                actors = {r:(i,n,r) for i,n,r in db.execute('SELECT id,name,role FROM employees')}
+                server.create_review_users(db,'Test-only-password')
+                actors = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                          db.execute('SELECT login,id,name,role FROM employees')}
             server.seed_example_tasks()
 
             def get(task, role='head'):
@@ -303,69 +317,404 @@ class JournalSmokeTest(unittest.TestCase):
 
             self.assertEqual(get(7)['act']['status'],'approved')
             self.assertEqual(get(6)['act']['route']['stage'],'final')
+            task = 12
+            issued = get(task,'engineer')['act']
+            self.assertEqual(issued['route']['stage'],'issued')
+            self.assertEqual(issued['route']['events'],[])
+            self.assertFalse(issued['measures'])
+            with self.assertRaises(workflow.WorkflowError):
+                step('tech','head')
+            with self.assertRaises(workflow.WorkflowError):
+                step('head','facts')
+            issue = dict(serial='1',description='Ra 0,64',defect='Д1')
+            for invalid in [[],[dict(issue,cause='П120')],[dict(issue,serial='')],[issue,dict(issue,serial='2')],[dict(issue,defect='')],[dict(issue,defect='П120')]]:
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','head',issues=invalid)
+            with server.database() as db:
+                workflow.mutate(db,actors['engineer'],'draft',task,dict(version=0,issues=[dict(issue,cause='')]))
+            self.assertEqual(get(task,'engineer')['act']['route']['draft']['issues'][0]['cause'],'')
+            step('engineer','head',issues=[issue,dict(issue,description='Повторное отклонение')])
+            submitted = get(task)
+            self.assertEqual(submitted['act']['route']['stage'],'head')
+            self.assertEqual(submitted['card']['defects'],[])
+            self.assertEqual(submitted['card']['causes'],[])
+            self.assertNotEqual(submitted['card']['description'],issue['description'])
+            with server.database() as db:
+                values = json.loads(db.execute('SELECT data FROM records WHERE id=?',(submitted['entry'],)).fetchone()[0])
+                self.assertEqual(values[21:23],['',''])
+                self.assertEqual(values[32:34],['Д1',''])
+            book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(submitted,'act',{})))
+            self.assertFalse(book.active['B40'].value)
+            self.assertEqual(book.active['H40'].value,'Д1')
+            book.close()
+            task = 13
+            analysis = get(task,'engineer')['act']['route']
+            self.assertEqual(analysis['stage'],'analysis')
+            self.assertEqual([i['serial'] for i in analysis['issues']],['1','1','2'])
+            codes = ['П101','П120','П120']
+            for invalid in [[],codes[:2],codes+['П101'],['П101','','П120'],['Д1']*3]:
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','work',issue_causes=invalid)
+            with self.assertRaises(workflow.WorkflowError):
+                step('head','work',issue_causes=codes)
+            with server.database() as db:
+                workflow.mutate(db,actors['engineer'],'draft',task,dict(version=9,issue_causes=['П101','','']))
+            draft = get(task,'engineer')['act']['route']
+            self.assertEqual(draft['draft']['issues'][0]['cause'],'П101')
+            self.assertFalse(draft['issues'][0]['cause'])
+            step('engineer','work',issue_causes=codes)
+            result = get(task)
+            route = result['act']['route']
+            self.assertEqual([i['cause'] for i in route['issues']],codes)
+            self.assertFalse(route['events'][0]['issues'][0]['cause'])
+            self.assertEqual(route['events'][-1]['issues'],route['issues'])
+            with server.database() as db:
+                values = json.loads(db.execute('SELECT data FROM records WHERE id=?',(result['entry'],)).fetchone()[0])
+                self.assertEqual(values[21:23],['П101','П120'])
+                self.assertEqual(values[32:34],['Д1','Д2Л'])
+            book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(result,'act',{})))
+            self.assertEqual(len(book.active['B13'].value.splitlines()),3)
+            self.assertEqual(book.active['B40'].value,'П101')
+            book.close()
+            route['issues'] = [dict(route['issues'][0],description=f'Отклонение {i}') for i in range(75)]
+            payload = workflow.workbook_document(result,'act',{})
+            book = openpyxl.load_workbook(io.BytesIO(payload))
+            annex = book['Несоответствия']
+            self.assertIn('Отклонение 74',annex.cell(annex.max_row,1).value)
+            self.assertEqual(len(annex._print_area.ranges),3)
+            book.close()
+            self.assertTrue(render_pdf(payload).startswith(b'%PDF'))
+            task = 11
+            work = get(task,'production')['act']
+            self.assertEqual(len(work['measures']),2)
+            transfer = next(o for o in work['route']['options'] if o['target']=='check')
+            self.assertEqual(transfer['label'],'Передать на повторное предъявление')
+            self.assertEqual(transfer['fields'],[])
+            for measure in work['measures']:
+                with self.assertRaisesRegex(workflow.WorkflowError,'Сначала завершите') as blocked:
+                    step('production','check')
+                self.assertEqual(blocked.exception.status,409)
+                self.assertEqual(get(task)['act']['route']['stage'],'work')
+                with server.database() as db:
+                    workflow.mutate(db,actors['executor'],'measure-result',task,
+                                    dict(measure=measure['id'],result='Выполнено',delay='Замена инструмента'))
+            step('production','check')
+            submitted = get(task)['act']['route']
+            self.assertEqual(submitted['stage'],'check')
+            self.assertEqual(submitted['events'][-1]['values'],{})
+            task = 14
+            with self.assertRaises(workflow.WorkflowError):
+                step('engineer','redirect')
+            step('engineer','redirect',reason='Уточнить меры')
+            self.assertFalse(get(task)['act']['measures'])
+            step('engineer','tech',reason='Проверить срок')
+            self.assertEqual(get(task)['act']['route']['stage'],'tech')
+            task = 10
+            with server.database() as db:
+                choices = workflow.list_tasks(db,actors['tech'])['executors']
+                self.assertEqual({p['department'] for p in choices},{'ОТК','ОИиР','КО','Механический цех','ОГТ / ГТРиПП'})
+                owners = [actors[k][0] for k in ('executor','tech','design','design-ko','engineer','tech-zra')]
+                self.assertEqual({p['id'] for p in choices},set(owners))
+                plan = [dict(category=kind,owner=owner,description='Проверить',due='2027-01-15')
+                        for kind in ('correction','corrective') for owner in owners]
+            for decision in ('','Неверное решение'):
+                with self.assertRaisesRegex(workflow.WorkflowError,'Сначала выберите'), server.database() as db:
+                    workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,decision=decision,plan=plan))
+            with server.database() as db:
+                workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,plan=[],note='Черновик'))
+            for decision in workflow.DECISIONS:
+                with server.database() as db:
+                    workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,decision=decision,plan=plan))
+            saved = get(task,'tech')['act']['route']['draft']['plan']
+            self.assertEqual([m['owner'] for m in saved],owners*2)
+            start = get(task,'tech')['act']['route']
+            self.assertEqual(start['stage'],'tech')
+            self.assertFalse(start['decision'])
+            self.assertFalse(start.get('plan'))
+            self.assertEqual(set(start['decisions']),{'Брак','Допустить','Доработать'})
+            self.assertFalse(get(task,'design')['act']['route']['options'])
+            with self.assertRaises(workflow.WorkflowError):
+                step('tech','techlead',decision='Решение факультативно')
+            def row(kind,description):
+                return dict(category=kind,description=description,due='2027-01-15',owner=actors['executor'][0])
+            step('tech','techlead',decision='Доработать',plan=[row('correction','Доработать деталь')])
+            step('techlead','design',designer=actors['design'][0])
+            self.assertEqual(get(task,'design')['act']['route']['plan'][0]['author'],actors['tech'][1])
+            step('design','designlead',decision='Доработать',plan=[row('corrective','Уточнить КД')])
+            rows = get(task)['act']['route']['plan']
+            self.assertEqual([(m['author'],m['description']) for m in rows],
+                             [(actors['tech'][1],'Доработать деталь'),(actors['design'][1],'Уточнить КД')])
             task = 6
             step('head','redirect',reason='Уточнить причину')
             step('engineer','design',reason='Дополнить заключение')
             self.assertFalse(get(6,'planner')['act']['route']['options'])
+            with server.database() as db:
+                workflow.mutate(db,actors['inspector'],'return-to-queue',2,{})
             for task, direction, manager, other in [(4,'ЗРА','project','shop'),(5,'КиГО','shop','project')]:
+                rows = [issue,dict(issue,serial='2')] if task==4 else [issue]
                 if task == 4:
                     with server.database() as db:
                         workflow.mutate(db,actors['engineer'],'act',task,dict(direction=direction))
-                else:
-                    with server.database() as db:
-                        workflow.mutate(db,actors['executor'],'measure-result',task,
-                                        dict(measure=get(task)['act']['measures'][0]['id'],result='Выполнено'))
+                    step('engineer','head',issues=rows)
                 with self.assertRaises(workflow.WorkflowError):
                     step('head','correct')
                 with server.database() as db:
-                    workflow.mutate(db,actors['head'],'draft',task,dict(version=0,note='Проверить'))
+                    workflow.mutate(db,actors['head'],'draft',task,dict(version=1,note='Проверить'))
                 self.assertEqual(get(task)['act']['route']['draft']['note'],'Проверить')
                 self.assertNotIn('draft',get(task,'tech')['act']['route'])
                 with server.database() as db:
-                    workflow.mutate(db,actors['head'],'material',task,dict(version=0,name='акт.txt',content='YWJj'))
+                    workflow.mutate(db,actors['head'],'material',task,dict(version=1,name='акт.txt',content='YWJj'))
                 self.assertNotIn('files',get(task,'planner')['act']['route'])
                 step('head','correct',reason='Уточнить')
                 self.assertNotIn('draft',get(task)['act']['route'])
                 self.assertEqual(get(task)['act']['route']['files'][0]['name'],'акт.txt')
-                step('engineer','head',correction='Уточнено')
+                step('engineer','head',correction='Уточнено',issues=rows)
                 step('head','facts')
-                step('production','tech',facts='Обработка')
-                decision = dict(decision='Доработать',cause='Износ',actions='Заменить инструмент')
-                step('tech','techlead',**decision)
-                step('techlead','design')
-                step('design','designlead',**decision)
+                facts = get(task,'production')['act']['route']
+                self.assertEqual(facts['label'],'Описание обстоятельств')
+                self.assertEqual(facts['options'][0]['fields'],['facts'])
+                with self.assertRaises(workflow.WorkflowError):
+                    step('tech','tech',facts='Чужой этап')
+                with self.assertRaises(workflow.WorkflowError):
+                    step('production','tech',facts=' ')
+                tech,other_tech = ('tech-zra','tech') if direction=='ЗРА' else ('tech','tech-zra')
+                for invalid in [None,actors['head'][0],actors[other_tech][0],-1]:
+                    with self.assertRaises(workflow.WorkflowError):
+                        step('production','tech',facts='Обработка',technologist=invalid)
+                selected = actors[tech][0]
+                with server.database() as db:
+                    workflow.mutate(db,actors['production'],'draft',task,dict(
+                        version=len(facts['events']),facts='Обработка',technologist=selected))
+                self.assertEqual(get(task,'production')['act']['route']['draft']['technologist'],selected)
+                step('production','tech',facts='Обработка',technologist=selected)
+                assigned = get(task,other_tech)['act']['route']
+                self.assertEqual(assigned['owners'],[actors[tech][1]])
+                self.assertEqual(assigned['events'][-1]['technologist']['id'],selected)
+                self.assertFalse(assigned['options'])
+                with self.assertRaises(workflow.WorkflowError):
+                    step(other_tech,'techlead',decision='Брак')
+                decision = dict(decision='Доработать')
+                route = get(task,tech)['act']['route']
+                self.assertEqual(route['label'],'Определение мер')
+                self.assertEqual(route['options'][0]['fields'],['decision'])
+                plan = [dict(category='correction',description='Замена',due='2020-01-01',owner=actors['executor'][0])]
+                step(tech,'techlead',plan=plan,**decision)
+                self.assertFalse(get(task)['act']['measures'])
+                lead,other_lead = ('techlead-zra','techlead') if direction=='ЗРА' else ('techlead','techlead-zra')
+                expected = 'Буфетов Дмитрий Леонидович' if direction=='ЗРА' else 'Кучинский Игорь Александрович'
+                self.assertEqual(route['supervisor']['name'],expected)
+                self.assertEqual(get(task,lead)['act']['route']['owners'],[expected])
+                self.assertFalse(get(task,other_lead)['act']['route']['options'])
+                with self.assertRaises(workflow.WorkflowError):
+                    step(other_lead,'design')
+                designer,other_designer = ('design-ko','design') if task==4 else ('design','design-ko')
+                step(lead,'design',designer=actors[designer][0])
+                route = get(task,designer)['act']['route']
+                self.assertEqual(route['designer']['department'],'КО' if task==4 else 'ОИиР')
+                self.assertFalse(get(task,other_designer)['act']['route']['options'])
+                self.assertEqual(route['supervisor']['name'],'Гончаров Александр Александрович')
+                self.assertEqual(route['label'],'Определение мер')
+                self.assertEqual(route['plan'][0]['description'],'Замена')
+                step(designer,'designlead',**decision)
+                self.assertEqual(get(task,'designlead')['act']['route']['owners'],['Гончаров Александр Александрович'])
                 step('designlead','estimate')
-                estimate = dict(term='2027-01-10',cost='123',resources='Станок')
+                labels = {o['target']:o['label'] for o in get(task,manager)['act']['route']['options']}
+                self.assertEqual(labels['deputy'],'Подтвердить возможность доработки' if direction=='КиГО' else 'Доработка целесообразна')
+                self.assertEqual(labels['designlead'],'Доработка невозможна' if direction=='КиГО' else 'Доработка нецелесообразна')
+                estimates = [dict(issue=i,measure=0,term=f'2027-01-1{i}',cost=str(123+i),resources='Станок') for i in range(len(rows))]
+                estimate = dict(estimates=estimates,deputy=actors['deputy'][0])
+                with self.assertRaises(workflow.WorkflowError):
+                    step(manager,'deputy',estimates=estimates)
+                with self.assertRaises(workflow.WorkflowError):
+                    step(manager,'deputy',estimates=estimates,deputy=actors[tech][0])
+                for invalid in [estimates[:-1],estimates+[estimates[0]],[dict(estimates[0],term='')]+estimates[1:]]:
+                    with self.assertRaises(workflow.WorkflowError):
+                        step(manager,'deputy',estimates=invalid,deputy=actors['deputy'][0])
                 with self.assertRaises(workflow.WorkflowError):
                     step(other,'deputy',**estimate)
                 step(manager,'deputy',**estimate)
-                step('deputy','work')
-                step('production','check',work='Заменён инструмент')
-                step('engineer','review',check='В допуске')
-                if task == 4:
-                    step('engineer','tech_again',opinion='Повторно')
-                    step('tech','lead_again',opinion='Соответствует')
-                    step('techlead','design_again')
-                    step('design','designlead',opinion='Годно',decision='Допустить')
-                    step('designlead','agree')
-                    step(manager,'deputy')
-                    step('deputy','analysis')
+                assigned = get(task,'deputy')['act']['route']
+                actions = {o['target']:o['label'] for o in assigned['options']}
+                self.assertEqual(actions['analysis'],'Согласовать меры')
+                self.assertEqual(actions['estimate'],'Вернуть на пересмотр')
+                if direction=='КиГО':
+                    step('deputy','estimate',reason='Уточните срок')
+                    self.assertEqual(get(task,manager)['act']['route']['stage'],'estimate')
+                    step(manager,'deputy',**estimate)
+                self.assertEqual(assigned['owners'],['Кузнецов Сергей Юрьевич'])
+                self.assertEqual([x['term'] for x in assigned['events'][-1]['estimates']],[x['term'] for x in estimates])
+                step('deputy','analysis')
+                self.assertFalse(get(task)['act']['measures'])
+                step('engineer','work',issue_causes=['П120']*len(rows))
+                m = get(task)['act']['measures'][0]
+                self.assertEqual(m['category'],'correction')
+                with self.assertRaises(workflow.WorkflowError), server.database() as db:
+                    workflow.mutate(db,actors['executor'],'measure-result',task,dict(measure=m['id'],result='Готово'))
+                with server.database() as db:
+                    workflow.mutate(db,actors['executor'],'measure-result',task,
+                                    dict(measure=m['id'],result='Готово',delay='Ожидание инструмента'))
+                step('production','check',note='Готово к контролю')
+                self.assertEqual(get(task)['act']['route']['events'][-1]['values'],{'note':'Готово к контролю'})
+                assignment = dict(inspector=actors['inspector'][0],due='2027-01-15')
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','review',check='В допуске')
+                with self.assertRaises(workflow.WorkflowError):
+                    step('head','inspection',**assignment)
+                step('engineer','inspection',**assignment)
+                tid = get(task)['act']['route']['rechecks'][-1]['task']
+                self.assertEqual(get(tid)['repeat']['parent'],task)
+                self.assertEqual(get(tid)['check_quantity'],len(rows))
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','inspection',**assignment)
+                with self.assertRaises(workflow.WorkflowError):
                     step('engineer','final')
-                else:
-                    step('engineer','final',opinion='Годно')
+                def send_card(role,results):
+                    with server.database() as db:
+                        workflow.mutate(db,actors[role],'card',tid,dict(date='2027-01-12',findings=results))
+                passed = dict(fact='0,32',ok=True)
+                failed = dict(fact='0,64',ok=False)
+                with self.assertRaises(workflow.WorkflowError):
+                    send_card('engineer',[passed]*len(rows))
+                with self.assertRaises(workflow.WorkflowError):
+                    send_card('inspector',[])
+                if task==4:
+                    send_card('inspector',[passed,failed])
+                    self.assertEqual(get(task)['act']['route']['stage'],'tech')
+                    self.assertEqual(get(tid)['card']['np'],1)
+                    with self.assertRaises(workflow.WorkflowError), server.database() as db:
+                        workflow.mutate(db,actors['engineer'],'act',tid,{})
+                    step(tech,'techlead',plan=plan,**decision)
+                    step(lead,'design',designer=actors[designer][0])
+                    step(designer,'designlead',**decision)
+                    step('designlead','estimate')
+                    step(manager,'deputy',estimates=estimates[:1],deputy=actors['deputy'][0])
+                    step('deputy','analysis')
+                    step('engineer','work',issue_causes=['П120']*len(rows))
+                    m2 = get(task)['act']['measures'][-1]
+                    with server.database() as db:
+                        workflow.mutate(db,actors['executor'],'measure-result',task,
+                                        dict(measure=m2['id'],result='Исправлено',delay='Ожидание'))
+                    step('production','check')
+                    step('engineer','inspection',**assignment)
+                    tid = get(task)['act']['route']['rechecks'][-1]['task']
+                    self.assertEqual(get(tid)['check_quantity'],1)
+                    self.assertEqual(get(tid)['repeat']['issues'][0]['serial'],'2')
+                send_card('inspector',[passed])
+                with self.assertRaises(workflow.WorkflowError):
+                    send_card('inspector',[passed])
+                self.assertEqual(get(task)['act']['route']['stage'],'review')
+                step('engineer','final')
                 step('head','done')
                 result = get(task)
                 self.assertEqual(result['act']['status'],'approved')
-                self.assertEqual(result['act']['recheck'],'В допуске')
+                self.assertIn('Соответствует',result['act']['recheck'])
                 self.assertTrue(result['act']['route']['notices'])
                 payload = workflow.workbook_document(result,'act',{})
                 book = openpyxl.load_workbook(io.BytesIO(payload))
-                self.assertEqual(book.active['F93'].value,'В допуске')
+                self.assertIn('ОК-КРК-',book.active['F93'].value)
                 self.assertTrue(any('Обработка' in str(book.active[f'B{i}'].value) for i in range(118,126)))
                 book.close()
                 with server.database() as db:
                     row = db.execute('SELECT data FROM records WHERE id=?',(result['entry'],)).fetchone()
-                    self.assertEqual(json.loads(row[0])[47], 'Допустить' if task==4 else 'Доработать')
+                    self.assertEqual(json.loads(row[0])[47], 'Доработать')
+
+    def test_personal_approval(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'personal.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                for login,role in [('alternate','techlead'),('second','tech'),('otherdesign','designlead')]:
+                    workflow.create_user(db,login,login,role,'Test-only-password')
+                users = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                         db.execute('SELECT login,id,name,role FROM employees')}
+            server.seed_example_tasks()
+
+            def change(key, **updates):
+                i,_,role = users[key]
+                with server.database() as db:
+                    server.act_people.save(db,dict(rows=[dict(id=i,roles=[role],**updates)]),workflow.WorkflowError)
+
+            def route(key):
+                with server.database() as db:
+                    return next(t['act']['route'] for t in workflow.list_tasks(db,users[key])['tasks'] if t['id']==10)
+
+            def send(key,target,**values):
+                with server.database() as db:
+                    workflow.mutate(db,users[key],'route',10,dict(version=len(route(key)['events']),target=target,**values))
+
+            with self.assertRaises(workflow.WorkflowError):
+                change('tech',manager=users['techlead-zra'][0])
+            change('tech',manager=None)
+            with self.assertRaises(workflow.WorkflowError):
+                send('tech','techlead',decision='Брак')
+            change('tech',manager=users['techlead'][0])
+            send('tech','techlead',decision='Брак')
+            self.assertFalse(route('alternate')['options'])
+            today = workflow.local_day().isoformat()
+            alternate = users['alternate'][0]
+            change('techlead',substitute=alternate,replaceFrom=today,replaceTo=today)
+            self.assertTrue(route('alternate')['supervisor']['substituting'])
+            with self.assertRaises(workflow.WorkflowError):
+                send('techlead','tech',reason='Вернуть')
+            send('alternate','tech',reason='Уточнить')
+            self.assertFalse(route('second')['options'])
+            self.assertTrue(route('tech')['options'])
+            change('techlead',substitute=alternate,replaceFrom='2000-01-01',replaceTo='2000-01-02')
+            self.assertFalse(route('tech')['supervisor']['substituting'])
+            change('tech',manager=alternate)
+            send('tech','techlead',decision='Брак')
+            self.assertFalse(route('techlead')['options'])
+            send('alternate','design',designer=users['design'][0])
+            send('design','designlead',decision='Брак')
+            self.assertFalse(route('otherdesign')['options'])
+            send('designlead','design',reason='Исправить')
+            self.assertEqual(route('design')['owners'],[users['design'][1]])
+
+    def test_act_roles_and_delegation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'roles.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                actors = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                          db.execute('SELECT login,id,name,role FROM employees')}
+            server.seed_example_tasks()
+            tech, executor = actors['tech'],actors['executor']
+            def assign(person, roles):
+                with server.database() as db:
+                    server.act_people.save(db,dict(rows=[dict(id=person,roles=roles)]),workflow.WorkflowError)
+            def action(actor,operation,task,**fields):
+                with server.database() as db:
+                    workflow.mutate(db,actor,operation,task,fields)
+            with server.database() as db:
+                staff = next(p for i,p in server.act_people.directory(db).items() if i<0)
+                measure = db.execute('SELECT id FROM control_measures WHERE task=11').fetchone()[0]
+            assign(staff['id'],['production','executor'])
+            with server.database() as db:
+                workflow.create_user(db,'linked',staff['name'],'production','Test-only-password')
+                linked = next(p for p in server.act_people.directory(db).values() if p['name']==staff['name'])
+                self.assertGreater(linked['id'],0)
+                self.assertEqual(set(linked['roles']),{'production','executor'})
+            with self.assertRaises(workflow.WorkflowError):
+                assign(tech[0],['admin'])
+            assign(tech[0],['tech','head','executor'])
+            with server.database() as db:
+                task = next(t for t in workflow.list_tasks(db,tech)['tasks'] if t['id']==5)
+                self.assertTrue(task['act']['route']['options'])
+            assign(tech[0],['tech','executor'])
+            with self.assertRaises(workflow.WorkflowError) as denied:
+                action(tech,'route',5,version=1,target='facts')
+            self.assertEqual(denied.exception.status,403)
+            action(executor,'delegate',11,measure=measure,assignee=tech[0],reason='Замещение')
+            with self.assertRaises(workflow.WorkflowError):
+                assign(tech[0],['tech'])
+            with self.assertRaises(workflow.WorkflowError):
+                action(executor,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+            action(tech,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+            assign(tech[0],['tech'])
+            with self.assertRaises(workflow.WorkflowError):
+                action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
 
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):

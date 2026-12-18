@@ -18,6 +18,7 @@ from pathlib import Path
 
 import openpyxl
 
+import act_people
 import workflow
 import staff_directory
 from browser_print import printable_pages
@@ -301,7 +302,12 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error':'Раздел недоступен мастеру'},403)
             return
         if self.path == '/api/data':
-            self.json({**load(master=master, include_catalog=True), 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+            participants = None
+            if user and not master:
+                with database() as connection:
+                    participants = dict(rows=list(act_people.directory(connection).values()),
+                        roles={k:workflow.ROLES[k] for k in act_people.HELP}, tips=act_people.HELP)
+            self.json({**load(master=master, include_catalog=True), 'participants':participants, 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
@@ -421,7 +427,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(result)
                 return
             if self.path.startswith('/api/workflow/') and self.command=='POST':
-                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|draft|material|route|act-review|act-submit|measure|measure-result|recheck|approve))',self.path)
+                route = re.fullmatch(r'/api/workflow/(task|\d+/(?:start|return-to-queue|card|act|draft|material|route|act-review|act-submit|measure|delegate|measure-result|recheck|approve))',self.path)
                 if route is None:
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')
@@ -433,6 +439,14 @@ class Handler(BaseHTTPRequestHandler):
                 if shared:
                     raise workflow.WorkflowError('В общей базе сотрудники оформляют документы в программе',403)
                 self.json(import_file(io.BytesIO(raw), actor))
+                return
+            if self.path == '/api/act-people' and self.command=='POST':
+                workflow.authorize(user, ())
+                with database() as connection:
+                    connection.execute('BEGIN IMMEDIATE')
+                    act_people.save(connection,json.loads(raw),workflow.WorkflowError)
+                    workflow.audit(connection,user,'Изменены роли участников актов','Справочник')
+                self.json({'ok':True})
                 return
             if self.path == '/api/staff-directory' and self.command == 'POST':
                 if shared:
@@ -592,12 +606,66 @@ def import_review_examples(paths):
     return True
 
 
+def create_review_users(connection, password):
+    logins = []
+    staff = {
+        'design': ('Орлова Марина Сергеевна','Инженер-конструктор','ОИиР'),
+        'design-ko': ('Лебедев Антон Игоревич','Инженер-конструктор','КО'),
+        'deputy': ('Кузнецов Сергей Юрьевич','Зам. начальника управления по производству','АУП МПГ'),
+        'designlead': ('Гончаров Александр Александрович','Главный конструктор',''),
+        'engineer': ('Волков Павел Олегович','Инженер ОТК','ОТК'),
+        'executor': ('Морозов Андрей Ильич','Мастер участка','Механический цех'),
+    }
+    for role,label in workflow.ROLES.items():
+        if role not in ('tech','techlead'):
+            name = staff[role][0] if role in staff else 'Проверка — '+label
+            workflow.create_user(connection,'review-'+role,name,role,password)
+            logins.append('review-'+role)
+    workflow.create_user(connection,'review-design-ko',staff['design-ko'][0],'design',password)
+    logins.append('review-design-ko')
+    for role,name,direction in [
+            ('tech','Смирнов Алексей Викторович','КиГО'),
+            ('tech','Крылова Елена Андреевна','ЗРА'),
+            ('techlead','Кучинский Игорь Александрович','КиГО'),
+            ('techlead','Буфетов Дмитрий Леонидович','ЗРА')]:
+        login = 'review-'+role+('-zra' if direction=='ЗРА' else '')
+        position = 'Главный технолог' if role=='techlead' else 'Инженер-технолог'
+        workflow.create_user(connection,login,name,role,password)
+        person = connection.execute('SELECT id FROM employees WHERE login=?',(login,)).fetchone()[0]
+        act_people.save(connection,dict(rows=[dict(id=person,roles=[role],position=position,
+                        department='ОГТ / ГТРиПП',techDirection=direction)]),workflow.WorkflowError)
+        logins.append(login)
+    ids = {login:i for i,login in connection.execute("SELECT id,login FROM employees")}
+    links = []
+    for suffix in ('','-zra'):
+        links.append(dict(id=ids['review-tech'+suffix],roles=['tech','executor'],
+                          manager=ids['review-techlead'+suffix]))
+    for login,(_,position,department) in staff.items():
+        role = 'design' if login=='design-ko' else login
+        links.append(dict(id=ids['review-'+login],roles=[role] if role in ('designlead','deputy') else sorted({role,'executor'}),
+                          position=position,department=department,
+                          manager=ids['review-designlead'] if role=='design' else None))
+    act_people.save(connection,dict(rows=links),workflow.WorkflowError)
+    return logins
+
+
 def seed_example_tasks():
     with database() as connection:
-        roles = {role:(id_,name,role) for id_,name,role in connection.execute(
-            "SELECT id,name,role FROM employees WHERE login LIKE 'review-%'")}
+        roles = {login.removeprefix('review-'):(id_,name,role) for login,id_,name,role in connection.execute(
+            "SELECT login,id,name,role FROM employees WHERE login LIKE 'review-%'")}
     if not {'planner','inspector','engineer','executor','head',*workflow.act_route.ROLES} <= roles.keys():
         return
+
+    with database() as connection:
+        for key,code,label in [('Код причины НП','П120','Ошибка технологии'),
+                               ('Код причины НП','П101','Неисправность оснастки или режущего инструмента'),
+                               ('Код дефекта НП','Д2Л','Отклонение линейного размера'),
+                               ('Код дефекта НП','Д1','Отклонение от шероховатости')]:
+            old = connection.execute('SELECT value FROM meta WHERE key=?',(key,)).fetchone()
+            entries = json.loads(old[0]) if old else {}
+            entries.setdefault(code,label)
+            connection.execute('INSERT OR REPLACE INTO meta VALUES (?,?)',(key,encode(entries)))
+    issues = [dict(serial='1',description='Шероховатость превышает требование КД',defect='Д1')]
 
     def action(role, operation, task, data):
         with database() as connection:
@@ -629,7 +697,6 @@ def seed_example_tasks():
     def card(task_id, np):
         action('inspector','card',task_id,dict(date=today.isoformat(),checked=5,np=np,
                description='Шероховатость превышает требование КД' if np else '',
-               defects='Д1' if np else '',causes='П120' if np else '',
                measurements=[dict(operation_no='25',parameter='Ra не более 0,4',tool='Профилометр',
                                   first='№ 1',first_value='0,64' if np else '0,32')]))
 
@@ -637,26 +704,42 @@ def seed_example_tasks():
     current_task = task('Корпус дискового затвора DN400','УЧ-06',today.isoformat())
     card(task('Пример · Изделие соответствует','УЧ-02'),0)
     card(task('Пример · Требуется акт ОК','УЧ-03'),2)
-    open_act = task('Пример · Открытая корректирующая мера','УЧ-04')
+    open_act = task('Пример · Согласование акта','УЧ-04')
     card(open_act,1)
     action('engineer','act',open_act,{'direction':'КиГО'})
-    action('engineer','measure',open_act,dict(assignee=roles['executor'][0],kind='technical',
-           due=overdue,description='Проверить режущий инструмент и режим обработки',defect='Д1',cause='Режим обработки'))
+    action('engineer','route',open_act,dict(target='head',version=0,issues=issues))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
-    def sample_route(task_id, direction, *, for_design=False):
+    def sample_route(task_id, direction, *, for_tech=False, for_execution=False, for_analysis=False, stop_at=None, rows=issues):
+        tech = 'tech-zra' if direction=='ЗРА' else 'tech'
+        lead = 'techlead-zra' if direction=='ЗРА' else 'techlead'
         number = action('engineer','act',task_id,dict(direction=direction))['number']
-        decision = dict(decision='Брак', cause='Нарушение режима обработки', actions='Проверить инструмент')
-        if for_design:
-            decision = dict(decision='Доработать', cause='Износ режущей пластины',
-                            actions='Заменить пластину и проверить шероховатость после доработки')
+        decision = dict(decision='Брак')
+        if for_execution or for_analysis or stop_at:
+            decision = dict(decision='Доработать',note='В технологической карте не указана периодичность проверки износа пластины.')
+            decision['plan'] = [dict(category=key,description=description,owner=roles['executor'][0],due=limit)
+                for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
+                                              ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
-                ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
-                ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
-                ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
-                ('deputy','analysis',{}), ('engineer','final',{})]):
+                ('engineer','head',dict(issues=rows)), ('head','facts',{}), ('production','tech',dict(technologist=roles[tech][0],facts='При чистовом точении обнаружен износ режущей пластины.')),
+                (tech,'techlead',decision), (lead,'design',dict(designer=roles['design'][0])), ('design','designlead',decision),
+                ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',dict(deputy=roles['deputy'][0])),
+                ('deputy','analysis',{}), ('engineer','final',dict(issue_causes=['П120']))]):
             action(role,'route',task_id,dict(target=target, version=version, **values))
-            if for_design and target == 'design':
+            if target==stop_at:
+                break
+            if (for_execution or for_analysis or stop_at) and target=='design':
+                action('design','route',task_id,dict(target='designlead',version=5,**dict(decision,plan=[],note='Припуск позволяет выполнить чистовую обработку по чертежу.')))
+                action('designlead','route',task_id,dict(target='estimate',version=6))
+                if stop_at=='estimate':
+                    break
+                action('shop','route',task_id,dict(target='deputy',version=7,deputy=roles['deputy'][0],
+                    estimates=[dict(issue=i,measure=j,resources='Станок',term=due) for i in range(len(rows)) for j in range(2)]))
+                action('deputy','route',task_id,dict(target='analysis',version=8))
+                if for_execution:
+                    action('engineer','route',task_id,dict(target='work',version=9,issue_causes=['П120']))
+                break
+            if for_tech and target == 'tech':
                 break
         return number
 
@@ -664,7 +747,7 @@ def seed_example_tasks():
     approved = task('Пример · Акт утверждён','УЧ-05')
     card(approved,1)
     number = sample_route(approved,'КиГО')
-    action('head','route',approved,dict(target='done',version=9))
+    action('head','route',approved,dict(target='done',version=10))
     with database() as connection:
         historical = connection.execute("""
             SELECT data FROM records WHERE json_extract(data,'$[20]') > 0 AND
@@ -691,9 +774,39 @@ def seed_example_tasks():
         example_request(samples)
     first_queued = task('Крышка DN400 с наплавкой','УЧ-08')
     newest_task = task('Переход приварной DN250','УЧ-09',today.isoformat())
-    design_task = task('Пример · Решение конструктора','УЧ-10')
-    card(design_task,1)
-    sample_route(design_task,'КиГО',for_design=True)
+    tech_task = task('Пример · Определение мер','УЧ-10')
+    card(tech_task,1)
+    sample_route(tech_task,'КиГО',for_tech=True)
+    execution = task('Пример · Выполнение мер','УЧ-11')
+    card(execution,1)
+    sample_route(execution,'КиГО',for_execution=True)
+    issued = task('Пример · Крышка корпуса DN200','УЧ-12')
+    card(issued,1)
+    action('engineer','act',issued,dict(direction='КиГО'))
+    multi = task('Пример · Анализ решений · Два изделия','УЧ-13')
+    action('inspector','card',multi,dict(date=today.isoformat(),checked=5,np=2,
+           description='Шероховатость на изделиях 1 и 2, превышение диаметра на изделии 1',
+           measurements=[dict(parameter='Ra не более 0,4',tool='Профилометр',first='№ 1',first_value='0,64',
+                              last='№ 2',last_value='0,56'),
+                         dict(parameter='Диаметр 50 ± 0,1 мм',tool='Микрометр',first='№ 1',first_value='50,18')]))
+    sample_route(multi,'КиГО',for_analysis=True,rows=[
+        dict(serial='1',description='Шероховатость Ra 0,64 при норме до 0,4',defect='Д1'),
+        dict(serial='1',description='Диаметр 50,18 мм при допуске 50 ± 0,1 мм',defect='Д2Л'),
+        dict(serial='2',description='Шероховатость Ra 0,56 при норме до 0,4',defect='Д1')])
+    single = task('Пример · Анализ решений · Одно изделие','УЧ-14')
+    card(single,1)
+    sample_route(single,'КиГО',for_analysis=True)
+    for direction,code in [('КиГО','УЧ-15'),('ЗРА','УЧ-16')]:
+        example = task('Пример · Выбор технолога · '+direction,code)
+        card(example,1)
+        action('engineer','act',example,dict(direction=direction))
+        action('engineer','route',example,dict(version=0,target='head',issues=issues))
+        action('head','route',example,dict(version=1,target='facts',note='Согласовано'))
+    for step,code,title in [('techlead','УЧ-17','Выбор конструктора'),('estimate','УЧ-18','Оценка доработки по НП')]:
+        example = task('Пример · '+title,code)
+        card(example,1)
+        rows = issues if step=='techlead' else issues+[dict(serial='1',description='Превышение диаметра',defect='Д2Л')]
+        sample_route(example,'КиГО',stop_at=step,rows=rows)
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()
@@ -724,9 +837,8 @@ if __name__ == '__main__':
                 print('В проверке доступны учётные записи из копии рабочей базы.')
             else:
                 password = secrets.token_urlsafe(16)
-                for role,label in workflow.ROLES.items():
-                    workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
-                print('Пробные логины: ' + ', '.join('review-'+role for role in workflow.ROLES))
+                logins = create_review_users(connection,password)
+                print('Пробные логины: ' + ', '.join(logins))
                 print('Пароль пробных сотрудников: '+password)
         if examples:
             seed_example_tasks()

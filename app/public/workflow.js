@@ -49,6 +49,10 @@ function controlButton(action,label,id='',primary=false) {
     escape(id) + '">' + label + '</button>';
 }
 
+function canAct(...roles) {
+  return canControl() || roles.some(role=>controlData.grants?.includes(role));
+}
+
 function canControl(...roles) {
   return controlData.user && (controlData.user.role==='admin' || roles.includes(controlData.user.role));
 }
@@ -56,6 +60,7 @@ function canControl(...roles) {
 function controlStatus(task) {
   if (!task.card) return task.started_at ? 'В работе' : 'Задание выдано';
   if (!task.card.np) return 'Контроль завершён';
+  if (task.repeat) return 'Повторный контроль · '+task.repeat.number;
   if (!task.act) return 'Требуется акт ОК';
   return task.act.status==='approved' ? 'Акт утверждён' : 'Акт в работе';
 }
@@ -90,7 +95,7 @@ function employeeQueue() {
     const own = task.assignee===user.id;
     if (!task.card && own) items.push({task,kind:'inspect',due:task.due});
     if (!task.card && !own && task.creator_id===user.id) items.push({task,kind:'issued',due:task.due});
-    if (task.card?.np && !task.act && (own || isLead || user.role==='engineer')) {
+    if (task.card?.np && !task.repeat && !task.act && canAct('engineer')) {
       items.push({task,kind:'act',due:''});
     }
     if (task.act?.status!=='open') continue;
@@ -104,7 +109,7 @@ function employeeQueue() {
 }
 
 function queueLink({task,kind,measure}) {
-  if (kind==='route') return '#controlActs/'+task.id;
+  if (kind==='route' || (kind==='measure' && task.act.route)) return '#controlActs/'+task.id;
   const target = kind==='inspect' ? '/card' : kind==='measure' ? '/measure/'+measure.id :
     ['act','approve'].includes(kind) ? '/act' : '';
   return '#workflow/'+task.id+target;
@@ -273,6 +278,7 @@ function taskDetail(task, view='task') {
     day(card.date) + '</span><span>Проверено <b>' + fmt(card.checked) + '</b></span><span>НП <b>' + fmt(card.np) +
     '</b></span><span>' + escape(task.inspector) + '</span>' +
     (master ? outcome(card.np ? 'Не соответствует' : 'Соответствует') : '') + '</div>' +
+    (task.repeat?'<p>'+controlLink('controlActs/'+task.repeat.parent,'Исходный акт '+task.repeat.number)+'</p>':'')+
     (card.defects.length ? '<p class="card-note">Дефекты: ' + escape(card.defects.join(', ')) + '</p>' : '') +
     (card.causes.length ? '<p class="card-note">Причины: ' + escape(card.causes.join(', ')) + '</p>' : '') +
     (card.description ? '<p class="card-note">' + escape(card.description) + '</p>' : '') +
@@ -288,19 +294,19 @@ function taskDetail(task, view='task') {
       (ownsTask && actor.role==='inspector' ? controlButton('return-to-queue','Вернуть в очередь',task.id) : '');
   const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
-    ownsTask || canControl('head') ? inspectionAction : '';
+    ownsTask || canControl(task.repeat?'admin':'head') ? inspectionAction : '';
   const resultCard = reportCard('Карта результатов контроля',master ? escape(fields.product) : 'Результаты из задания ОТК',
     (master ? values : '')+cardBlock,controls);
   if (view==='result') return resultCard;
   let actCard = '';
-  if (card?.np && !act) {
+  if (card?.np && !act && !task.repeat) {
     actCard = reportCard('Акт операционного контроля','По карте выявлено несоответствие',
-      empty('Акт по карте ещё не оформлен'),ownsTask || canControl('engineer','head') ?
+      empty('Акт по карте ещё не оформлен'),canAct('engineer') ?
         controlButton('act','Оформить акт ОК',task.id,true) : '');
   } else if (act) {
     const isOpen = act.status==='open';
     let actions = master ? '' : print('act','Печать акта') + download('act','Акт Excel');
-    if (isOpen && canControl('engineer','head')) {
+    if (!act.route && isOpen && canControl('engineer','head')) {
       const stage = controlActStage(task);
       if (!act.route && stage.index===0) actions += controlButton('act-review','Перейти к определению мер',task.id);
       if (!act.route && stage.index<4 && !act.measures.some(measure=>!measure.completed)) {
@@ -344,8 +350,34 @@ function controlMeasurement(index,operation='') {
     }).join('') + '</div></fieldset>';
 }
 
+function repeatCard(task,today) {
+  const {number,issues}=task.repeat;
+  auxiliaryDialog('Карта результатов контроля по заданию № '+task.id,
+    '<div class="entry-form"><p class="entry-task">Повторный контроль · '+escape(number)+' · '+escape(task.fields.product)+'</p>'+
+    entrySection('Объём и результаты контроля','quantity',
+      textField('Дата контроля','date',{type:'date',required:true,value:today})+
+      textField('Проверено, шт.','checked',{readOnly:true,value:task.check_quantity})+
+      textField('Количество НП, шт.','np',{readOnly:true,value:'—'}))+
+    entrySection('Измерения по несоответствиям','control','<div class="entry-wide" id="repeat-findings">'+
+      issues.map((x,i)=>'<fieldset class="measurement-line"><legend>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
+        ' · '+escape(x.defect)+'</legend><p>'+escape(x.description)+'</p><div class="form-grid">'+
+        textField('Инструмент','tool'+i,{limit:1000})+textField('Фактический результат','fact'+i,{required:true,limit:1000})+
+        '<label>Заключение<select required name="verdict'+i+'"><option value="">Выберите заключение</option>'+
+        '<option value="yes">Соответствует</option><option value="no">Не соответствует</option></select></label></div></fieldset>').join('')+'</div>')+
+    entrySection('Примечание','notes',textField('Примечание','notes',{type:'textarea',limit:3000}))+'</div>',
+    form=>postJSON('workflow/'+task.id+'/card',{date:form.get('date'),notes:form.get('notes'),
+      findings:issues.map((_,i)=>({fact:form.get('fact'+i),tool:form.get('tool'+i),ok:form.get('verdict'+i)==='yes'}))}));
+  const root=$('#repeat-findings');
+  root.onchange=()=>{
+    const picks=[...root.querySelectorAll('select')];
+    root.closest('form').elements.np.value=picks.every(el=>el.value)?
+      new Set(issues.filter((_,i)=>picks[i].value==='no').map(x=>x.serial.toLowerCase())).size:'—';
+  };
+}
+
 function createControlCard(task) {
   const today=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Moscow'});
+  if (task.repeat) return repeatCard(task,today);
   let count=1;
   auxiliaryDialog('Карта результатов контроля по заданию № ' + task.id,
     '<div class="entry-form"><p class="entry-task">'+escape(task.fields.product)+
@@ -353,9 +385,7 @@ function createControlCard(task) {
     entrySection('Объём и результаты контроля','quantity',textField('Дата контроля','date',{type:'date',required:true,value:today}) +
     textField('Проверено, шт.','checked',{type:'number',required:true,min:1,max:task.check_quantity,value:task.check_quantity}) +
     textField('Количество НП, шт.','np',{type:'number',required:true,value:0}))+
-    entrySection('Несоответствия','act',textField('Коды дефектов через запятую','defects') +
-    textField('Коды причин через запятую','causes') +
-    textField('Описание несоответствия','description',{type:'textarea',limit:16000}))+
+    entrySection('Несоответствия','act',textField('Описание несоответствия','description',{type:'textarea',limit:16000}))+
     entrySection('Измерения','control','<div id="measurement-lines" class="entry-wide">' +
     controlMeasurement(0,task.fields.operation_no) + '</div>'+
     '<button type="button" class="button secondary" id="more-measurements">Добавить параметр</button>')+
@@ -364,8 +394,7 @@ function createControlCard(task) {
       const values=Object.fromEntries(form);
       const measurements=Array.from({length:count},(_,i)=>Object.fromEntries(measurementFields.map(([key])=>[key,values[key+'-'+i]])));
       return postJSON('workflow/'+task.id+'/card',{
-        date:values.date,checked:Number(values.checked),np:Number(values.np),defects:values.defects,
-        causes:values.causes,description:values.description,notes:values.notes,measurements
+        date:values.date,checked:Number(values.checked),np:Number(values.np),description:values.description,notes:values.notes,measurements
       });
     });
   $('#more-measurements').onclick=()=>{
@@ -428,13 +457,20 @@ function handleControl(action, id) {
     employeeSelect('Ответственный','assignee',()=>true) + textField('Срок','due',{type:'date',required:true}) +
     textField('Причина отклонения','cause',{type:'textarea',limit:3000}) +
     textField('Описание меры','description',{type:'textarea',required:true,limit:6000}));
+  const assignedMeasure=task.act?.measures.find(m=>m.id===measure);
+  if (action==='delegate' && assignedMeasure) return controlMutation('Передать поручение',task,action,
+    '<label>Новый исполнитель<select required name="assignee">'+executorOptions(null,assignedMeasure.owner)+'</select></label>'+
+    textField('Причина передачи','reason',{required:true}),{measure});
+  if (action==='measure-result' && task.act.route && assignedMeasure) return controlMutation('Выполнить мероприятие',task,action,
+    '<p>'+escape(assignedMeasure.description)+'</p>'+textField('Результат','result',{type:'textarea',required:true,limit:6000})+
+    (assignedMeasure.due<controlData.today?textField('Причина просрочки','delay',{type:'textarea',required:true,limit:1000}):''),{measure});
   if (action==='measure-result' || action==='recheck') controlMutation(
     action==='recheck' ? 'Повторный контроль' : 'Результат корректирующей меры',task,action,
     textField('Результат','result',{type:'textarea',required:true,limit:6000,
       value:action==='recheck' ? task.act.recheck : ''}), action==='measure-result' ? {measure} : {});
   if (action==='approve') controlMutation('Утвердить акт ОК',task,action,
     '<label>Решение по акту<select required name="decision"><option value="">Выберите решение</option>' +
-    ['Допустить','Доработать','Брак','Решение факультативно'].map(text=>'<option>'+text+'</option>').join('') + '</select></label>');
+    ['Допустить','Доработать','Брак'].map(text=>'<option>'+text+'</option>').join('') + '</select></label>');
 }
 
 function actChoice(label,name,choices,value='') {

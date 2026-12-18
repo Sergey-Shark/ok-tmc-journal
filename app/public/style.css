@@ -860,8 +860,8 @@ main:has(>.ae)>.page-heading,main:has(>.ae)>.act-log {display:none}
 .ae-badge,.ae button.ae-go,.ae-tabs button[aria-pressed=true] {background:var(--gold);color:#251c09;border:none;font-weight:750}
 .ae-badge {border-radius:8px;padding:4px 8px;display:inline-block}
 .ae-badge.red {background:#ff8279;color:#30100d}
-.ae-path {display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin:9px 0 5px}
-.ae-path>div {padding:7px 9px;border-radius:8px}
+.ae-path {display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px;margin:9px 0 5px}
+.ae-path>div {min-width:0;padding:7px 9px;border-radius:8px}
 .ae-path b,.ae small {display:block;font-size:11px}
 .ae-path small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ae-path .now {background:#363437;border-color:#e4b54a}
@@ -906,11 +906,10 @@ main:has(>.ae)>.page-heading,main:has(>.ae)>.act-log {display:none}
 .ae-files a {color:#c6cef9}
 .ae-upload {width:fit-content}
 .ae-tabs button {min-height:28px;padding:5px 10px;gap:5px}
-@media(max-width:1300px){.ae-path{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:1300px){.ae-path{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:920px){.ae-layout{grid-template-columns:1fr}.ae-path{grid-template-columns:repeat(2,1fr)}.ae fieldset .ae-grid{grid-template-columns:1fr}}
 body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
-.ae .ae-extra,.ae .ae-choice {display:block}
-.ae .ae-extra {font-size:11px;color:var(--sub)}
+.ae .ae-choice {display:block}
 .ae .ae-choice small {color:#b4bfd8;margin-left:22px;text-transform:none;font-weight:500;font-size:11px}
 .ae input[type=radio] {display:inline-block;min-height:0;padding:0}
 .ae h4.red,.ae .ae-line b,.ae .ae-measure span {background:transparent}
@@ -918,3 +917,101 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 .ae-measure>div:first-child {flex:1;min-width:160px}
 .ae-measure>div:last-child {width:100%}
 .ae details summary:after {margin-left:10px}
+
+/* Справочник участников и персональные меры */
+#act-people {font-size:12px}
+#act-people h3 {margin:0}
+.ap-tools,.ap-checks {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ap-tools {margin:10px 0;justify-content:space-between}
+.ap-tools h4 {margin:0}
+#act-people .ap-tools input {width:min(360px,100%)}
+.ap-scroll {overflow:auto;max-height:68vh}
+.ap-line {display:grid;grid-template-columns:15fr 12fr 10fr 30fr 21fr 12fr;align-items:center;gap:10px;padding:12px;background:#1a2030;min-width:1230px;margin-bottom:6px;border-radius:10px}
+.ap-line[hidden] {display:none}
+.ap-line:first-child {position:sticky;top:0;background:#141926;z-index:1}
+#act-people .ap-line input:not([type=checkbox]) {font-size:12px;padding:7px;background:#141925;opacity:1}
+#act-people .ap-checks label {display:flex;align-items:center;gap:5px;border-radius:14px;padding:5px 9px;background:#262f43;color:#9eacc9;font-size:11px;cursor:pointer}
+#act-people .ap-checks input {width:13px;height:13px;min-height:0;margin:0;padding:0;accent-color:#52509e}
+#act-people .ap-checks label:has(:checked) {background:#b4adff;color:#151c32}
+.ae .ap-editor {min-width:0}
+.ap-editor:enabled>.ae-note {display:none}
+.ap-editor:disabled .ap-lines:empty::after {content:"Ожидает выбора решения"}
+.ap-editor:disabled :is(input,textarea,select,button) {cursor:not-allowed}
+.ae-estimate {display:grid;grid-template-columns:1.55fr 1fr 2fr;gap:10px;align-items:center;padding:9px;margin:5px 0;background:#151b29;border-radius:8px;overflow-wrap:anywhere}
+.ae-estimate fieldset {display:grid;grid-template-columns:1fr 145px;gap:8px;align-items:start;min-width:0;border:0;padding:0;margin:0}
+.ae-estimate fieldset:disabled {opacity:.45}
+.ae-estimate small {display:block}
+.ae-estimate input[type=checkbox] {width:auto;margin-right:6px}
+.ae-estimate b {color:#fac550}
+@media(max-width:1150px){.ae-estimate{grid-template-columns:1fr 1fr}.ae-estimate fieldset{grid-column:1/-1}}
+@media(max-width:540px){.ae-estimate fieldset{grid-template-columns:1fr}}
+.ap-plans {border-left:4px solid #b5aefa;border-radius:10px;background:#202638;padding:10px;margin:10px 0}
+.ap-plan {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(135px,1fr) minmax(0,1fr) 32px;align-items:center;gap:7px;padding:8px;margin:4px 0;border-radius:8px;background:#151b29}
+.ap-plan select {width:100%;font-size:12px}
+.ap-label {text-transform:uppercase;font-size:10px;background:#293145}
+.ap-label b,.ap-files a {color:#ffd16b}
+.ap-lines:empty::after {content:"Мероприятия не указаны";display:block;padding:18px;text-align:center;color:#99aac5}
+.ae-measure .ae-upload {margin:0}
+@media(max-width:1150px){.ap-plan{grid-template-columns:1fr 1fr}.ap-label{display:none}.ap-plan textarea{grid-column:1/-1}}
+.ap-stages {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;color:#a6b6d2}
+.ap-stages span {background:#262f43;color:#c5d3eb;padding:5px 9px;border-radius:14px}
+.ae-issues {overflow-x:auto;counter-reset:issue}
+.ae-issue-head,.ae-issue {display:grid;grid-template-columns:24px 12% 1.6fr 1fr 64px 32px;gap:8px;align-items:center;min-width:660px;border-radius:8px;padding:8px 10px}
+.ae-issue-head {background:#262f43;color:var(--gold);font-size:11px;text-transform:uppercase}
+.ae-issue {counter-increment:issue;background:#1a2030;border-left:3px solid var(--gold);margin:5px 0}
+.ae-issue>span::before {content:counter(issue)}
+.ae-issue>* {min-width:0}
+.ae .ae-issue :is(input,textarea,select) {width:100%;padding:6px;font-size:12px}
+.ae .ae-issue textarea {min-height:56px;resize:vertical}
+
+.ae.analysis .ae-panel{padding:17px}
+.ae.analysis .pair{display:flex;align-items:center;justify-content:space-between}
+.ae.analysis .pair h3{margin:0}
+.ae.analysis .pill{color:#ffcd63;background:#3d3424;border-radius:20px;padding:4px 10px;font-weight:bold;font-size:12px}
+.ae.analysis .line{display:grid;grid-template-columns:185px 1fr;gap:14px;padding:11px 12px;border-bottom:1px solid #30384c}
+.ae.analysis .line:last-child{border:0}
+.ae.analysis .line small{margin-top:2px}
+.ae.analysis .group{background:#1d2333;border:1px solid #353d54;border-radius:9px}
+.ae.analysis .issue{padding:14px;border:1px solid #d5ab50;border-left:4px solid #fac452;background:#212739;border-radius:10px;margin-top:16px}
+.ae.analysis .issue .pick{display:grid;grid-template-columns:42fr 58fr;gap:15px;margin-top:10px}
+.ae.analysis .issue small{color:#bac5de;font-size:12px;margin-bottom:4px}
+.ae.analysis .pick select,.ae.analysis .pick .read{display:block;width:100%;padding:10px;border-radius:7px;border:1px solid #39425b;font-size:13px;background:#191e2d;color:white;height:40px}
+.ae.analysis .pick select{background:#111521;border-color:#ffc65a;color:#ffce70}
+.ae.analysis .issue h4{margin:0;font-size:12px}
+.ae.analysis h4{margin-top:18px}
+.ae.analysis .ae-reading{margin-top:10px;padding:14px}
+.ae.analysis .ae-reading small{font-size:12px;margin-bottom:3px}
+.ae.analysis .ae-grid{margin:14px 0}
+.ae.analysis .ae-grid small{margin-bottom:4px}
+.ae.analysis .ae-tabs button,.ae.analysis .button{font-size:13px}
+.ae.analysis details{padding:11px}
+.ae.analysis .ae-step textarea{min-height:50px}
+.ae.analysis .ae-panel{margin-bottom:10px}
+.ae.analysis .ae-bar h2{font-size:17px}
+.ae.analysis .ae-line{margin:9px 0 14px}
+.ae.analysis .ae-path .now{box-shadow:inset 0 0 0 1px #e4b54a}
+.ae.analysis .ae-path .now b{color:#ffd06b}
+.ae.analysis .ae-path>div{display:flex;flex-direction:column;justify-content:space-between}
+.ae.analysis .ae-path .done b{color:#76dfae}
+.ae.analysis .ae-path .done{background:#18232c}
+.ae.analysis .ae-step label{font-size:12px}
+.ae.analysis .ae-bar>span:last-of-type{font-size:12px}
+.ae.analysis .pair {gap:8px;flex-wrap:wrap}
+.ae.analysis .finding {margin-top:12px;overflow-wrap:anywhere}
+.ae.analysis .finding+.finding {border-top:1px solid #39425b;padding-top:12px}
+.ae.analysis .pick>* {min-width:0}
+.ae.analysis .pick .read {height:auto;min-height:40px}
+.ae.analysis .pick select {text-overflow:ellipsis}
+.ae.analysis .group,.ae.analysis .issue {overflow-wrap:anywhere}
+@media(max-width:720px){.ae.analysis .issue .pick,.ae.analysis .line {grid-template-columns:1fr}}
+
+.ae .ae-tech select {display:block;margin-top:6px;width:min(100%,520px);border:1px solid var(--gold);background:#111521;color:white;padding:9px;border-radius:7px}
+#act-people .ap-links {display:grid;gap:6px;min-width:0}
+#act-people .ap-links select {width:100%;min-width:0;padding:6px;font-size:12px;color:white;background:#202639;border:1px solid var(--line);border-radius:8px;opacity:1}
+#act-people .ap-links details {padding:6px;margin:0;font-size:12px}
+#act-people .ap-links summary:after {content:""}
+#act-people .ap-links details>div {display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#act-people .ap-links label {min-width:0;color:var(--gold);font-size:11px}
+#act-people .ap-links details select {margin:6px 0}
+#act-people .ap-line .ap-links input[type=date] {min-width:0;padding:4px}
+#act-people .ap-line:not(:has(input[value=techlead]:checked,input[value=designlead]:checked)) .ap-links details {display:none}

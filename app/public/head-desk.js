@@ -73,11 +73,11 @@ function headDeskDecisionPanel(requests, inspections, pendingActs, acts, measure
   for (const task of pendingActs) {
     items.push({title:'Задание № '+task.id+' · '+task.fields.product,
       note:'Несоответствующая продукция · '+fmt(task.card.np)+' шт.',
-      kind:'Требуется акт',href:'#workflow/'+task.id+'/act',action:'Оформить акт',act:true});
+      kind:'Требуется акт',href:'#workflow/'+task.id+'/act',action:canAct('engineer')?'Оформить акт':'Открыть карту',act:true});
   }
   for (const task of acts) {
     const stage = controlActStage(task);
-    if (!stage.assigned || task.act.measures.some(measure=>!measure.completed)) continue;
+    if (!stage.assigned || (!task.act.route && task.act.measures.some(measure=>!measure.completed))) continue;
     items.push({title:task.act.number+' · '+task.fields.product,note:stage.label,
       kind:stage.index===4?'Ждёт вас':'Акт в работе',href:'#controlActs/'+task.id,
       action:stage.index===4 && (!task.act.route || task.act.route.stage==='final')?'Утвердить':'Открыть акт',act:true});
@@ -186,7 +186,7 @@ function departmentDesk() {
   const inspections = tasks.filter(task=>!task.card);
   const closed = tasks.filter(task=>inPeriod(task.card?.date));
   const acts = tasks.filter(task=>task.act?.status==='open');
-  const pendingActs = tasks.filter(task=>task.card?.np && !task.act);
+  const pendingActs = tasks.filter(task=>task.card?.np && !task.repeat && !task.act);
   const measures = acts.flatMap(task=>task.act.measures.filter(measure=>!measure.completed).map(measure=>({task,measure})));
   const lateInspections = inspections.filter(task=>queueDeadline(task.due)==='late');
   const lateMeasures = measures.filter(({measure})=>queueDeadline(measure.due)==='late');

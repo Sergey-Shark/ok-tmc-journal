@@ -2,37 +2,42 @@
 from datetime import date, datetime, timezone
 import re
 
+import act_people
+
 ROLES = {
     'production': 'Мастер участка / начальник смены / руководитель ИЛ',
-    'tech': 'ОГТ / ГТРиПП', 'techlead': 'Начальник ОП / ОГТ',
-    'design': 'ОИиР / КО', 'designlead': 'Начальник ОИиР / КО',
+    'tech': 'ОГТ / ГТРиПП', 'techlead': 'Главный технолог',
+    'design': 'Конструктор', 'designlead': 'Главный конструктор',
     'project': 'Менеджер проекта ЗРА', 'shop': 'Начальник цеха / заместитель КиГО',
     'deputy': 'Зам. начальника управления по производству',
 }
 OTK = ('engineer', 'head')
 RECIPIENTS = ('Акимов Михаил Борисович', 'Цветков Алексей Александрович',
               'Опекунов Александр Игоревич', 'Голощапова Татьяна Александровна')
-GROUPS = ['Согласование ОТК', 'Причины и решение', 'Согласование решения',
+GROUPS = ['Согласование ОТК', 'Определение мер', 'Согласование решения',
           'Доработка и контроль', 'Утверждение ОТК', 'Утверждён']
 # Stage name, acting roles, position in the compact path.
 STAGES = {
-    'correct': ('Корректировка акта в ОТК', OTK, 0),
+    'issued': ('Оформление акта', ('engineer',), 0),
+    'correct': ('Корректировка акта в ОТК', ('engineer',), 0),
     'head': ('Согласование акта в ОТК', ('head',), 0),
-    'facts': ('Обстоятельства выполненных работ', ('production',), 1),
-    'tech': ('Решение ОГТ / ГТРиПП', ('tech',), 1),
-    'techlead': ('Согласование начальником ОП / ОГТ', ('techlead',), 1),
-    'design': ('Решение ОИиР / КО', ('design',), 1),
-    'designlead': ('Согласование начальником ОИиР / КО', ('designlead',), 1),
+    'facts': ('Описание обстоятельств', ('production',), 1),
+    'tech': ('Определение мер', ('tech',), 1),
+    'techlead': ('Согласование главным технологом', ('techlead',), 1),
+    'design': ('Определение мер', ('design',), 1),
+    'designlead': ('Согласование главным конструктором', ('designlead',), 1),
     'estimate': ('Оценка доработки', (), 2),
     'agree': ('Согласование без доработки', (), 2),
     'deputy': ('Согласование ЗНУ по производству', ('deputy',), 2),
     'work': ('Выполнение доработки', ('production',), 3),
-    'check': ('Контроль после доработки', OTK, 3),
+    'check': ('Проверка мер и назначение контроля', ('engineer',), 3),
+    'inspection': ('Повторный контроль у контролёра', (), 3),
     'review': ('Анализ доработки в ОТК', OTK, 3),
     'tech_again': ('Решение ОГТ по доработке', ('tech',), 3),
-    'lead_again': ('Согласование доработки ОП / ОГТ', ('techlead',), 3),
+    'lead_again': ('Согласование доработки главным технологом', ('techlead',), 3),
     'design_again': ('Решение ОИиР / КО по доработке', ('design',), 3),
-    'analysis': ('Анализ принятых решений в ОТК', OTK, 2),
+    'analysis': ('Анализ принятых решений', ('engineer',), 2),
+    'measures': ('Выполнение мер', ('engineer',), 3),
     'redirect': ('Направление на устранение замечаний', OTK, 4),
     'final': ('Утверждение акта в ОТК', ('head',), 4),
     'done': ('Утверждён', (), 5),
@@ -51,7 +56,7 @@ FIELDS = {
 def new(direction, error):
     if direction not in ('ЗРА', 'КиГО'):
         raise error('Укажите направление ЗРА или КиГО')
-    return dict(direction=direction, stage='head', events=[], decision='', reworked=False)
+    return dict(direction=direction, stage='issued', events=[], decision='', reworked=False)
 
 
 def actions(route):
@@ -67,7 +72,9 @@ def actions(route):
     def reject(target, label='Вернуть с замечаниями'):
         add(target, label, 'reason', True)
 
-    if stage == 'head':
+    if stage == 'issued':
+        add('head', 'Отправить на согласование в ОТК')
+    elif stage == 'head':
         add('facts', 'Согласовать акт')
         reject('correct')
     elif stage == 'correct':
@@ -75,12 +82,12 @@ def actions(route):
     elif stage == 'facts':
         add('tech', 'Передать технологу', 'facts')
     elif stage in ('tech', 'design'):
-        add(stage+'lead', 'Принять решение', 'decision cause actions')
+        add(stage+'lead', 'Передать меры на согласование', 'decision')
         if stage == 'design':
             reject('tech', 'Уточнить решение ОГТ')
         reject('correct', 'Вернуть в ОТК')
     elif stage == 'techlead':
-        add('design', 'Согласовать и передать в ОИиР / КО')
+        add('design', 'Согласовать и передать конструктору')
         reject('tech')
     elif stage == 'designlead':
         add(branch, 'Передать на оценку доработки' if branch == 'estimate' else 'Согласовать без доработки')
@@ -89,21 +96,25 @@ def actions(route):
         else:
             reject('design')
     elif stage == 'estimate':
-        add('deputy', 'Доработка целесообразна', estimate+' term')
-        reject('designlead', 'Доработка нецелесообразна')
+        shop = route['direction']=='КиГО'
+        confirm = 'Подтвердить возможность доработки' if shop else 'Доработка целесообразна'
+        add('deputy', confirm, '' if route.get('issues') and route.get('plan') else estimate+' term')
+        reject('designlead', 'Доработка невозможна' if shop else 'Доработка нецелесообразна')
     elif stage == 'agree':
         add('deputy', 'Согласовать без доработки')
         reject('designlead')
     elif stage == 'deputy':
-        add('work' if branch == 'estimate' else 'analysis', 'Согласовать решение')
-        reject(branch, 'На повторную оценку' if branch == 'estimate' else 'На повторное согласование')
-        reject('designlead', 'Вернуть в ОИиР / КО')
-        reject('techlead', 'Вернуть в ОП / ОГТ')
+        add('analysis', 'Согласовать меры')
+        reject(branch, 'Вернуть на пересмотр')
+        reject('designlead', 'Вернуть главному конструктору')
+        reject('techlead', 'Вернуть главному технологу')
         reject('correct', 'Вернуть в ОТК')
     elif stage == 'work':
-        add('check', 'Передать на контроль', 'work')
+        add('check', 'Передать на повторное предъявление')
     elif stage == 'check':
-        add('review', 'Зафиксировать контроль', 'check')
+        add('inspection', 'Сформировать задание на повторный контроль')
+    elif stage == 'review' and route.get('rechecks'):
+        add('final', 'Направить начальнику ОТК на утверждение')
     elif stage == 'review':
         add('final', 'Повторное согласование не требуется', 'opinion')
         add('tech_again', 'На повторное согласование', 'opinion')
@@ -117,46 +128,86 @@ def actions(route):
         add('designlead', 'Принять решение по доработке', 'decision opinion')
         reject('tech_again', 'Уточнить заключение ОГТ')
     elif stage == 'analysis':
+        if route.get('issues'):
+            if branch == 'estimate' or route.get('plan'):
+                add('work' if branch == 'estimate' else 'measures', 'Подтвердить → Выполнение мер')
+            else:
+                add('final', 'Подтвердить → На утверждение')
+        reject('redirect', 'Вернуть на уточнение')
+    elif stage == 'measures':
         add('final', 'Передать на утверждение')
-        reject('redirect')
     elif stage == 'final':
         add('done', 'Утвердить акт')
         reject('redirect')
     elif stage == 'redirect':
         for target in ('correct', 'facts', 'tech', 'design', branch):
-            reject(target, STAGES[target][0])
-        if route['reworked']:
+            title = STAGES[target][0]
+            if target in ('tech','design'):
+                title += ' · '+('технолог' if target=='tech' else 'конструктор')
+            reject(target, title)
+        if route['reworked'] and all(i.get('cause') for i in route.get('issues',[])):
             reject('work', 'Повторить доработку')
     return options
 
 
-def view(route, user, roles, decisions):
+def view(route, user, roles, decisions, grants, people, today):
     stage = route['stage']
     label, owners, index = STAGES[stage]
+    if stage=='review' and route.get('rechecks'):
+        owners = ('engineer',)
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
-    allowed = user[2] in owners or user[2] == 'admin'
+    owner_names = [roles[r] for r in owners]
+    allowed = bool(grants.intersection(owners))
+    if stage=='deputy' and route.get('deputy'):
+        owner_names = [route['deputy']['name']]
+        allowed = allowed and route['deputy']['id']==user[0]
+    if stage=='inspection':
+        owner_names = [route['rechecks'][-1]['assignee']]
+    supervisor = None
+    for role,field,steps,approvals in [
+            ('tech','technologist',('tech','tech_again'),('techlead','lead_again')),
+            ('design','designer',('design','design_again'),('designlead',))]:
+        if stage not in steps+approvals:
+            continue
+        employee = route.get(field,{}).get('id')
+        if employee:
+            owner_names = [route[field]['name']]
+            allowed = allowed and user[0]==employee
+        elif stage in steps and allowed:
+            employee = user[0]
+        supervisor = act_people.supervisor(people,employee,role,route['direction'],today)
+        if stage in approvals:
+            owner_names = [supervisor['name']] if supervisor else ['Руководитель не назначен']
+            allowed = bool(supervisor and supervisor['id']==user[0])
+        break
+    allowed = allowed or user[2]=='admin'
     notices = []
     for event in route['events']:
         if event['stage'] == 'head' and not event['back'] and user[1] in RECIPIENTS:
             notices.append('Оформлен Акт о несоответствии.')
-        if ('decision' in event['values'] or (event['stage'] == 'tech_again' and not event['back'])) and user[2] in (*OTK, 'inspector'):
+        if ('decision' in event['values'] or (event['stage'] == 'tech_again' and not event['back'])) and grants.intersection((*OTK,'inspector')):
             notices.append('По Акту о несоответствии принято решение.')
     options = actions(route) if allowed else []
-    if route['decision'] and stage not in ('done','correct','head','facts','tech') and user[2] in (*OTK, 'admin'):
+    if route['decision'] and stage not in ('done','correct','head','facts','tech','inspection','check','review') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
-    return dict(**route, label=label, index=index, groups=GROUPS, owners=[roles[r] for r in owners],
+    return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names,
+                supervisor=supervisor,
                 fields=FIELDS, decisions=decisions, options=options, notices=notices)
 
 
-def advance(route, user, roles, decisions, data, error):
-    state = view(route, user, roles, decisions)
+def advance(route, user, roles, decisions, data, error, grants, people, today):
+    state = view(route, user, roles, decisions, grants, people, today)
     if data.get('version') != len(route['events']):
         raise error('Этап уже изменился. Обновите карточку акта.', 409)
     option = next((o for o in state['options'] if o['target'] == data.get('target')), None)
     if not option:
         raise error('Действие недоступно на этом этапе', 403)
+    stage = route['stage']
+    specialist_step = stage in ('tech','tech_again','design','design_again')
+    if specialist_step and not option['back'] and not state['supervisor']:
+        raise error('Не назначен руководитель или недоступен заместитель. Проверьте справочник «Участники актов и роли».')
     values = {}
     for key in option['fields'] + ['note']:
         val = data.get(key, '')
@@ -178,6 +229,11 @@ def advance(route, user, roles, decisions, data, error):
     route['events'].append(dict(stage=route['stage'], title=state['label'], action=option['label'],
                                 actor=user[1], role=roles[user[2]], at=datetime.now(timezone.utc).isoformat(),
                                 values=values, back=option['back']))
+    if state['supervisor']:
+        route['events'][-1]['supervisor'] = state['supervisor']
+    if specialist_step and not option['back']:
+        field = 'technologist' if stage.startswith('tech') else 'designer'
+        route.setdefault(field,dict(id=user[0],name=user[1]))
     if route['stage'] == 'work':
         route['reworked'] = True
     # A revision is a new signed entry and must pass approval again.

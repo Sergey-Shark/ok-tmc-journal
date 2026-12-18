@@ -149,7 +149,7 @@ function controlTaskRegistry(tasks) {
   const records = tasks.map(task=>{
     const operation = controlOperation(task.fields);
     const stage = controlStatus(task);
-    const next = task.card ? (task.card.np ? task.act ? (task.act.status==='approved'?'Готово':'Акт в работе') : 'Оформить акт ОК' : 'Готово')
+    const next = task.repeat && task.card ? task.repeat.number : task.card ? (task.card.np ? task.act ? (task.act.status==='approved'?'Готово':'Акт в работе') : 'Оформить акт ОК' : 'Готово')
       : 'Оформить карту контроля';
     return {operation,stage,next,owner:task.assignee_name,date:task.created.slice(0,10),
       search:[task.id,task.request_id,task.fields.product,task.fields.lot,task.assignee_name,task.fields.area].join(' '),
@@ -197,14 +197,14 @@ function controlResultsReport() {
     const date = card?.date || '';
     const operation = controlOperation(fields);
     const status = card ? card.np ? 'Не соответствует' : 'Соответствует' : 'Ожидает контроля';
-    const actState = act ? controlActStage(task).label : card?.np ? 'Требуется акт' : '';
-    const code = card?.defects || [];
+    const actState = task.repeat ? task.repeat.number : act ? controlActStage(task).label : card?.np ? 'Требуется акт' : '';
+    const code = actDefects(task);
     const owner = task.inspector || task.assignee_name;
     return {date,operation,status,owner,actState,code,search:[task.id,fields.product,fields.lot,task.request_id,owner].join(' '),
       cells:[date?day(date):'—',escape(operation),escape(fields.product)+controlSub(fields.lot),
         (card ? resultLink(task.id) : taskLink(task.id))+controlProgress(task),outcome(status),
         (master?'':taskLink(task.id)+' ')+requestLink(task.request_id),escape(owner),
-        act ? actLink(task)+controlSub(actState) : escape(actState || '—')]
+        act ? actLink(task)+controlSub(actState) : task.repeat ? controlLink('controlActs/'+task.repeat.parent,actState) : escape(actState || '—')]
     };
   }).sort((a,b)=>b.date.localeCompare(a.date));
   const counts = controlCounts(records,record=>record.status,'status');
@@ -224,8 +224,11 @@ function controlResultsReport() {
 
 function controlActStage(task) {
   const {act} = task;
+  if (act.route) {
+    const phase=actPhaseIndex(act.route);
+    return {...act.route,phase,label:actPhases[phase][0],assigned:act.route.options.some(o=>o.target!=='amend')};
+  }
   if (act.status==='approved') return {label:'Утверждён',index:5,owners:[]};
-  if (act.route) return {...act.route,assigned:act.route.options.some(o=>o.target!=='amend')};
   const latest = act.history?.at(-1)?.action;
   if (latest==='Акт ОК передан на утверждение') {
     return {label:'На утверждении',index:4,owners:['Руководитель ОТК'],assigned:canControl('head')};
@@ -263,7 +266,7 @@ function controlActsReport() {
     return {stage:stage.label,area:fields.area || '—',decision,owner,late:late?'Да':'Нет',mine:stage.assigned?'Да':'Нет',
       open:act.status!=='approved',search:[act.number,fields.product,fields.lot,fields.area,task.request_id,owner].join(' '),
       cells:[actLink(task)+controlSub(day(act.issued)), escape(act.route?.direction || 'ОК'),
-        '<div class="control-act-track" aria-hidden="true">'+Array.from({length:6},(_,i)=>'<i'+(i<=stage.index?' class="current"':'')+'></i>').join('')+'</div>'+
+        '<div class="control-act-track" aria-hidden="true">'+Array.from({length:act.route?actPhases.length:6},(_,i)=>'<i'+(i<=(stage.phase??stage.index)?' class="current"':'')+'></i>').join('')+'</div>'+
           escape(stage.label)+(stage.assigned?controlSub('Ждёт вас'):''),
         escape(fields.area || '—')+controlSub(fields.lot)+requestLink(task.request_id),
         escape(fields.product),fmt(task.card.np),outcome(decision),act.status==='approved'?'—':day(since)+(late?controlSub('Срок меры истёк'):''),

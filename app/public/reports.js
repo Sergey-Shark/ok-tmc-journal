@@ -322,6 +322,21 @@ function deskReport(items) {
 function toolsReport() {
   const groups = [...codeGroups,...productionCatalogs.map(([,label])=>label)].map((label,i)=>[i,label]);
   groups.push(['staff','ФИО сотрудников']);
+  if (data.participants) {
+    groups.push(['participants','Участники актов и роли']);
+    groups.push(['designers','Конструкторы ОИиР и КО']);
+    groups.push(['deputies','ЗНУ']);
+    if (codeGroup==='deputies') {
+      const rows=data.participants.rows.filter(p=>p.roles.includes('deputy'));
+      return reportOptions(groups,codeGroup)+reportCard('ЗНУ · Согласование мер',
+        'Состав справочника определяется ролью заместителя начальника управления по производству.',
+        reportTable(['ФИО','Должность','Подразделение'],rows.map(p=>[
+          escape(p.name)+(p.id<0?' · нет учётной записи':''),escape(p.position),escape(p.department)])),
+        data.user.role==='admin'?'<button class="button secondary" data-report-mode="participants">Изменить роли</button>':'');
+    }
+    if (codeGroup==='designers') return reportOptions(groups,codeGroup)+designerReport();
+    if (codeGroup==='participants') return participantReport();
+  }
   const source = codeGroups[codeGroup];
   const entries = Object.entries(data[source] || {}).filter(([code,label])=>normalize(code+' '+label).includes(normalize(codeSearch)))
     .sort(([a],[b])=>a.localeCompare(b,'ru',{numeric:true}));
@@ -456,3 +471,163 @@ async function refreshAudit() {
     if (section==='tools') render();
   } catch (error) { notify(error.message,true); }
 }
+
+function designerReport() {
+  const people=data.participants.rows;
+  const designers=people.filter(p=>p.roles.includes('design'));
+  const leads=people.filter(p=>p.id>0 && p.roles.includes('designlead'));
+  const managers=new Set(designers.map(p=>p.manager));
+  const selected=managers.size===1?designers[0].manager:null;
+  const admin=data.user.role==='admin';
+  const chief='<label>Главный конструктор · ОИиР и КО <select disabled id="design-chief"><option value="">Выберите общего руководителя</option>'+
+    leads.map(p=>'<option value="'+p.id+'" '+(selected===p.id?'selected':'')+'>'+escape(p.name)+'</option>').join('')+'</select></label>';
+  const teams=['ОИиР','КО'];
+  const tables=[...teams,''].map(team=>{
+    const rows=designers.filter(p=>team?p.department===team:!teams.includes(p.department));
+    if (!team && !rows.length) return '';
+    return reportCard(team||'Уточните подразделение','Конструкторов · '+rows.length,reportTable(
+      ['ФИО','Подразделение','Направление','Руководитель'],rows.map(p=>[
+        escape(p.name)+(p.id<0?' · нет учётной записи':''),
+        '<select disabled aria-label="Подразделение" data-designer="'+p.id+'">'+
+        (team?'':'<option value="">Выберите отдел</option>')+
+        teams.map(d=>'<option '+(p.department===d?'selected':'')+'>'+d+'</option>').join('')+'</select>',
+        escape(p.techDirection||'Оба направления'),escape(leads.find(l=>l.id===p.manager)?.name||'Не назначен')
+      ])));
+  }).join('');
+  return '<section id="design-directory">'+reportCard('Конструкторы ОИиР и КО',
+    'Добавить сотрудника и назначить роли можно в справочнике «Участники актов и роли».',
+    chief,admin?'<button class="button primary" data-design-edit>Изменить</button>':'')+tables+'</section>';
+}
+
+document.addEventListener('click',async e=>{
+  const button=e.target.closest('[data-design-edit]');
+  if (!button) return;
+  const root=button.closest('#design-directory');
+  const chief=root.querySelector('#design-chief');
+  if (chief.disabled) {
+    root.querySelectorAll('select').forEach(el=>el.disabled=false);
+    button.textContent='Сохранить';
+    button.insertAdjacentHTML('beforebegin','<button class="button secondary" data-report-mode="designers">Отмена</button>');
+    return;
+  }
+  const manager=Number(chief.value);
+  if (!manager) return notify('Выберите главного конструктора',true);
+  const rows=[];
+  for (const select of root.querySelectorAll('[data-designer]')) {
+    if (!select.value) return notify('Выберите подразделение каждого конструктора',true);
+    const p=data.participants.rows.find(x=>x.id===Number(select.dataset.designer));
+    if (p.department!==select.value || p.manager!==manager)
+      rows.push({id:p.id,roles:p.roles,department:select.value,manager});
+  }
+  button.disabled=true;
+  try {
+    if (rows.length) await postJSON('act-people',{rows});
+    await refresh();
+    notify('Справочник конструкторов сохранён');
+  } catch(err) {notify(err.message,true);button.disabled=false;}
+});
+
+function participantReport() {
+  const {rows,roles,tips}=data.participants;
+  const admin=data.user.role==='admin';
+  const stages=actPhases.map(([name])=>name);
+  const columns=['ФИО','Должность','Подразделение','Роли · наведите для подсказки','Направление и руководитель','E-mail для уведомлений'];
+  const header='<div class="ap-line">'+columns.map(x=>'<b>'+x+'</b>').join('')+'</div>';
+  const people=rows.map(p=>{
+    const field=(key,label)=>'<input aria-label="'+label+'" name="'+key+'" type="'+(key==='email'?'email':'text')+
+      '" disabled maxlength="300" value="'+escape(p[key])+'" placeholder="'+label+'">';
+    const checks=Object.entries(roles).map(([key,title])=>'<label title="'+escape(tips[key])+'"><input type="checkbox" disabled name="roles" value="'+key+'" '+
+      (p.roles.includes(key)?'checked':'')+'>'+escape(title)+'</label>').join('');
+    const direction='<label class="ap-direction">Направление <select disabled name="techDirection">'+
+      ['','КиГО','ЗРА'].map(d=>'<option value="'+d+'" '+(d===p.techDirection?'selected':'')+'>'+(d||'Оба направления')+'</option>').join('')+'</select></label>';
+    const personSelect=(key,label)=>'<select disabled aria-label="'+label+'" name="'+key+'"><option value="">'+label+'</option>'+
+      rows.filter(x=>x.id>0 && x.id!==p.id).map(x=>'<option value="'+x.id+'" '+(p[key]===x.id?'selected':'')+'>'+escape(x.name)+'</option>').join('')+'</select>';
+    const links='<div class="ap-links">'+direction+personSelect('manager','Руководитель не назначен')+
+      '<details><summary>'+(p.substitute?'Замещение · '+day(p.replaceFrom)+' – '+day(p.replaceTo):'Замещение')+'</summary>'+
+      personSelect('substitute','Без замещения')+
+      '<div>'+['replaceFrom','replaceTo'].map((k,i)=>'<label>'+(i?'По':'С')+'<input disabled type="date" name="'+k+'" value="'+escape(p[k]||'')+'"></label>').join('')+'</div></details></div>';
+    return '<div class="ap-line" data-person="'+p.id+'"><div><b>'+escape(p.name)+'</b><small>'+
+      (p.account==='admin'?'Администратор · все этапы':p.account?'Учётная запись ОК':'Нет учётной записи ОК')+'</small></div>'+
+      field('position','Должность')+field('department','Подразделение')+'<div class="ap-checks">'+checks+'</div>'+links+field('email','E-mail')+'</div>';
+  }).join('');
+  return '<section id="act-people" class="ae"><div class="ae-bar"><button class="button secondary" data-report-mode="0">← Все справочники</button>'+
+    '<h3>Участники актов и роли</h3><span>БП v.11 · '+rows.length+' сотрудников</span></div>'+
+    '<div class="ae-note">Роли действуют только в актах ОК. Участники без учётной записи пока недоступны для назначения. '+
+    'Добавить сотрудника можно в разделе «ФИО сотрудников» → «Участники актов».</div>'+
+    '<div class="ap-stages">Этапы акта '+stages.map((s,i)=>'<span>'+(i+1)+'. '+s+'</span>').join('')+'</div>'+
+    '<div class="ap-tools"><input type="search" placeholder="Поиск по ФИО и должности" id="ap-search">'+
+    '<span>Роли защищены от случайных изменений</span>'+
+    (admin?'<button class="button primary" data-people="edit">Изменить</button>':'<b>Просмотр</b>')+'</div>'+
+    '<div class="ap-scroll">'+header+people+'</div></section>';
+}
+
+document.addEventListener('input',e=>{
+  if (e.target.id!=='ap-search') return;
+  const q=normalize(e.target.value);
+  document.querySelectorAll('[data-person]').forEach(row=>{
+    row.hidden=!normalize(row.firstElementChild.textContent+' '+row.querySelector('input').value).includes(q);
+  });
+});
+
+function filterManagers(root) {
+  const profiles=new Map([...root.querySelectorAll('[data-person]')].map(row=>[row.dataset.person,{
+    roles:[...row.querySelectorAll('input:checked')].map(el=>el.value),
+    direction:row.querySelector('[name=techDirection]').value
+  }]));
+  root.querySelectorAll('[data-person]').forEach(row=>{
+    const person=profiles.get(row.dataset.person);
+    for (const key of ['manager','substitute']) {
+      const required=key==='manager'?['tech','design'].filter(r=>person.roles.includes(r)).map(r=>r+'lead'):
+        ['techlead','designlead'].filter(r=>person.roles.includes(r));
+      for (const option of row.querySelectorAll('[name='+key+'] option[value]:not([value=""])')) {
+        const candidate=profiles.get(option.value);
+        option.hidden=required.some(r=>!candidate.roles.includes(r)) ||
+          !!(required.length && candidate.direction && person.direction!==candidate.direction);
+      }
+    }
+  });
+}
+
+document.addEventListener('change',e=>{
+  if (e.target.matches('#act-people [name=roles],#act-people [name=techDirection]')) filterManagers(e.target.closest('#act-people'));
+});
+
+document.addEventListener('click',async e=>{
+  const button=e.target.closest('[data-people]');
+  if (!button) return;
+  const root=button.closest('#act-people');
+  if (button.dataset.people==='cancel') return render();
+  if (button.dataset.people==='edit') {
+    root.querySelectorAll('[data-person] input, [data-person] select').forEach(x=>x.disabled=false);
+    filterManagers(root);
+    button.dataset.people='save';
+    button.textContent='Сохранить';
+    button.insertAdjacentHTML('beforebegin','<button class="button secondary" data-people="cancel">Отмена</button>');
+    root.querySelector('.ap-tools span').textContent='Можно выбрать несколько ролей';
+    return;
+  }
+  const rows=[...root.querySelectorAll('[data-person]')].map(row=>({
+    id:Number(row.dataset.person),
+    manager:Number(row.querySelector('[name=manager]').value)||null,
+    substitute:row.querySelector('input[value=techlead]:checked,input[value=designlead]:checked')?
+      Number(row.querySelector('[name=substitute]').value)||null:null,
+    replaceFrom:row.querySelector('[name=replaceFrom]').value,
+    replaceTo:row.querySelector('[name=replaceTo]').value,
+    techDirection:row.querySelector('[name=techDirection]').value,
+    roles:[...row.querySelectorAll('input:checked')].map(x=>x.value),
+    position:row.querySelector('[name=position]').value,
+    department:row.querySelector('[name=department]').value,
+    email:row.querySelector('[name=email]').value
+  })).filter((p,i)=>{
+    const old=data.participants.rows[i];
+    return ['techDirection','manager','substitute','replaceFrom','replaceTo'].some(k=>(old[k]||'')!==(p[k]||'')) ||
+      ['position','department','email'].some(k=>p[k]!==old[k]) || p.roles.length!==old.roles.length ||
+      p.roles.some(key=>!old.roles.includes(key));
+  });
+  button.disabled=true;
+  try {
+    await postJSON('act-people',{rows});
+    await refresh();
+    notify('Роли сохранены');
+  } catch(err) {notify(err.message,true);button.disabled=false;}
+});

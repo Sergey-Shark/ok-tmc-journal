@@ -34,7 +34,7 @@ function engineerSummary(active,results) {
   firstDay.setUTCDate(firstDay.getUTCDate()-29);
   const cutoff = firstDay.toISOString().slice(0,10);
   const recent = results.filter(task=>task.card.date>=cutoff && task.card.date<=today);
-  const defects = recent.flatMap(task=>task.card.defects);
+  const defects = recent.flatMap(task=>actDefects(task));
   const rejected = recent.filter(task=>task.card.np);
   const workload = controlCounts(active,task=>task.assignee_name || '—',null,active.length);
   const defectCounts = controlCounts(defects,code=>code,null,4);
@@ -42,7 +42,7 @@ function engineerSummary(active,results) {
     [results.filter(task=>task.card.date===today).length,'Карт оформлено сегодня'],
     [active.length,'Заданий в работе'],
     [active.filter(task=>task.due && task.due<today).length,'Просрочено заданий'],
-    [results.filter(task=>task.card.np && !task.act).length,'Требуется оформить акт']
+    [results.filter(task=>task.card.np && !task.repeat && !task.act).length,'Требуется оформить акт']
   ];
   return '<div class="engineer-summary">'+controlSummary('Загрузка контролёров сейчас',workload)+
     controlSummary('Несоответствия за 30 дней',[['Карты с НП · '+fmt(rejected.length)+' из '+fmt(recent.length),rejected.length],...defectCounts])+
@@ -56,7 +56,7 @@ function engineerDesk() {
   const unassigned = requests.filter(request=>request.state==='accepted' && request.unassigned_count>0);
   const tasks = [...controlData.tasks].sort(engineerByDue);
   const active = tasks.filter(task=>!task.card);
-  const needsAct = task=>Boolean(task.card.np && !task.act);
+  const needsAct = task=>canAct('engineer') && Boolean(task.card.np && !task.repeat && !task.act);
   const results = tasks.filter(task=>task.card).sort((a,b)=>
     Number(needsAct(b))-Number(needsAct(a)) || b.card.date.localeCompare(a.card.date) || b.id-a.id);
   const acts = tasks.filter(task=>task.act?.status==='open');
