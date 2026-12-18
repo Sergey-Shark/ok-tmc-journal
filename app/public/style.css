@@ -933,6 +933,10 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 #act-people .ap-checks label {display:flex;align-items:center;gap:5px;border-radius:14px;padding:5px 9px;background:#262f43;color:#9eacc9;font-size:11px;cursor:pointer}
 #act-people .ap-checks input {width:13px;height:13px;min-height:0;margin:0;padding:0;accent-color:#52509e}
 #act-people .ap-checks label:has(:checked) {background:#b4adff;color:#151c32}
+.ae .ap-editor {min-width:0}
+.ap-editor:enabled>.ae-note {display:none}
+.ap-editor:disabled .ap-lines:empty::after {content:"Ожидает выбора решения"}
+.ap-editor:disabled :is(input,textarea,select,button) {cursor:not-allowed}
 .ap-plans {border-left:4px solid #b5aefa;border-radius:10px;background:#202638;padding:10px;margin:10px 0}
 .ap-plan {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(135px,1fr) minmax(0,1fr) 32px;align-items:center;gap:7px;padding:8px;margin:4px 0;border-radius:8px;background:#151b29}
 .ap-plan select {width:100%;font-size:12px}

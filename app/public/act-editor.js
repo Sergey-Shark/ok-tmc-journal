@@ -152,14 +152,17 @@ function actInputs(task) {
   const amend=r.options.find(o=>o.target==='amend');
   const planning=['tech','design'].includes(r.stage) && primary.length;
   const preset={decision:r.decision,...r.draft};
+  const locked=planning && !r.decisions.includes(preset.decision);
   const keys=new Set(primary.flatMap(o=>o.fields));
   const fields=[...keys].map(key=>key==='decision'?actDecision(preset.decision):
     textField(r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
-  const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'">'+(o.back?'← ':'')+escape(o.label)+(o.back || o.label.includes('→')?'':' →')+'</button>';
+  const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'" '+(locked && !o.back?'disabled':'')+' >'+(o.back?'← ':'')+escape(o.label)+(o.back || o.label.includes('→')?'':' →')+'</button>';
   const main=primary.length || returns.length ? '<form class="ae-step">'+
     (['issued','correct'].includes(r.stage)?issueEditor(task):'')+fields+
     (r.stage==='analysis' && primary.length?classification(r):'')+
-    (planning?measureTables(r,true):'')+
+    (planning?'<fieldset class="ap-editor" aria-label="Мероприятия" '+(locked?'disabled':'')+'>'+
+      '<div class="ae-note">Чтобы добавить мероприятия, сначала выберите решение по акту.</div>'+
+      measureTables(r,true)+'</fieldset>':'')+
     textField((r.stage==='analysis'?'Комментарий инженера ОТК':'Комментарий к шагу')+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
     (['facts','techlead'].includes(r.stage)?specialistPicker(r):'')+
     (['tech','tech_again','design','design_again'].includes(r.stage)?'<div class="ae-note">Согласует · <b>'+
@@ -168,6 +171,15 @@ function actInputs(task) {
   return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
     textField('Основание изменения','correction',{type:'textarea',limit:3000})+button(amend)+'</form></details>':'');
 }
+
+document.addEventListener('change',e=>{
+  if (!e.target.matches('.ae-step input[name=decision]:checked')) return;
+  const form=e.target.form;
+  const editor=form.querySelector('.ap-editor');
+  if (!editor) return;
+  editor.disabled=false;
+  form.querySelector('[data-next=techlead],[data-next=designlead]').disabled=false;
+});
 
 function actEvent(r,e,history=false) {
   return '<article><small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small><b>'+escape(e.title)+' → '+escape(e.action)+'</b>'+
@@ -286,6 +298,7 @@ document.addEventListener('click',async e=>{
     return;
   }
   if (btn.hasAttribute('data-remove-issue')) return btn.closest('.ae-issue').remove();
+  if (btn.matches(':disabled')) return;
   if (addPlan) {
     const lines=btn.closest('section').querySelector('.ap-lines');
     lines.insertAdjacentHTML('beforeend',planRow({category:addPlan},true));
@@ -336,6 +349,10 @@ document.addEventListener('click',async e=>{
       category:row.dataset.planRow,description:row.querySelector('textarea').value,
       owner:Number(row.querySelector('select').value),due:row.querySelector('input').value
     }));
+    if (fields.plan.length && !fields.decision) {
+      form.querySelector('[name=decision]').focus();
+      return notify('Сначала выберите решение по акту',true);
+    }
     if (next && fields.plan.some(x=>!x.description.trim() || !x.owner || !x.due)) {
       notify('Укажите мероприятие, исполнителя и срок в каждой строке',true);
       return;

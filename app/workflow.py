@@ -759,6 +759,10 @@ def mutate(connection, user, operation, task_id, data):
                         raise WorkflowError('Коды причин доступны инженеру при анализе решений',403)
                     fields['issues'] = classify_issues(connection,route,data['issue_causes'],draft=True)
                 if 'plan' in data:
+                    if route['stage'] not in ('tech','design'):
+                        raise WorkflowError('Мероприятия можно заполнять только при определении мер',403)
+                    if data['plan'] and fields.get('decision') not in DECISIONS:
+                        raise WorkflowError('Сначала выберите решение по акту')
                     fields['plan'] = measure_plan(data['plan'],people,user,route['stage'],True)
                 connection.execute('INSERT OR REPLACE INTO act_drafts VALUES (?,?,?)',
                                    (task_id,user[0],json_text(fields)))

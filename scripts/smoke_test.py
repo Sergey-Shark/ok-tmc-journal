@@ -399,7 +399,14 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual({p['id'] for p in choices},set(owners))
                 plan = [dict(category=kind,owner=owner,description='Проверить',due='2027-01-15')
                         for kind in ('correction','corrective') for owner in owners]
-                workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,plan=plan))
+            for decision in ('','Неверное решение'):
+                with self.assertRaisesRegex(workflow.WorkflowError,'Сначала выберите'), server.database() as db:
+                    workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,decision=decision,plan=plan))
+            with server.database() as db:
+                workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,plan=[],note='Черновик'))
+            for decision in workflow.DECISIONS:
+                with server.database() as db:
+                    workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,decision=decision,plan=plan))
             saved = get(task,'tech')['act']['route']['draft']['plan']
             self.assertEqual([m['owner'] for m in saved],owners*2)
             start = get(task,'tech')['act']['route']
