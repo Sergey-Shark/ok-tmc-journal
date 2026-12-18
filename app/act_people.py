@@ -24,7 +24,7 @@ HELP = {
 # Suggestions for the seven reference entries, never automatic grants to accounts.
 SUGGEST = {'Начальник ОТК':['head'], 'Ведущий инженер ОТК':['engineer'],
            'Контролёр ОТК':['inspector'], 'Зам. начальника управления по производству (АУП МПГ)':['deputy'],
-           'Инженер-конструктор':['design','executor'], 'Мастер участка':['production','executor'],
+           'Главный конструктор':['designlead'], 'Инженер-конструктор':['design','executor'], 'Мастер участка':['production','executor'],
            'Специалист ОМТО':['executor']}
 
 
@@ -147,10 +147,12 @@ def link_profile(db, employee, name):
 
 def specialist(people, person_id, direction, role, error):
     person = people.get(person_id) if type(person_id) is int and person_id>0 else None
-    if not person or role not in person['roles'] or person.get('techDirection') not in (None,'',direction):
+    if not person or role not in person['roles'] or (role!='deputy' and person.get('techDirection') not in (None,'',direction)):
+        if role=='deputy':
+            raise error('Выберите согласующего из справочника «ЗНУ»')
         title = 'технолога' if role=='tech' else 'конструктора'
         raise error('Выберите '+title+' из справочника участников актов для направления '+direction)
-    return dict(id=person_id,name=person['name'])
+    return dict(id=person_id,name=person['name'],department=person['department'])
 
 
 def supervisor(people, employee, role, direction, today):

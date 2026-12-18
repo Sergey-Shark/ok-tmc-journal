@@ -94,7 +94,7 @@ function groupedIssues(rows) {
 function analysisSummary(r,own) {
   const events=r.events.slice().reverse();
   const line=(name,sub,body)=>'<div class="line"><div><b>'+escape(name)+'</b><small>'+escape(sub)+'</small></div><div>'+escape(body)+'</div></div>';
-  const opinions=[['facts','Мастер участка','Описание обстоятельств'],['tech','Технолог','ОГТ / ГТРиПП'],['design','Конструктор','ОИиР / КО']].map(([stage,title,role])=>{
+  const opinions=[['facts','Мастер участка','Описание обстоятельств'],['tech','Технолог','ОГТ / ГТРиПП'],['design','Конструктор',r.designer?.department || 'ОИиР / КО']].map(([stage,title,role])=>{
     const e=events.find(e=>e.stage===stage && !e.back);
     return line(title,role,e?.values.facts || e?.values.note || e?.values.decision || '—');
   }).join('');
@@ -102,7 +102,7 @@ function analysisSummary(r,own) {
   return '<div class="pair"><h3>'+(own?'Ваш шаг':'Текущий этап')+' · Анализ принятых решений</h3><span class="pill">Инженер ОТК</span></div>'+
     (own?'<p>Проверьте согласованные меры и укажите причину каждого несоответствия.</p>':'')+
     '<h4>Обстоятельства и заключения</h4><div class="group">'+opinions+'</div>'+
-    '<div class="pair"><h4>Согласованные меры · '+plan.length+'</h4><b class="green">✓ Согласовано ЗНУ</b></div>'+
+    '<div class="pair"><h4>Согласованные меры · '+plan.length+'</h4><b class="green">✓ Согласовано ЗНУ'+(r.deputy?' · '+escape(r.deputy.name):'')+'</b></div>'+
     '<div class="group">'+plan.map(m=>line(m.category==='correction'?'Коррекция':'Корректирующее действие',m.name+' · '+day(m.due),m.description)).join('')+'</div>'+
     (!r.issues?.length?'<p>В этом акте нет строк несоответствий. Верните его на уточнение для корректировки в ОТК.</p>':'');
 }
@@ -128,22 +128,67 @@ document.addEventListener('change',e=>{
   group.querySelector('.pill').textContent=causeProgress(picks.filter(x=>x.value).length,picks.length);
 });
 
+function deputyPicker(r) {
+  const people=(data.participants?.rows||[]).filter(p=>p.id>0 && p.roles.includes('deputy'));
+  const selected=r.draft?.deputy ?? r.deputy?.id;
+  return '<label class="ae-tech">Согласует меры · ЗНУ *<select name="deputy" required><option value="">Выберите ЗНУ</option>'+
+    people.map(p=>'<option value="'+p.id+'" '+(selected===p.id?'selected':'')+'>'+escape(p.name)+'</option>').join('')+
+    '</select></label>'+(people.length?'':'<p>Назначьте роль ЗНУ в справочнике «Участники актов и роли».</p>');
+}
+
 function specialistPicker(r) {
   const tech=r.stage==='facts', key=tech?'technologist':'designer';
   const title=tech?'технолога':'конструктора';
   const people=(data.participants?.rows||[]).filter(p=>p.id>0 && p.roles.includes(tech?'tech':'design') &&
     (!p.techDirection || p.techDirection===r.direction));
   const selected=r.draft?.[key] ?? r[key]?.id;
+  const option=p=>'<option value="'+p.id+'" '+(p.id===selected?'selected':'')+'>'+
+    escape([p.name,tech?'':p.department].filter(Boolean).join(' · '))+(p.manager?'':' · руководитель не назначен')+'</option>';
+  const groups=[...new Set(people.map(p=>p.department))].sort();
+  const options=tech?people.map(option).join(''):groups.map(dept=>
+    '<optgroup label="'+escape(dept||'Подразделение не указано')+'">'+
+      people.filter(p=>p.department===dept).map(option).join('')+'</optgroup>').join('');
   return '<label class="ae-tech">ФИО '+title+' · '+escape(r.direction)+' *'+
-    '<select name="'+key+'" required><option value="">Выберите '+title+'</option>'+
-    people.map(p=>'<option value="'+p.id+'" '+(p.id===selected?'selected':'')+'>'+
-      escape(p.name)+(p.manager?'':' · руководитель не назначен')+'</option>').join('')+'</select></label>'+
+    '<select name="'+key+'" required><option value="">Выберите '+title+'</option>'+options+'</select></label>'+
     (people.length?'':'<p class="ae-note">Проверьте учётную запись, роль и направление в справочнике «Участники актов и роли».</p>');
 }
 
 function supervisorName(person) {
   return escape(person.name)+(person.substituting?' · замещает '+escape(person.manager):'');
 }
+
+function estimateTable(r,event=null) {
+  const edit=!event, items=edit?r.issues:event.items, plan=edit?r.plan:event.activities;
+  const key=r.direction==='ЗРА'?'cost':'resources';
+  const previous=r.events.at(-1)?.stage==='deputy'?r.events.at(-2)?.estimates:null;
+  const saved=edit?(r.draft?.estimates ?? previous):event.estimates;
+  const rows=new Map((saved||[]).map(x=>[x.issue+'-'+x.measure,x]));
+  const assessor=key==='cost'?'руководитель или менеджер проекта':'начальник цеха или его заместитель';
+  const hint=edit?'<p>Целесообразность доработки оценивает '+assessor+'. Решение согласует ЗНУ.'+
+    (items.length>1?' Снимите отметку, если мероприятие не относится к этому НП.':'')+'</p>':'';
+  return '<div class="ap-plans ae-estimates">'+hint+items.map((item,i)=>{
+    const lines=plan.map((m,j)=>{
+      const row=rows.get(i+'-'+j);
+      if (!edit && !row) return '';
+      const active=!!row || !saved;
+      const toggle=edit && items.length>1?'<input type="checkbox" aria-label="Применить мероприятие к НП" '+(active?'checked':'')+'>':'';
+      const value=edit?'<label>'+r.fields[key]+(key==='cost'?'<input inputmode="decimal" value="'+escape(row?.cost||'')+'">':
+        '<textarea maxlength="3000" rows="2">'+escape(row?.resources||'')+'</textarea>')+'</label>'+
+        '<label>Срок доработки<input type="date" value="'+escape(row?.term||'')+'"></label>':
+        '<div><small>'+r.fields[key]+'</small>'+escape(row[key])+'</div><div><small>Срок доработки</small>'+day(row.term)+'</div>';
+      return '<div class="ae-estimate" data-issue="'+i+'" data-measure-index="'+j+'"><div>'+toggle+
+        '<b>'+escape(planKinds[m.category])+'</b><div>'+escape(m.description)+'</div><small>Автор · '+escape(m.author)+'</small></div>'+
+        '<div><small>Исполнитель · плановый срок</small>'+escape(m.name)+' · '+day(m.due)+'</div>'+
+        '<fieldset '+(active?'':'disabled')+'>'+value+'</fieldset></div>';
+    }).join('');
+    return '<h4>Изделие № '+escape(item.serial)+' · НП № '+(i+1)+' · '+escape(item.defect)+' · '+escape(item.description)+'</h4>'+lines;
+  }).join('')+'</div>';
+}
+
+document.addEventListener('change',e=>{
+  if (e.target.matches('.ae-estimate input[type=checkbox]'))
+    e.target.closest('.ae-estimate').querySelector('fieldset').disabled=!e.target.checked;
+});
 
 function actInputs(task) {
   const r=task.act.route;
@@ -159,11 +204,13 @@ function actInputs(task) {
   const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'" '+(locked && !o.back?'disabled':'')+' >'+(o.back?'← ':'')+escape(o.label)+(o.back || o.label.includes('→')?'':' →')+'</button>';
   const main=primary.length || returns.length ? '<form class="ae-step">'+
     (['issued','correct'].includes(r.stage)?issueEditor(task):'')+fields+
+    (r.stage==='estimate' && r.issues?.length && r.plan?.length?estimateTable(r):'')+
     (r.stage==='analysis' && primary.length?classification(r):'')+
     (planning?'<fieldset class="ap-editor" aria-label="Мероприятия" '+(locked?'disabled':'')+'>'+
       '<div class="ae-note">Чтобы добавить мероприятия, сначала выберите решение по акту.</div>'+
       measureTables(r,true)+'</fieldset>':'')+
     textField((r.stage==='analysis'?'Комментарий инженера ОТК':'Комментарий к шагу')+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
+    (['estimate','agree'].includes(r.stage)?deputyPicker(r):'')+
     (['facts','techlead'].includes(r.stage)?specialistPicker(r):'')+
     (['tech','tech_again','design','design_again'].includes(r.stage)?'<div class="ae-note">Согласует · <b>'+
       (r.supervisor?supervisorName(r.supervisor):'Проверьте руководителя и замещение в справочнике «Участники актов и роли»')+'</b></div>':'')+
@@ -183,10 +230,12 @@ document.addEventListener('change',e=>{
 
 function actEvent(r,e,history=false) {
   return '<article><small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small><b>'+escape(e.title)+' → '+escape(e.action)+'</b>'+
-    (e.designer?'<div>Конструктор · '+escape(e.designer.name)+'</div>':'')+
+    (e.deputy?'<div>Согласует меры · ЗНУ · '+escape(e.deputy.name)+'</div>':'')+
+    (e.designer?'<div>Конструктор · '+escape([e.designer.name,e.designer.department].filter(Boolean).join(' · '))+'</div>':'')+
     (e.supervisor?'<div>Согласующий · '+supervisorName(e.supervisor)+'</div>':'')+
     (e.technologist?'<div>Технолог · '+escape(e.technologist.name)+'</div>':'')+
     Object.entries(e.values).map(([k,v])=>'<div>'+escape(r.fields[k])+' · '+escape(v)+'</div>').join('')+
+    (e.estimates?estimateTable(r,e):'')+
     (history && e.issues?issueSummary(e.issues):'')+
     (history?(e.plan||[]).map(m=>'<div>'+escape([planKinds[m.category],m.description,m.name,day(m.due)].join(' · '))+'</div>').join(''):'')+'</article>';
 }
@@ -267,8 +316,8 @@ function actEditor(task,actions) {
     (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (prior && !done && !review?actEvent(r,prior):'')+
-    (last && last!==prior && !done && !(review && last.values.decision) && Object.keys(last.values).length?actEvent(r,last):'')+
-    (review?'':measureTables(r,false)))+
+    (last && last!==prior && !done && !(review && last.values.decision) && (Object.keys(last.values).length || last.deputy)?actEvent(r,last):'')+
+    (review || (own && r.stage==='estimate' && r.issues?.length) || last?.estimates?'':measureTables(r,false)))+
     actMeasureRows(task)+
     actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task)+'</div></div>';
 }
@@ -316,11 +365,26 @@ document.addEventListener('click',async e=>{
   const fields=Object.fromEntries(new FormData(form));
   const specialist=form.querySelector('.ae-tech select');
   if (specialist) {
-    if (['tech','design'].includes(next) && !specialist.value && !task.act.route.options.find(o=>o.target===next).back) {
+    if (['tech','design','deputy'].includes(next) && !specialist.value && !task.act.route.options.find(o=>o.target===next).back) {
       specialist.focus();
       return notify(specialist.options[0].textContent,true);
     }
     fields[specialist.name]=Number(specialist.value)||null;
+  }
+  if (form.querySelector('.ae-estimates') && (!next || next==='deputy')) {
+    const key=task.act.route.direction==='ЗРА'?'cost':'resources';
+    fields.estimates=[];
+    for (const row of form.querySelectorAll('.ae-estimate')) {
+      const group=row.querySelector('fieldset');
+      if (group.disabled) continue;
+      const [value,term]=group.querySelectorAll('textarea,input');
+      if (next && (!value.value.trim() || !term.value)) {
+        (!value.value.trim()?value:term).focus();
+        return notify('Заполните оценку и срок доработки для каждого выбранного мероприятия',true);
+      }
+      fields.estimates.push({issue:Number(row.dataset.issue),measure:Number(row.dataset.measureIndex),
+        [key]:value.value.trim(),term:term.value});
+    }
   }
   if (form.querySelector('.ae-issues')) {
     fields.issues=[...form.querySelectorAll('.ae-issue')].map(row=>
@@ -344,7 +408,7 @@ document.addEventListener('click',async e=>{
       fields.issue_causes[Number(row.dataset.index)]=pick.value;
     }
   }
-  if (form.querySelector('.ap-plans') && (!next || ['designlead','techlead'].includes(next))) {
+  if (form.querySelector('.ap-editor .ap-plans') && (!next || ['designlead','techlead'].includes(next))) {
     fields.plan=[...form.querySelectorAll('[data-plan-row]')].map(row=>({
       category:row.dataset.planRow,description:row.querySelector('textarea').value,
       owner:Number(row.querySelector('select').value),due:row.querySelector('input').value

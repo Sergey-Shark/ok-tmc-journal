@@ -937,6 +937,14 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 .ap-editor:enabled>.ae-note {display:none}
 .ap-editor:disabled .ap-lines:empty::after {content:"Ожидает выбора решения"}
 .ap-editor:disabled :is(input,textarea,select,button) {cursor:not-allowed}
+.ae-estimate {display:grid;grid-template-columns:1.55fr 1fr 2fr;gap:10px;align-items:center;padding:9px;margin:5px 0;background:#151b29;border-radius:8px;overflow-wrap:anywhere}
+.ae-estimate fieldset {display:grid;grid-template-columns:1fr 145px;gap:8px;align-items:start;min-width:0;border:0;padding:0;margin:0}
+.ae-estimate fieldset:disabled {opacity:.45}
+.ae-estimate small {display:block}
+.ae-estimate input[type=checkbox] {width:auto;margin-right:6px}
+.ae-estimate b {color:#fac550}
+@media(max-width:1150px){.ae-estimate{grid-template-columns:1fr 1fr}.ae-estimate fieldset{grid-column:1/-1}}
+@media(max-width:540px){.ae-estimate fieldset{grid-template-columns:1fr}}
 .ap-plans {border-left:4px solid #b5aefa;border-radius:10px;background:#202638;padding:10px;margin:10px 0}
 .ap-plan {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(135px,1fr) minmax(0,1fr) 32px;align-items:center;gap:7px;padding:8px;margin:4px 0;border-radius:8px;background:#151b29}
 .ap-plan select {width:100%;font-size:12px}

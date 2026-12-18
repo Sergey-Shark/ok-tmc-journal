@@ -324,6 +324,17 @@ function toolsReport() {
   groups.push(['staff','ФИО сотрудников']);
   if (data.participants) {
     groups.push(['participants','Участники актов и роли']);
+    groups.push(['designers','Конструкторы ОИиР и КО']);
+    groups.push(['deputies','ЗНУ']);
+    if (codeGroup==='deputies') {
+      const rows=data.participants.rows.filter(p=>p.roles.includes('deputy'));
+      return reportOptions(groups,codeGroup)+reportCard('ЗНУ · Согласование мер',
+        'Состав справочника определяется ролью заместителя начальника управления по производству.',
+        reportTable(['ФИО','Должность','Подразделение'],rows.map(p=>[
+          escape(p.name)+(p.id<0?' · нет учётной записи':''),escape(p.position),escape(p.department)])),
+        data.user.role==='admin'?'<button class="button secondary" data-report-mode="participants">Изменить роли</button>':'');
+    }
+    if (codeGroup==='designers') return reportOptions(groups,codeGroup)+designerReport();
     if (codeGroup==='participants') return participantReport();
   }
   const source = codeGroups[codeGroup];
@@ -460,6 +471,61 @@ async function refreshAudit() {
     if (section==='tools') render();
   } catch (error) { notify(error.message,true); }
 }
+
+function designerReport() {
+  const people=data.participants.rows;
+  const designers=people.filter(p=>p.roles.includes('design'));
+  const leads=people.filter(p=>p.id>0 && p.roles.includes('designlead'));
+  const managers=new Set(designers.map(p=>p.manager));
+  const selected=managers.size===1?designers[0].manager:null;
+  const admin=data.user.role==='admin';
+  const chief='<label>Главный конструктор · ОИиР и КО <select disabled id="design-chief"><option value="">Выберите общего руководителя</option>'+
+    leads.map(p=>'<option value="'+p.id+'" '+(selected===p.id?'selected':'')+'>'+escape(p.name)+'</option>').join('')+'</select></label>';
+  const teams=['ОИиР','КО'];
+  const tables=[...teams,''].map(team=>{
+    const rows=designers.filter(p=>team?p.department===team:!teams.includes(p.department));
+    if (!team && !rows.length) return '';
+    return reportCard(team||'Уточните подразделение','Конструкторов · '+rows.length,reportTable(
+      ['ФИО','Подразделение','Направление','Руководитель'],rows.map(p=>[
+        escape(p.name)+(p.id<0?' · нет учётной записи':''),
+        '<select disabled aria-label="Подразделение" data-designer="'+p.id+'">'+
+        (team?'':'<option value="">Выберите отдел</option>')+
+        teams.map(d=>'<option '+(p.department===d?'selected':'')+'>'+d+'</option>').join('')+'</select>',
+        escape(p.techDirection||'Оба направления'),escape(leads.find(l=>l.id===p.manager)?.name||'Не назначен')
+      ])));
+  }).join('');
+  return '<section id="design-directory">'+reportCard('Конструкторы ОИиР и КО',
+    'Добавить сотрудника и назначить роли можно в справочнике «Участники актов и роли».',
+    chief,admin?'<button class="button primary" data-design-edit>Изменить</button>':'')+tables+'</section>';
+}
+
+document.addEventListener('click',async e=>{
+  const button=e.target.closest('[data-design-edit]');
+  if (!button) return;
+  const root=button.closest('#design-directory');
+  const chief=root.querySelector('#design-chief');
+  if (chief.disabled) {
+    root.querySelectorAll('select').forEach(el=>el.disabled=false);
+    button.textContent='Сохранить';
+    button.insertAdjacentHTML('beforebegin','<button class="button secondary" data-report-mode="designers">Отмена</button>');
+    return;
+  }
+  const manager=Number(chief.value);
+  if (!manager) return notify('Выберите главного конструктора',true);
+  const rows=[];
+  for (const select of root.querySelectorAll('[data-designer]')) {
+    if (!select.value) return notify('Выберите подразделение каждого конструктора',true);
+    const p=data.participants.rows.find(x=>x.id===Number(select.dataset.designer));
+    if (p.department!==select.value || p.manager!==manager)
+      rows.push({id:p.id,roles:p.roles,department:select.value,manager});
+  }
+  button.disabled=true;
+  try {
+    if (rows.length) await postJSON('act-people',{rows});
+    await refresh();
+    notify('Справочник конструкторов сохранён');
+  } catch(err) {notify(err.message,true);button.disabled=false;}
+});
 
 function participantReport() {
   const {rows,roles,tips}=data.participants;

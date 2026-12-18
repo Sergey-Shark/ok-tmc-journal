@@ -394,8 +394,8 @@ class JournalSmokeTest(unittest.TestCase):
             task = 10
             with server.database() as db:
                 choices = workflow.list_tasks(db,actors['tech'])['executors']
-                self.assertEqual({p['department'] for p in choices},{'ОТК','ОИиР / КО','Механический цех','ОГТ / ГТРиПП'})
-                owners = [actors[k][0] for k in ('executor','tech','design','engineer','tech-zra')]
+                self.assertEqual({p['department'] for p in choices},{'ОТК','ОИиР','КО','Механический цех','ОГТ / ГТРиПП'})
+                owners = [actors[k][0] for k in ('executor','tech','design','design-ko','engineer','tech-zra')]
                 self.assertEqual({p['id'] for p in choices},set(owners))
                 plan = [dict(category=kind,owner=owner,description='Проверить',due='2027-01-15')
                         for kind in ('correction','corrective') for owner in owners]
@@ -487,16 +487,32 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertFalse(get(task,other_lead)['act']['route']['options'])
                 with self.assertRaises(workflow.WorkflowError):
                     step(other_lead,'design')
-                step(lead,'design',designer=actors['design'][0])
-                route = get(task,'design')['act']['route']
+                designer,other_designer = ('design-ko','design') if task==4 else ('design','design-ko')
+                step(lead,'design',designer=actors[designer][0])
+                route = get(task,designer)['act']['route']
+                self.assertEqual(route['designer']['department'],'КО' if task==4 else 'ОИиР')
+                self.assertFalse(get(task,other_designer)['act']['route']['options'])
+                self.assertEqual(route['supervisor']['name'],'Гончаров Александр Александрович')
                 self.assertEqual(route['label'],'Определение мер')
                 self.assertEqual(route['plan'][0]['description'],'Замена')
-                step('design','designlead',**decision)
+                step(designer,'designlead',**decision)
+                self.assertEqual(get(task,'designlead')['act']['route']['owners'],['Гончаров Александр Александрович'])
                 step('designlead','estimate')
-                estimate = dict(term='2027-01-10',cost='123',resources='Станок')
+                estimates = [dict(issue=i,measure=0,term=f'2027-01-1{i}',cost=str(123+i),resources='Станок') for i in range(len(rows))]
+                estimate = dict(estimates=estimates,deputy=actors['deputy'][0])
+                with self.assertRaises(workflow.WorkflowError):
+                    step(manager,'deputy',estimates=estimates)
+                with self.assertRaises(workflow.WorkflowError):
+                    step(manager,'deputy',estimates=estimates,deputy=actors[tech][0])
+                for invalid in [estimates[:-1],estimates+[estimates[0]],[dict(estimates[0],term='')]+estimates[1:]]:
+                    with self.assertRaises(workflow.WorkflowError):
+                        step(manager,'deputy',estimates=invalid,deputy=actors['deputy'][0])
                 with self.assertRaises(workflow.WorkflowError):
                     step(other,'deputy',**estimate)
                 step(manager,'deputy',**estimate)
+                assigned = get(task,'deputy')['act']['route']
+                self.assertEqual(assigned['owners'],['Кузнецов Сергей Юрьевич'])
+                self.assertEqual([x['term'] for x in assigned['events'][-1]['estimates']],[x['term'] for x in estimates])
                 step('deputy','analysis')
                 self.assertFalse(get(task)['act']['measures'])
                 step('engineer','work',issue_causes=['П120']*len(rows))
@@ -515,9 +531,9 @@ class JournalSmokeTest(unittest.TestCase):
                     with self.assertRaises(workflow.WorkflowError):
                         step(other_lead,'design_again')
                     step(lead,'design_again')
-                    step('design','designlead',opinion='Годно',decision='Допустить')
+                    step(designer,'designlead',opinion='Годно',decision='Допустить')
                     step('designlead','agree')
-                    step(manager,'deputy')
+                    step(manager,'deputy',deputy=actors['deputy'][0])
                     step('deputy','analysis')
                     step('engineer','final',issue_causes=['П120']*len(rows))
                 else:

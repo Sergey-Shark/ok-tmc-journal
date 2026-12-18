@@ -32,6 +32,8 @@ TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наи�
                'instructions': 'Что проверить'}
 MEASUREMENT_FIELDS = ('operation_no', 'parameter', 'tool', 'first', 'first_value',
                       'middle', 'middle_value', 'last', 'last_value', 'np_parts', 'np_decisions', 'note')
+ACT_RECIPIENTS = {'facts':('technologist','tech'), 'techlead':('designer','design'),
+                  'estimate':('deputy','deputy'), 'agree':('deputy','deputy')}
 DECISIONS = ('Допустить','Доработать','Брак')
 CONTROL_OPERATION_NUMBER = re.compile(r'[0-9]+(?:\.[0-9]+)*')
 SCHEMA = act_people.SCHEMA + """
@@ -658,6 +660,33 @@ def change_inspection_progress(connection, user, operation, task_id, assignee):
     return {'ok':True}
 
 
+def rework_estimates(route, rows, draft=False):
+    issues, plan = route['issues'], route['plan']
+    field = 'cost' if route['direction']=='ЗРА' else 'resources'
+    result, pairs = [], set()
+    if not isinstance(rows,list) or len(rows)>len(issues)*len(plan):
+        raise WorkflowError('Проверьте строки оценки доработки')
+    for row in rows:
+        if not isinstance(row,dict):
+            raise WorkflowError('Проверьте строку оценки')
+        i,j = row.get('issue'), row.get('measure')
+        if (type(i)!=int or type(j)!=int or not 0<=i<len(issues) or
+                not 0<=j<len(plan) or (i,j) in pairs):
+            raise WorkflowError('Проверьте связь мероприятия с несоответствием')
+        pairs.add((i,j))
+        value, term = text(row,field,3000), text(row,'term',10)
+        if not draft and (not value or not term):
+            raise WorkflowError(f"НП № {i+1}, мероприятие № {j+1} · укажите поле «{act_route.FIELDS[field]}» и срок")
+        if term:
+            iso_date(row,'term')
+        if field=='cost' and value and not re.fullmatch(r'[0-9]+([.,][0-9]{1,2})?',value):
+            raise WorkflowError('Укажите стоимость в рублях')
+        result.append(dict(issue=i,measure=j,term=term,**{field:value}))
+    if not draft and (len({i for i,j in pairs})!=len(issues) or len({j for i,j in pairs})!=len(plan)):
+        raise WorkflowError('Укажите оценку для каждого несоответствия и каждого мероприятия')
+    return result
+
+
 def measure_plan(rows, people, user, stage, draft=False):
     if not isinstance(rows,list) or len(rows)>36:
         raise WorkflowError('В акте допускается до 36 мер')
@@ -747,9 +776,12 @@ def mutate(connection, user, operation, task_id, data):
                 raise WorkflowError('Этап изменился. Обновите карточку.',409)
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
-                for stage,key,role in [('facts','technologist','tech'),('techlead','designer','design')]:
-                    if route['stage']==stage and data.get(key) is not None:
+                if route['stage'] in ACT_RECIPIENTS:
+                    key,role = ACT_RECIPIENTS[route['stage']]
+                    if data.get(key) is not None:
                         fields[key] = act_people.specialist(people,data[key],route['direction'],role,WorkflowError)['id']
+                if route['stage']=='estimate' and route.get('issues') and route.get('plan'):
+                    fields['estimates'] = rework_estimates(route,data.get('estimates',[]),True)
                 if 'issues' in data:
                     if route['stage'] not in ('issued','correct'):
                         raise WorkflowError('Изменять несоответствия может инженер при оформлении',403)
@@ -787,8 +819,12 @@ def mutate(connection, user, operation, task_id, data):
         route = json.loads(saved_route[0])
         event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants, people, local_day().isoformat())
         stage = event['stage']
-        if stage in ('facts','techlead') and not event['back']:
-            key,role = ('technologist','tech') if stage=='facts' else ('designer','design')
+        if stage=='estimate' and not event['back'] and route.get('issues') and route.get('plan'):
+            event['estimates'] = rework_estimates(route,data.get('estimates'))
+            event['items'] = route['issues']
+            event['activities'] = route['plan']
+        if stage in ACT_RECIPIENTS and not event['back']:
+            key,role = ACT_RECIPIENTS[stage]
             route[key] = event[key] = act_people.specialist(
                 people,data.get(key),route['direction'],role,WorkflowError)
         if stage in ('issued','correct'):

@@ -609,7 +609,10 @@ def import_review_examples(paths):
 def create_review_users(connection, password):
     logins = []
     staff = {
-        'design': ('Орлова Марина Сергеевна','Инженер-конструктор','ОИиР / КО'),
+        'design': ('Орлова Марина Сергеевна','Инженер-конструктор','ОИиР'),
+        'design-ko': ('Лебедев Антон Игоревич','Инженер-конструктор','КО'),
+        'deputy': ('Кузнецов Сергей Юрьевич','Зам. начальника управления по производству','АУП МПГ'),
+        'designlead': ('Гончаров Александр Александрович','Главный конструктор',''),
         'engineer': ('Волков Павел Олегович','Инженер ОТК','ОТК'),
         'executor': ('Морозов Андрей Ильич','Мастер участка','Механический цех'),
     }
@@ -618,6 +621,8 @@ def create_review_users(connection, password):
             name = staff[role][0] if role in staff else 'Проверка — '+label
             workflow.create_user(connection,'review-'+role,name,role,password)
             logins.append('review-'+role)
+    workflow.create_user(connection,'review-design-ko',staff['design-ko'][0],'design',password)
+    logins.append('review-design-ko')
     for role,name,direction in [
             ('tech','Смирнов Алексей Викторович','КиГО'),
             ('tech','Крылова Елена Андреевна','ЗРА'),
@@ -635,8 +640,9 @@ def create_review_users(connection, password):
     for suffix in ('','-zra'):
         links.append(dict(id=ids['review-tech'+suffix],roles=['tech','executor'],
                           manager=ids['review-techlead'+suffix]))
-    for role,(_,position,department) in staff.items():
-        links.append(dict(id=ids['review-'+role],roles=sorted({role,'executor'}),
+    for login,(_,position,department) in staff.items():
+        role = 'design' if login=='design-ko' else login
+        links.append(dict(id=ids['review-'+login],roles=[role] if role in ('designlead','deputy') else sorted({role,'executor'}),
                           position=position,department=department,
                           manager=ids['review-designlead'] if role=='design' else None))
     act_people.save(connection,dict(rows=links),workflow.WorkflowError)
@@ -704,12 +710,12 @@ def seed_example_tasks():
     action('engineer','route',open_act,dict(target='head',version=0,issues=issues))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
-    def sample_route(task_id, direction, *, for_tech=False, for_execution=False, for_analysis=False, rows=issues):
+    def sample_route(task_id, direction, *, for_tech=False, for_execution=False, for_analysis=False, stop_at=None, rows=issues):
         tech = 'tech-zra' if direction=='ЗРА' else 'tech'
         lead = 'techlead-zra' if direction=='ЗРА' else 'techlead'
         number = action('engineer','act',task_id,dict(direction=direction))['number']
         decision = dict(decision='Брак')
-        if for_execution or for_analysis:
+        if for_execution or for_analysis or stop_at:
             decision = dict(decision='Доработать',note='В технологической карте не указана периодичность проверки износа пластины.')
             decision['plan'] = [dict(category=key,description=description,owner=roles['executor'][0],due=limit)
                 for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
@@ -717,13 +723,18 @@ def seed_example_tasks():
         for version, (role, target, values) in enumerate([
                 ('engineer','head',dict(issues=rows)), ('head','facts',{}), ('production','tech',dict(technologist=roles[tech][0],facts='При чистовом точении обнаружен износ режущей пластины.')),
                 (tech,'techlead',decision), (lead,'design',dict(designer=roles['design'][0])), ('design','designlead',decision),
-                ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
+                ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',dict(deputy=roles['deputy'][0])),
                 ('deputy','analysis',{}), ('engineer','final',dict(issue_causes=['П120']))]):
             action(role,'route',task_id,dict(target=target, version=version, **values))
-            if (for_execution or for_analysis) and target=='design':
+            if target==stop_at:
+                break
+            if (for_execution or for_analysis or stop_at) and target=='design':
                 action('design','route',task_id,dict(target='designlead',version=5,**dict(decision,plan=[],note='Припуск позволяет выполнить чистовую обработку по чертежу.')))
                 action('designlead','route',task_id,dict(target='estimate',version=6))
-                action('shop','route',task_id,dict(target='deputy',version=7,resources='Станок',term=due))
+                if stop_at=='estimate':
+                    break
+                action('shop','route',task_id,dict(target='deputy',version=7,deputy=roles['deputy'][0],
+                    estimates=[dict(issue=i,measure=j,resources='Станок',term=due) for i in range(len(rows)) for j in range(2)]))
                 action('deputy','route',task_id,dict(target='analysis',version=8))
                 if for_execution:
                     action('engineer','route',task_id,dict(target='work',version=9,issue_causes=['П120']))
@@ -791,6 +802,11 @@ def seed_example_tasks():
         action('engineer','act',example,dict(direction=direction))
         action('engineer','route',example,dict(version=0,target='head',issues=issues))
         action('head','route',example,dict(version=1,target='facts',note='Согласовано'))
+    for step,code,title in [('techlead','УЧ-17','Выбор конструктора'),('estimate','УЧ-18','Оценка доработки по НП')]:
+        example = task('Пример · '+title,code)
+        card(example,1)
+        rows = issues if step=='techlead' else issues+[dict(serial='1',description='Превышение диаметра',defect='Д2Л')]
+        sample_route(example,'КиГО',stop_at=step,rows=rows)
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()

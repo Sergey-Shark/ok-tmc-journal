@@ -7,7 +7,7 @@ import act_people
 ROLES = {
     'production': 'Мастер участка / начальник смены / руководитель ИЛ',
     'tech': 'ОГТ / ГТРиПП', 'techlead': 'Главный технолог',
-    'design': 'ОИиР / КО', 'designlead': 'Начальник ОИиР / КО',
+    'design': 'Конструктор', 'designlead': 'Главный конструктор',
     'project': 'Менеджер проекта ЗРА', 'shop': 'Начальник цеха / заместитель КиГО',
     'deputy': 'Зам. начальника управления по производству',
 }
@@ -25,7 +25,7 @@ STAGES = {
     'tech': ('Определение мер', ('tech',), 1),
     'techlead': ('Согласование главным технологом', ('techlead',), 1),
     'design': ('Определение мер', ('design',), 1),
-    'designlead': ('Согласование начальником ОИиР / КО', ('designlead',), 1),
+    'designlead': ('Согласование главным конструктором', ('designlead',), 1),
     'estimate': ('Оценка доработки', (), 2),
     'agree': ('Согласование без доработки', (), 2),
     'deputy': ('Согласование ЗНУ по производству', ('deputy',), 2),
@@ -86,7 +86,7 @@ def actions(route):
             reject('tech', 'Уточнить решение ОГТ')
         reject('correct', 'Вернуть в ОТК')
     elif stage == 'techlead':
-        add('design', 'Согласовать и передать в ОИиР / КО')
+        add('design', 'Согласовать и передать конструктору')
         reject('tech')
     elif stage == 'designlead':
         add(branch, 'Передать на оценку доработки' if branch == 'estimate' else 'Согласовать без доработки')
@@ -95,7 +95,7 @@ def actions(route):
         else:
             reject('design')
     elif stage == 'estimate':
-        add('deputy', 'Доработка целесообразна', estimate+' term')
+        add('deputy', 'Доработка целесообразна', '' if route.get('issues') and route.get('plan') else estimate+' term')
         reject('designlead', 'Доработка нецелесообразна')
     elif stage == 'agree':
         add('deputy', 'Согласовать без доработки')
@@ -103,7 +103,7 @@ def actions(route):
     elif stage == 'deputy':
         add('analysis', 'Согласовать решение')
         reject(branch, 'На повторную оценку' if branch == 'estimate' else 'На повторное согласование')
-        reject('designlead', 'Вернуть в ОИиР / КО')
+        reject('designlead', 'Вернуть главному конструктору')
         reject('techlead', 'Вернуть главному технологу')
         reject('correct', 'Вернуть в ОТК')
     elif stage == 'work':
@@ -152,6 +152,9 @@ def view(route, user, roles, decisions, grants, people, today):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
     owner_names = [roles[r] for r in owners]
     allowed = bool(grants.intersection(owners))
+    if stage=='deputy' and route.get('deputy'):
+        owner_names = [route['deputy']['name']]
+        allowed = allowed and route['deputy']['id']==user[0]
     supervisor = None
     for role,field,steps,approvals in [
             ('tech','technologist',('tech','tech_again'),('techlead','lead_again')),
