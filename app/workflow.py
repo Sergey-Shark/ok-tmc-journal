@@ -311,7 +311,8 @@ def list_tasks(connection, user):
                                    history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
     return dict(tasks=items, requests=list_requests(connection,user,items),
-                executors=[dict(id=i,name=v['name']) for i,v in people.items() if i>0 and 'executor' in v['roles']],
+                executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
+                           for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 

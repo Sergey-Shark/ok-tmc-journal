@@ -608,9 +608,15 @@ def import_review_examples(paths):
 
 def create_review_users(connection, password):
     logins = []
+    staff = {
+        'design': ('Орлова Марина Сергеевна','Инженер-конструктор','ОИиР / КО'),
+        'engineer': ('Волков Павел Олегович','Инженер ОТК','ОТК'),
+        'executor': ('Морозов Андрей Ильич','Мастер участка','Механический цех'),
+    }
     for role,label in workflow.ROLES.items():
         if role not in ('tech','techlead'):
-            workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
+            name = staff[role][0] if role in staff else 'Проверка — '+label
+            workflow.create_user(connection,'review-'+role,name,role,password)
             logins.append('review-'+role)
     for role,name,direction in [
             ('tech','Смирнов Алексей Викторович','КиГО'),
@@ -626,9 +632,13 @@ def create_review_users(connection, password):
         logins.append(login)
     ids = {login:i for i,login in connection.execute("SELECT id,login FROM employees")}
     links = []
-    for role,suffix in [('tech',''),('tech','-zra'),('design','')]:
-        links.append(dict(id=ids['review-'+role+suffix],roles=[role],
-                          manager=ids['review-'+role+'lead'+suffix]))
+    for suffix in ('','-zra'):
+        links.append(dict(id=ids['review-tech'+suffix],roles=['tech','executor'],
+                          manager=ids['review-techlead'+suffix]))
+    for role,(_,position,department) in staff.items():
+        links.append(dict(id=ids['review-'+role],roles=sorted({role,'executor'}),
+                          position=position,department=department,
+                          manager=ids['review-designlead'] if role=='design' else None))
     act_people.save(connection,dict(rows=links),workflow.WorkflowError)
     return logins
 

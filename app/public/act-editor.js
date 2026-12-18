@@ -393,8 +393,17 @@ document.addEventListener('change',async e=>{
 const planKinds={correction:'Коррекция — устранение несоответствия',corrective:'Корректирующие действия — устранение причины'};
 
 function executorOptions(id,exclude) {
-  return '<option value="">Выберите исполнителя</option>'+controlData.executors.filter(p=>p.id!==exclude)
-    .map(p=>'<option value="'+p.id+'" '+(id===p.id?'selected':'')+'>'+escape(p.name)+'</option>').join('');
+  const groups=new Map();
+  for (const p of controlData.executors) {
+    if (p.id===exclude) continue;
+    const department=p.department || 'Подразделение не указано';
+    if (!groups.has(department)) groups.set(department,[]);
+    groups.get(department).push('<option value="'+p.id+'" title="'+escape(p.position)+'" '+
+      (id===p.id?'selected':'')+'>'+escape(p.name)+'</option>');
+  }
+  return '<option value="">'+(groups.size?'Выберите исполнителя':'Нет доступных исполнителей')+'</option>'+
+    [...groups].sort(([a],[b])=>a.localeCompare(b,'ru')).map(([name,options])=>
+      '<optgroup label="'+escape(name)+'">'+options.join('')+'</optgroup>').join('');
 }
 
 function planRow(row,edit) {

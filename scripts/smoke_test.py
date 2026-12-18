@@ -392,6 +392,16 @@ class JournalSmokeTest(unittest.TestCase):
             step('engineer','tech',reason='Проверить срок')
             self.assertEqual(get(task)['act']['route']['stage'],'tech')
             task = 10
+            with server.database() as db:
+                choices = workflow.list_tasks(db,actors['tech'])['executors']
+                self.assertEqual({p['department'] for p in choices},{'ОТК','ОИиР / КО','Механический цех','ОГТ / ГТРиПП'})
+                owners = [actors[k][0] for k in ('executor','tech','design','engineer','tech-zra')]
+                self.assertEqual({p['id'] for p in choices},set(owners))
+                plan = [dict(category=kind,owner=owner,description='Проверить',due='2027-01-15')
+                        for kind in ('correction','corrective') for owner in owners]
+                workflow.mutate(db,actors['tech'],'draft',task,dict(version=3,plan=plan))
+            saved = get(task,'tech')['act']['route']['draft']['plan']
+            self.assertEqual([m['owner'] for m in saved],owners*2)
             start = get(task,'tech')['act']['route']
             self.assertEqual(start['stage'],'tech')
             self.assertFalse(start['decision'])
