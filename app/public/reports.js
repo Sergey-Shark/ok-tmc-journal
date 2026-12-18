@@ -465,7 +465,7 @@ function participantReport() {
   const {rows,roles,tips}=data.participants;
   const admin=data.user.role==='admin';
   const stages=actPhases.map(([name])=>name);
-  const columns=['ФИО','Должность','Подразделение','Роли · наведите для подсказки','E-mail для уведомлений'];
+  const columns=['ФИО','Должность','Подразделение','Роли · наведите для подсказки','Направление и руководитель','E-mail для уведомлений'];
   const header='<div class="ap-line">'+columns.map(x=>'<b>'+x+'</b>').join('')+'</div>';
   const people=rows.map(p=>{
     const field=(key,label)=>'<input aria-label="'+label+'" name="'+key+'" type="'+(key==='email'?'email':'text')+
@@ -474,9 +474,15 @@ function participantReport() {
       (p.roles.includes(key)?'checked':'')+'>'+escape(title)+'</label>').join('');
     const direction='<label class="ap-direction">Направление <select disabled name="techDirection">'+
       ['','КиГО','ЗРА'].map(d=>'<option value="'+d+'" '+(d===p.techDirection?'selected':'')+'>'+(d||'Оба направления')+'</option>').join('')+'</select></label>';
+    const personSelect=(key,label)=>'<select disabled aria-label="'+label+'" name="'+key+'"><option value="">'+label+'</option>'+
+      rows.filter(x=>x.id>0 && x.id!==p.id).map(x=>'<option value="'+x.id+'" '+(p[key]===x.id?'selected':'')+'>'+escape(x.name)+'</option>').join('')+'</select>';
+    const links='<div class="ap-links">'+direction+personSelect('manager','Руководитель не назначен')+
+      '<details><summary>'+(p.substitute?'Замещение · '+day(p.replaceFrom)+' – '+day(p.replaceTo):'Замещение')+'</summary>'+
+      personSelect('substitute','Без замещения')+
+      '<div>'+['replaceFrom','replaceTo'].map((k,i)=>'<label>'+(i?'По':'С')+'<input disabled type="date" name="'+k+'" value="'+escape(p[k]||'')+'"></label>').join('')+'</div></details></div>';
     return '<div class="ap-line" data-person="'+p.id+'"><div><b>'+escape(p.name)+'</b><small>'+
       (p.account==='admin'?'Администратор · все этапы':p.account?'Учётная запись ОК':'Нет учётной записи ОК')+'</small></div>'+
-      field('position','Должность')+field('department','Подразделение')+'<div class="ap-checks">'+checks+direction+'</div>'+field('email','E-mail')+'</div>';
+      field('position','Должность')+field('department','Подразделение')+'<div class="ap-checks">'+checks+'</div>'+links+field('email','E-mail')+'</div>';
   }).join('');
   return '<section id="act-people" class="ae"><div class="ae-bar"><button class="button secondary" data-report-mode="0">← Все справочники</button>'+
     '<h3>Участники актов и роли</h3><span>БП v.11 · '+rows.length+' сотрудников</span></div>'+
@@ -497,6 +503,29 @@ document.addEventListener('input',e=>{
   });
 });
 
+function filterManagers(root) {
+  const profiles=new Map([...root.querySelectorAll('[data-person]')].map(row=>[row.dataset.person,{
+    roles:[...row.querySelectorAll('input:checked')].map(el=>el.value),
+    direction:row.querySelector('[name=techDirection]').value
+  }]));
+  root.querySelectorAll('[data-person]').forEach(row=>{
+    const person=profiles.get(row.dataset.person);
+    for (const key of ['manager','substitute']) {
+      const required=key==='manager'?['tech','design'].filter(r=>person.roles.includes(r)).map(r=>r+'lead'):
+        ['techlead','designlead'].filter(r=>person.roles.includes(r));
+      for (const option of row.querySelectorAll('[name='+key+'] option[value]:not([value=""])')) {
+        const candidate=profiles.get(option.value);
+        option.hidden=required.some(r=>!candidate.roles.includes(r)) ||
+          !!(required.length && candidate.direction && person.direction!==candidate.direction);
+      }
+    }
+  });
+}
+
+document.addEventListener('change',e=>{
+  if (e.target.matches('#act-people [name=roles],#act-people [name=techDirection]')) filterManagers(e.target.closest('#act-people'));
+});
+
 document.addEventListener('click',async e=>{
   const button=e.target.closest('[data-people]');
   if (!button) return;
@@ -504,6 +533,7 @@ document.addEventListener('click',async e=>{
   if (button.dataset.people==='cancel') return render();
   if (button.dataset.people==='edit') {
     root.querySelectorAll('[data-person] input, [data-person] select').forEach(x=>x.disabled=false);
+    filterManagers(root);
     button.dataset.people='save';
     button.textContent='Сохранить';
     button.insertAdjacentHTML('beforebegin','<button class="button secondary" data-people="cancel">Отмена</button>');
@@ -512,6 +542,11 @@ document.addEventListener('click',async e=>{
   }
   const rows=[...root.querySelectorAll('[data-person]')].map(row=>({
     id:Number(row.dataset.person),
+    manager:Number(row.querySelector('[name=manager]').value)||null,
+    substitute:row.querySelector('input[value=techlead]:checked,input[value=designlead]:checked')?
+      Number(row.querySelector('[name=substitute]').value)||null:null,
+    replaceFrom:row.querySelector('[name=replaceFrom]').value,
+    replaceTo:row.querySelector('[name=replaceTo]').value,
     techDirection:row.querySelector('[name=techDirection]').value,
     roles:[...row.querySelectorAll('input:checked')].map(x=>x.value),
     position:row.querySelector('[name=position]').value,
@@ -519,7 +554,7 @@ document.addEventListener('click',async e=>{
     email:row.querySelector('[name=email]').value
   })).filter((p,i)=>{
     const old=data.participants.rows[i];
-    return (p.roles.some(k=>k==='tech' || k==='techlead') && p.techDirection!==(old.techDirection||'')) ||
+    return ['techDirection','manager','substitute','replaceFrom','replaceTo'].some(k=>(old[k]||'')!==(p[k]||'')) ||
       ['position','department','email'].some(k=>p[k]!==old[k]) || p.roles.length!==old.roles.length ||
       p.roles.some(key=>!old.roles.includes(key));
   });

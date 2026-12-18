@@ -624,6 +624,12 @@ def create_review_users(connection, password):
         act_people.save(connection,dict(rows=[dict(id=person,roles=[role],position=position,
                         department='ОГТ / ГТРиПП',techDirection=direction)]),workflow.WorkflowError)
         logins.append(login)
+    ids = {login:i for i,login in connection.execute("SELECT id,login FROM employees")}
+    links = []
+    for role,suffix in [('tech',''),('tech','-zra'),('design','')]:
+        links.append(dict(id=ids['review-'+role+suffix],roles=[role],
+                          manager=ids['review-'+role+'lead'+suffix]))
+    act_people.save(connection,dict(rows=links),workflow.WorkflowError)
     return logins
 
 
@@ -700,7 +706,7 @@ def seed_example_tasks():
                                               ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
                 ('engineer','head',dict(issues=rows)), ('head','facts',{}), ('production','tech',dict(technologist=roles[tech][0],facts='При чистовом точении обнаружен износ режущей пластины.')),
-                (tech,'techlead',decision), (lead,'design',{}), ('design','designlead',decision),
+                (tech,'techlead',decision), (lead,'design',dict(designer=roles['design'][0])), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
                 ('deputy','analysis',{}), ('engineer','final',dict(issue_causes=['П120']))]):
             action(role,'route',task_id,dict(target=target, version=version, **values))

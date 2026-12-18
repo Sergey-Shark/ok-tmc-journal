@@ -1,4 +1,5 @@
 """Role assignments restricted to nonconformity acts."""
+from datetime import date
 import json
 import re
 
@@ -63,7 +64,7 @@ def save(db, data, error):
             raise error('Неизвестная роль участника')
         profile = dict(roles=sorted(set(roles)))
         for key in ('position','department','email'):
-            val = row.get(key,'')
+            val = row.get(key,people[row['id']].get(key,''))
             if not isinstance(val,str) or len(val)>300:
                 raise error('Проверьте должность, подразделение и почту')
             profile[key] = val.strip()
@@ -76,11 +77,47 @@ def save(db, data, error):
         direction = row.get('techDirection',person.get('techDirection',''))
         if direction not in ('','ЗРА','КиГО'):
             raise error('Проверьте направление технолога')
-        if 'tech' in roles or 'techlead' in roles:
-            profile['techDirection'] = direction
+        profile['techDirection'] = direction
+        for key in ('manager','substitute'):
+            value = row.get(key,person.get(key))
+            if value is not None:
+                if type(value)!=int or value<=0 or value not in people or value==row['id']:
+                    raise error('Выберите другого сотрудника с учётной записью для '+person['name'])
+                profile[key] = value
+        if 'substitute' in profile and not set(roles).intersection(('techlead','designlead')):
+            raise error('Замещение доступно для руководителей технологов и конструкторов')
+        if 'substitute' in profile:
+            try:
+                for key in ('replaceFrom','replaceTo'):
+                    profile[key] = date.fromisoformat(row.get(key,person.get(key))).isoformat()
+            except (TypeError,ValueError):
+                raise error('Укажите обе даты замещения для '+person['name'])
+            if profile['replaceFrom']>profile['replaceTo']:
+                raise error('Дата окончания замещения раньше начала')
         if row['id']<0:
             profile['staff_name'] = person['name']
         db.execute('INSERT OR REPLACE INTO act_people VALUES (?,?)',(row['id'],json.dumps(profile,ensure_ascii=False)))
+
+    # Validate the resulting directory, including roles changed in the same request.
+    people = directory(db)
+    for person in people.values():
+        seen = set()
+        current = person
+        while current.get('manager'):
+            if current['id'] in seen:
+                raise error('Циклическое подчинение у сотрудника '+person['name'])
+            seen.add(current['id'])
+            current = people[current['manager']]
+        for field in ('manager','substitute'):
+            if not person.get(field):
+                continue
+            target = people[person[field]]
+            required = {role+'lead' for role in ('tech','design') if role in person['roles']} if field=='manager' else (
+                set(person['roles']) & {'techlead','designlead'})
+            if not required.issubset(target['roles']):
+                raise error('У сотрудника '+target['name']+' нет роли для согласования решений '+person['name'])
+            if required and target.get('techDirection') and target['techDirection']!=person.get('techDirection'):
+                raise error('Проверьте направления сотрудников '+person['name']+' и '+target['name'])
 
 
 def assigned(people, user):
@@ -108,8 +145,25 @@ def link_profile(db, employee, name):
         db.execute('UPDATE act_people SET person=? WHERE person=?',(employee,person))
 
 
-def technologist(people, person_id, direction, error):
+def specialist(people, person_id, direction, role, error):
     person = people.get(person_id) if type(person_id) is int and person_id>0 else None
-    if not person or 'tech' not in person['roles'] or person.get('techDirection') not in (None,'',direction):
-        raise error('Выберите технолога из справочника участников актов для направления '+direction)
+    if not person or role not in person['roles'] or person.get('techDirection') not in (None,'',direction):
+        title = 'технолога' if role=='tech' else 'конструктора'
+        raise error('Выберите '+title+' из справочника участников актов для направления '+direction)
     return dict(id=person_id,name=person['name'])
+
+
+def supervisor(people, employee, role, direction, today):
+    person = people.get(employee, {})
+    manager = people.get(person.get('manager'))
+    def eligible(p):
+        return (p and p['id']!=employee and role+'lead' in p['roles']
+                and p.get('techDirection') in (None,'',direction))
+    if not eligible(manager):
+        return None
+    acting = manager
+    if manager.get('substitute') and manager['replaceFrom']<=today<=manager['replaceTo']:
+        acting = people.get(manager['substitute'])
+        if not eligible(acting):
+            return None
+    return dict(id=acting['id'],name=acting['name'],manager=manager['name'],substituting=acting!=manager)

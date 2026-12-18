@@ -403,7 +403,7 @@ class JournalSmokeTest(unittest.TestCase):
             def row(kind,description):
                 return dict(category=kind,description=description,due='2027-01-15',owner=actors['executor'][0])
             step('tech','techlead',decision='Доработать',plan=[row('correction','Доработать деталь')])
-            step('techlead','design')
+            step('techlead','design',designer=actors['design'][0])
             self.assertEqual(get(task,'design')['act']['route']['plan'][0]['author'],actors['tech'][1])
             step('design','designlead',decision='Доработать',plan=[row('corrective','Уточнить КД')])
             rows = get(task)['act']['route']['plan']
@@ -465,12 +465,12 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertFalse(get(task)['act']['measures'])
                 lead,other_lead = ('techlead-zra','techlead') if direction=='ЗРА' else ('techlead','techlead-zra')
                 expected = 'Буфетов Дмитрий Леонидович' if direction=='ЗРА' else 'Кучинский Игорь Александрович'
-                self.assertEqual(route['techLeads'],[expected])
+                self.assertEqual(route['supervisor']['name'],expected)
                 self.assertEqual(get(task,lead)['act']['route']['owners'],[expected])
                 self.assertFalse(get(task,other_lead)['act']['route']['options'])
                 with self.assertRaises(workflow.WorkflowError):
                     step(other_lead,'design')
-                step(lead,'design')
+                step(lead,'design',designer=actors['design'][0])
                 route = get(task,'design')['act']['route']
                 self.assertEqual(route['label'],'Определение мер')
                 self.assertEqual(route['plan'][0]['description'],'Замена')
@@ -518,6 +518,59 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     row = db.execute('SELECT data FROM records WHERE id=?',(result['entry'],)).fetchone()
                     self.assertEqual(json.loads(row[0])[47], 'Допустить' if task==4 else 'Доработать')
+
+    def test_personal_approval(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'personal.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                for login,role in [('alternate','techlead'),('second','tech'),('otherdesign','designlead')]:
+                    workflow.create_user(db,login,login,role,'Test-only-password')
+                users = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                         db.execute('SELECT login,id,name,role FROM employees')}
+            server.seed_example_tasks()
+
+            def change(key, **updates):
+                i,_,role = users[key]
+                with server.database() as db:
+                    server.act_people.save(db,dict(rows=[dict(id=i,roles=[role],**updates)]),workflow.WorkflowError)
+
+            def route(key):
+                with server.database() as db:
+                    return next(t['act']['route'] for t in workflow.list_tasks(db,users[key])['tasks'] if t['id']==10)
+
+            def send(key,target,**values):
+                with server.database() as db:
+                    workflow.mutate(db,users[key],'route',10,dict(version=len(route(key)['events']),target=target,**values))
+
+            with self.assertRaises(workflow.WorkflowError):
+                change('tech',manager=users['techlead-zra'][0])
+            change('tech',manager=None)
+            with self.assertRaises(workflow.WorkflowError):
+                send('tech','techlead',decision='Брак')
+            change('tech',manager=users['techlead'][0])
+            send('tech','techlead',decision='Брак')
+            self.assertFalse(route('alternate')['options'])
+            today = workflow.local_day().isoformat()
+            alternate = users['alternate'][0]
+            change('techlead',substitute=alternate,replaceFrom=today,replaceTo=today)
+            self.assertTrue(route('alternate')['supervisor']['substituting'])
+            with self.assertRaises(workflow.WorkflowError):
+                send('techlead','tech',reason='Вернуть')
+            send('alternate','tech',reason='Уточнить')
+            self.assertFalse(route('second')['options'])
+            self.assertTrue(route('tech')['options'])
+            change('techlead',substitute=alternate,replaceFrom='2000-01-01',replaceTo='2000-01-02')
+            self.assertFalse(route('tech')['supervisor']['substituting'])
+            change('tech',manager=alternate)
+            send('tech','techlead',decision='Брак')
+            self.assertFalse(route('techlead')['options'])
+            send('alternate','design',designer=users['design'][0])
+            send('design','designlead',decision='Брак')
+            self.assertFalse(route('otherdesign')['options'])
+            send('designlead','design',reason='Исправить')
+            self.assertEqual(route('design')['owners'],[users['design'][1]])
 
     def test_act_roles_and_delegation(self):
         with tempfile.TemporaryDirectory() as temp:

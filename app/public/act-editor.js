@@ -128,14 +128,21 @@ document.addEventListener('change',e=>{
   group.querySelector('.pill').textContent=causeProgress(picks.filter(x=>x.value).length,picks.length);
 });
 
-function technologistPicker(r) {
-  const people=(data.participants?.rows||[]).filter(p=>p.id>0 && p.roles.includes('tech') &&
+function specialistPicker(r) {
+  const tech=r.stage==='facts', key=tech?'technologist':'designer';
+  const title=tech?'технолога':'конструктора';
+  const people=(data.participants?.rows||[]).filter(p=>p.id>0 && p.roles.includes(tech?'tech':'design') &&
     (!p.techDirection || p.techDirection===r.direction));
-  return '<label class="ae-tech">ФИО технолога · '+escape(r.direction)+' *'+
-    '<select name="technologist" required><option value="">Выберите технолога</option>'+
-    people.map(p=>'<option value="'+p.id+'" '+(p.id===r.draft?.technologist?'selected':'')+'>'+
-      escape(p.name)+'</option>').join('')+'</select></label>'+
-    (people.length?'':'<p class="ae-note">Нет доступных технологов. В справочнике «Участники актов и роли» проверьте учётную запись, роль ОГТ / ГТРиПП и направление.</p>');
+  const selected=r.draft?.[key] ?? r[key]?.id;
+  return '<label class="ae-tech">ФИО '+title+' · '+escape(r.direction)+' *'+
+    '<select name="'+key+'" required><option value="">Выберите '+title+'</option>'+
+    people.map(p=>'<option value="'+p.id+'" '+(p.id===selected?'selected':'')+'>'+
+      escape(p.name)+(p.manager?'':' · руководитель не назначен')+'</option>').join('')+'</select></label>'+
+    (people.length?'':'<p class="ae-note">Проверьте учётную запись, роль и направление в справочнике «Участники актов и роли».</p>');
+}
+
+function supervisorName(person) {
+  return escape(person.name)+(person.substituting?' · замещает '+escape(person.manager):'');
 }
 
 function actInputs(task) {
@@ -154,9 +161,9 @@ function actInputs(task) {
     (r.stage==='analysis' && primary.length?classification(r):'')+
     (planning?measureTables(r,true):'')+
     textField((r.stage==='analysis'?'Комментарий инженера ОТК':'Комментарий к шагу')+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
-    (r.stage==='facts'?technologistPicker(r):'')+
-    (['tech','tech_again'].includes(r.stage)?'<div class="ae-note">Главный технолог · '+escape(r.direction)+' · <b>'+
-      escape(r.techLeads.join(', ') || 'Не назначен в справочнике участников актов')+'</b></div>':'')+
+    (['facts','techlead'].includes(r.stage)?specialistPicker(r):'')+
+    (['tech','tech_again','design','design_again'].includes(r.stage)?'<div class="ae-note">Согласует · <b>'+
+      (r.supervisor?supervisorName(r.supervisor):'Проверьте руководителя и замещение в справочнике «Участники актов и роли»')+'</b></div>':'')+
     '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
   return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
     textField('Основание изменения','correction',{type:'textarea',limit:3000})+button(amend)+'</form></details>':'');
@@ -164,6 +171,8 @@ function actInputs(task) {
 
 function actEvent(r,e,history=false) {
   return '<article><small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small><b>'+escape(e.title)+' → '+escape(e.action)+'</b>'+
+    (e.designer?'<div>Конструктор · '+escape(e.designer.name)+'</div>':'')+
+    (e.supervisor?'<div>Согласующий · '+supervisorName(e.supervisor)+'</div>':'')+
     (e.technologist?'<div>Технолог · '+escape(e.technologist.name)+'</div>':'')+
     Object.entries(e.values).map(([k,v])=>'<div>'+escape(r.fields[k])+' · '+escape(v)+'</div>').join('')+
     (history && e.issues?issueSummary(e.issues):'')+
@@ -292,12 +301,13 @@ document.addEventListener('click',async e=>{
   if (!next && !btn.hasAttribute('data-save-act')) return;
   const form=btn.closest('form') || root.querySelector('.ae-step');
   const fields=Object.fromEntries(new FormData(form));
-  if (form.elements.technologist) {
-    if (next && !fields.technologist) {
-      form.elements.technologist.focus();
-      return notify('Выберите технолога перед передачей акта',true);
+  const specialist=form.querySelector('.ae-tech select');
+  if (specialist) {
+    if (['tech','design'].includes(next) && !specialist.value && !task.act.route.options.find(o=>o.target===next).back) {
+      specialist.focus();
+      return notify(specialist.options[0].textContent,true);
     }
-    fields.technologist=Number(fields.technologist)||null;
+    fields[specialist.name]=Number(specialist.value)||null;
   }
   if (form.querySelector('.ae-issues')) {
     fields.issues=[...form.querySelectorAll('.ae-issue')].map(row=>

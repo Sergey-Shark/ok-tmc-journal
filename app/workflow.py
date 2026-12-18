@@ -276,7 +276,7 @@ def list_tasks(connection, user):
     '''):
         measures.setdefault(task, []).append(dict(**meta.get(id_,{}),id=id_, owner=owner, name=name, kind=kind, cause=cause,
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
-    routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS, grants, people)
+    routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS, grants, people, local_day().isoformat())
               for key, raw in connection.execute('SELECT task,data FROM act_routes')}
     for key, raw in connection.execute('SELECT task,data FROM act_drafts WHERE author=?', (user[0],)):
         routes[key]['draft'] = json.loads(raw)
@@ -733,7 +733,7 @@ def mutate(connection, user, operation, task_id, data):
     if saved_route and operation not in ('measure', 'measure-result','delegate'):
         if operation in ('draft','material'):
             route = json.loads(saved_route[0])
-            state = act_route.view(route, user, ROLES, DECISIONS, grants, people)
+            state = act_route.view(route, user, ROLES, DECISIONS, grants, people, local_day().isoformat())
             attachment = data.get('measure') if operation=='material' else None
             if attachment is not None:
                 owner = connection.execute('SELECT assignee FROM control_measures WHERE task=? AND id=? AND completed IS NULL',
@@ -746,9 +746,9 @@ def mutate(connection, user, operation, task_id, data):
                 raise WorkflowError('Этап изменился. Обновите карточку.',409)
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
-                if route['stage']=='facts' and data.get('technologist') is not None:
-                    fields['technologist'] = act_people.technologist(
-                        people,data['technologist'],route['direction'],WorkflowError)['id']
+                for stage,key,role in [('facts','technologist','tech'),('techlead','designer','design')]:
+                    if route['stage']==stage and data.get(key) is not None:
+                        fields[key] = act_people.specialist(people,data[key],route['direction'],role,WorkflowError)['id']
                 if 'issues' in data:
                     if route['stage'] not in ('issued','correct'):
                         raise WorkflowError('Изменять несоответствия может инженер при оформлении',403)
@@ -780,11 +780,12 @@ def mutate(connection, user, operation, task_id, data):
         if operation != 'route':
             raise WorkflowError('Используйте текущий этап согласования акта', 403)
         route = json.loads(saved_route[0])
-        event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants, people)
+        event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants, people, local_day().isoformat())
         stage = event['stage']
-        if stage=='facts':
-            route['technologist'] = event['technologist'] = act_people.technologist(
-                people,data.get('technologist'),route['direction'],WorkflowError)
+        if stage in ('facts','techlead') and not event['back']:
+            key,role = ('technologist','tech') if stage=='facts' else ('designer','design')
+            route[key] = event[key] = act_people.specialist(
+                people,data.get(key),route['direction'],role,WorkflowError)
         if stage in ('issued','correct'):
             issues = act_issues(connection,data.get('issues'),card['np'])
             route['issues'] = event['issues'] = issues

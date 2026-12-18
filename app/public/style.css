@@ -926,7 +926,7 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 .ap-tools h4 {margin:0}
 #act-people .ap-tools input {width:min(360px,100%)}
 .ap-scroll {overflow:auto;max-height:68vh}
-.ap-line {display:grid;grid-template-columns:16fr 13fr 11fr 45fr 15fr;align-items:center;gap:10px;padding:12px;background:#1a2030;min-width:1050px;margin-bottom:6px;border-radius:10px}
+.ap-line {display:grid;grid-template-columns:15fr 12fr 10fr 30fr 21fr 12fr;align-items:center;gap:10px;padding:12px;background:#1a2030;min-width:1230px;margin-bottom:6px;border-radius:10px}
 .ap-line[hidden] {display:none}
 .ap-line:first-child {position:sticky;top:0;background:#141926;z-index:1}
 #act-people .ap-line input:not([type=checkbox]) {font-size:12px;padding:7px;background:#141925;opacity:1}
@@ -994,6 +994,12 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 @media(max-width:720px){.ae.analysis .issue .pick,.ae.analysis .line {grid-template-columns:1fr}}
 
 .ae .ae-tech select {display:block;margin-top:6px;width:min(100%,520px);border:1px solid var(--gold);background:#111521;color:white;padding:9px;border-radius:7px}
-#act-people .ap-checks:not(:has(input[value=tech]:checked,input[value=techlead]:checked)) .ap-direction {display:none}
-#act-people .ap-checks .ap-direction {color:var(--gold);background:#171c29}
-#act-people .ap-direction select {padding:4px 8px;font-size:12px;color:white;background:#202639;border:1px solid var(--line);border-radius:8px;opacity:1}
+#act-people .ap-links {display:grid;gap:6px;min-width:0}
+#act-people .ap-links select {width:100%;min-width:0;padding:6px;font-size:12px;color:white;background:#202639;border:1px solid var(--line);border-radius:8px;opacity:1}
+#act-people .ap-links details {padding:6px;margin:0;font-size:12px}
+#act-people .ap-links summary:after {content:""}
+#act-people .ap-links details>div {display:grid;grid-template-columns:1fr 1fr;gap:4px}
+#act-people .ap-links label {min-width:0;color:var(--gold);font-size:11px}
+#act-people .ap-links details select {margin:6px 0}
+#act-people .ap-line .ap-links input[type=date] {min-width:0;padding:4px}
+#act-people .ap-line:not(:has(input[value=techlead]:checked,input[value=designlead]:checked)) .ap-links details {display:none}

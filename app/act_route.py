@@ -2,6 +2,8 @@
 from datetime import date, datetime, timezone
 import re
 
+import act_people
+
 ROLES = {
     'production': 'Мастер участка / начальник смены / руководитель ИЛ',
     'tech': 'ОГТ / ГТРиПП', 'techlead': 'Главный технолог',
@@ -143,23 +145,30 @@ def actions(route):
     return options
 
 
-def view(route, user, roles, decisions, grants, people):
+def view(route, user, roles, decisions, grants, people, today):
     stage = route['stage']
     label, owners, index = STAGES[stage]
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
-    recipient = route.get('technologist') if stage in ('tech','tech_again') else None
-    owner_names = [recipient['name']] if recipient else [roles[r] for r in owners]
-    allowed = bool(grants.intersection(owners)) and (not recipient or recipient['id']==user[0])
-    leads = []
-    if stage in ('tech','tech_again','techlead','lead_again'):
-        candidates = [p for i,p in people.items() if i>0 and 'techlead' in p['roles']]
-        leads = [p for p in candidates if p.get('techDirection')==route['direction']]
-        if not leads:
-            leads = [p for p in candidates if not p.get('techDirection')]
-        if stage in ('techlead','lead_again'):
-            owner_names = [p['name'] for p in leads] or ['Главный технолог не назначен']
-            allowed = any(p['id']==user[0] for p in leads)
+    owner_names = [roles[r] for r in owners]
+    allowed = bool(grants.intersection(owners))
+    supervisor = None
+    for role,field,steps,approvals in [
+            ('tech','technologist',('tech','tech_again'),('techlead','lead_again')),
+            ('design','designer',('design','design_again'),('designlead',))]:
+        if stage not in steps+approvals:
+            continue
+        employee = route.get(field,{}).get('id')
+        if employee:
+            owner_names = [route[field]['name']]
+            allowed = allowed and user[0]==employee
+        elif stage in steps and allowed:
+            employee = user[0]
+        supervisor = act_people.supervisor(people,employee,role,route['direction'],today)
+        if stage in approvals:
+            owner_names = [supervisor['name']] if supervisor else ['Руководитель не назначен']
+            allowed = bool(supervisor and supervisor['id']==user[0])
+        break
     allowed = allowed or user[2]=='admin'
     notices = []
     for event in route['events']:
@@ -172,17 +181,21 @@ def view(route, user, roles, decisions, grants, people):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
     return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names,
-                techLeads=[p['name'] for p in leads],
+                supervisor=supervisor,
                 fields=FIELDS, decisions=decisions, options=options, notices=notices)
 
 
-def advance(route, user, roles, decisions, data, error, grants, people):
-    state = view(route, user, roles, decisions, grants, people)
+def advance(route, user, roles, decisions, data, error, grants, people, today):
+    state = view(route, user, roles, decisions, grants, people, today)
     if data.get('version') != len(route['events']):
         raise error('Этап уже изменился. Обновите карточку акта.', 409)
     option = next((o for o in state['options'] if o['target'] == data.get('target')), None)
     if not option:
         raise error('Действие недоступно на этом этапе', 403)
+    stage = route['stage']
+    specialist_step = stage in ('tech','tech_again','design','design_again')
+    if specialist_step and not option['back'] and not state['supervisor']:
+        raise error('Не назначен руководитель или недоступен заместитель. Проверьте справочник «Участники актов и роли».')
     values = {}
     for key in option['fields'] + ['note']:
         val = data.get(key, '')
@@ -204,6 +217,11 @@ def advance(route, user, roles, decisions, data, error, grants, people):
     route['events'].append(dict(stage=route['stage'], title=state['label'], action=option['label'],
                                 actor=user[1], role=roles[user[2]], at=datetime.now(timezone.utc).isoformat(),
                                 values=values, back=option['back']))
+    if state['supervisor']:
+        route['events'][-1]['supervisor'] = state['supervisor']
+    if specialist_step and not option['back']:
+        field = 'technologist' if stage.startswith('tech') else 'designer'
+        route.setdefault(field,dict(id=user[0],name=user[1]))
     if route['stage'] == 'work':
         route['reworked'] = True
     # A revision is a new signed entry and must pass approval again.
