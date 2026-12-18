@@ -448,6 +448,8 @@ class JournalSmokeTest(unittest.TestCase):
             step('head','redirect',reason='Уточнить причину')
             step('engineer','design',reason='Дополнить заключение')
             self.assertFalse(get(6,'planner')['act']['route']['options'])
+            with server.database() as db:
+                workflow.mutate(db,actors['inspector'],'return-to-queue',2,{})
             for task, direction, manager, other in [(4,'ЗРА','project','shop'),(5,'КиГО','shop','project')]:
                 rows = [issue,dict(issue,serial='2')] if task==4 else [issue]
                 if task == 4:
@@ -553,33 +555,68 @@ class JournalSmokeTest(unittest.TestCase):
                                     dict(measure=m['id'],result='Готово',delay='Ожидание инструмента'))
                 step('production','check',note='Готово к контролю')
                 self.assertEqual(get(task)['act']['route']['events'][-1]['values'],{'note':'Готово к контролю'})
-                step('engineer','review',check='В допуске')
-                if task == 4:
-                    step('engineer','tech_again',opinion='Повторно')
-                    step(tech,'lead_again',opinion='Соответствует')
-                    with self.assertRaises(workflow.WorkflowError):
-                        step(other_lead,'design_again')
-                    step(lead,'design_again')
-                    step(designer,'designlead',opinion='Годно',decision='Допустить')
-                    step('designlead','agree')
-                    step(manager,'deputy',deputy=actors['deputy'][0])
+                assignment = dict(inspector=actors['inspector'][0],due='2027-01-15')
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','review',check='В допуске')
+                with self.assertRaises(workflow.WorkflowError):
+                    step('head','inspection',**assignment)
+                step('engineer','inspection',**assignment)
+                tid = get(task)['act']['route']['rechecks'][-1]['task']
+                self.assertEqual(get(tid)['repeat']['parent'],task)
+                self.assertEqual(get(tid)['check_quantity'],len(rows))
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','inspection',**assignment)
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','final')
+                def send_card(role,results):
+                    with server.database() as db:
+                        workflow.mutate(db,actors[role],'card',tid,dict(date='2027-01-12',findings=results))
+                passed = dict(fact='0,32',ok=True)
+                failed = dict(fact='0,64',ok=False)
+                with self.assertRaises(workflow.WorkflowError):
+                    send_card('engineer',[passed]*len(rows))
+                with self.assertRaises(workflow.WorkflowError):
+                    send_card('inspector',[])
+                if task==4:
+                    send_card('inspector',[passed,failed])
+                    self.assertEqual(get(task)['act']['route']['stage'],'tech')
+                    self.assertEqual(get(tid)['card']['np'],1)
+                    with self.assertRaises(workflow.WorkflowError), server.database() as db:
+                        workflow.mutate(db,actors['engineer'],'act',tid,{})
+                    step(tech,'techlead',plan=plan,**decision)
+                    step(lead,'design',designer=actors[designer][0])
+                    step(designer,'designlead',**decision)
+                    step('designlead','estimate')
+                    step(manager,'deputy',estimates=estimates[:1],deputy=actors['deputy'][0])
                     step('deputy','analysis')
-                    step('engineer','final',issue_causes=['П120']*len(rows))
-                else:
-                    step('engineer','final',opinion='Годно')
+                    step('engineer','work',issue_causes=['П120']*len(rows))
+                    m2 = get(task)['act']['measures'][-1]
+                    with server.database() as db:
+                        workflow.mutate(db,actors['executor'],'measure-result',task,
+                                        dict(measure=m2['id'],result='Исправлено',delay='Ожидание'))
+                    step('production','check')
+                    step('engineer','inspection',**assignment)
+                    tid = get(task)['act']['route']['rechecks'][-1]['task']
+                    self.assertEqual(get(tid)['check_quantity'],1)
+                    self.assertEqual(get(tid)['repeat']['issues'][0]['serial'],'2')
+                send_card('inspector',[passed])
+                with self.assertRaises(workflow.WorkflowError):
+                    send_card('inspector',[passed])
+                self.assertEqual(get(task)['act']['route']['stage'],'review')
+                step('engineer','final')
                 step('head','done')
                 result = get(task)
                 self.assertEqual(result['act']['status'],'approved')
-                self.assertEqual(result['act']['recheck'],'В допуске')
+                self.assertIn('Соответствует',result['act']['recheck'])
                 self.assertTrue(result['act']['route']['notices'])
                 payload = workflow.workbook_document(result,'act',{})
                 book = openpyxl.load_workbook(io.BytesIO(payload))
-                self.assertEqual(book.active['F93'].value,'В допуске')
+                self.assertIn('ОК-КРК-',book.active['F93'].value)
                 self.assertTrue(any('Обработка' in str(book.active[f'B{i}'].value) for i in range(118,126)))
                 book.close()
                 with server.database() as db:
                     row = db.execute('SELECT data FROM records WHERE id=?',(result['entry'],)).fetchone()
-                    self.assertEqual(json.loads(row[0])[47], 'Допустить' if task==4 else 'Доработать')
+                    self.assertEqual(json.loads(row[0])[47], 'Доработать')
 
     def test_personal_approval(self):
         with tempfile.TemporaryDirectory() as temp:

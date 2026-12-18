@@ -30,7 +30,8 @@ STAGES = {
     'agree': ('Согласование без доработки', (), 2),
     'deputy': ('Согласование ЗНУ по производству', ('deputy',), 2),
     'work': ('Выполнение доработки', ('production',), 3),
-    'check': ('Контроль после доработки', OTK, 3),
+    'check': ('Проверка мер и назначение контроля', ('engineer',), 3),
+    'inspection': ('Повторный контроль у контролёра', (), 3),
     'review': ('Анализ доработки в ОТК', OTK, 3),
     'tech_again': ('Решение ОГТ по доработке', ('tech',), 3),
     'lead_again': ('Согласование доработки главным технологом', ('techlead',), 3),
@@ -111,7 +112,9 @@ def actions(route):
     elif stage == 'work':
         add('check', 'Передать на повторное предъявление')
     elif stage == 'check':
-        add('review', 'Зафиксировать контроль', 'check')
+        add('inspection', 'Сформировать задание на повторный контроль')
+    elif stage == 'review' and route.get('rechecks'):
+        add('final', 'Направить начальнику ОТК на утверждение')
     elif stage == 'review':
         add('final', 'Повторное согласование не требуется', 'opinion')
         add('tech_again', 'На повторное согласование', 'opinion')
@@ -150,6 +153,8 @@ def actions(route):
 def view(route, user, roles, decisions, grants, people, today):
     stage = route['stage']
     label, owners, index = STAGES[stage]
+    if stage=='review' and route.get('rechecks'):
+        owners = ('engineer',)
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
     owner_names = [roles[r] for r in owners]
@@ -157,6 +162,8 @@ def view(route, user, roles, decisions, grants, people, today):
     if stage=='deputy' and route.get('deputy'):
         owner_names = [route['deputy']['name']]
         allowed = allowed and route['deputy']['id']==user[0]
+    if stage=='inspection':
+        owner_names = [route['rechecks'][-1]['assignee']]
     supervisor = None
     for role,field,steps,approvals in [
             ('tech','technologist',('tech','tech_again'),('techlead','lead_again')),
@@ -182,7 +189,7 @@ def view(route, user, roles, decisions, grants, people, today):
         if ('decision' in event['values'] or (event['stage'] == 'tech_again' and not event['back'])) and grants.intersection((*OTK,'inspector')):
             notices.append('По Акту о несоответствии принято решение.')
     options = actions(route) if allowed else []
-    if route['decision'] and stage not in ('done','correct','head','facts','tech') and (grants.intersection(OTK) or user[2]=='admin'):
+    if route['decision'] and stage not in ('done','correct','head','facts','tech','inspection','check','review') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
     return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names,

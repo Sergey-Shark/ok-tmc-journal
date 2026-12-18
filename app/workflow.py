@@ -81,6 +81,9 @@ CREATE TABLE IF NOT EXISTS control_acts(
  decision TEXT NOT NULL DEFAULT '', recheck TEXT NOT NULL DEFAULT '', approved_by INTEGER REFERENCES employees(id));
 CREATE TABLE IF NOT EXISTS act_routes(
  task INTEGER PRIMARY KEY REFERENCES control_acts(task) ON DELETE CASCADE, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS act_rechecks(
+ task INTEGER PRIMARY KEY REFERENCES control_tasks(id), parent INTEGER NOT NULL REFERENCES act_routes(task),
+ issues TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS act_materials(
  id INTEGER PRIMARY KEY, task INTEGER NOT NULL REFERENCES act_routes(task) ON DELETE CASCADE,
  author INTEGER NOT NULL REFERENCES employees(id), name TEXT NOT NULL, mime TEXT NOT NULL, content BLOB NOT NULL);
@@ -299,11 +302,14 @@ def list_tasks(connection, user):
     ):
         act_number = target.split(' · ', 1)[0]
         act_history.setdefault(act_number, []).append(dict(at=at, actor=actor, action=action))
+    repeats = {tid:dict(parent=parent,number=num,issues=json.loads(rows))
+               for tid,parent,num,rows in connection.execute(
+                   'SELECT r.task,r.parent,a.number,r.issues FROM act_rechecks r JOIN control_acts a ON a.task=r.parent')}
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
          request_id, item_id, check_quantity, label_printed_at, started_at) in connection.execute(sql):
-        items.append(dict(id=id_, created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
+        items.append(dict(id=id_, repeat=repeats.get(id_), created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
                           due=due, quantity=qty, fields=json.loads(detail), request_id=request_id, item_id=item_id,
                           started_at=started_at if not card else None,
                           check_quantity=check_quantity if check_quantity is not None else qty, label_printed_at=label_printed_at,
@@ -324,7 +330,7 @@ def master_workspace(data):
     owned = {item['id'] for item in requests}
     fields = ('product', 'designation', 'operation', 'operation_no', 'area', 'lot', 'serial')
     results = [dict(id=task['id'], request_id=task['request_id'], item_id=task['item_id'],
-                    act=task['act'], card=task['card'], inspector=task['inspector'], check_quantity=task['check_quantity'],
+                    act=task['act'], repeat=task.get('repeat'), card=task['card'], inspector=task['inspector'], check_quantity=task['check_quantity'],
                     fields={key: task['fields'].get(key, '') for key in fields})
                for task in data['tasks'] if task['card'] and task['request_id'] in owned]
     return dict(user=data['user'], today=data['today'], employees=[], requests=requests, tasks=results)
@@ -383,7 +389,7 @@ def request_stage(state, positions, tasks):
         return 'in_progress'
     if {task['item_id'] for task in tasks} != {item['id'] for item in positions}:
         return 'assigning'
-    if any(task['card']['np'] and (not task['act'] or task['act']['status'] != 'approved') for task in tasks):
+    if any(task['card']['np'] and not task.get('repeat') and (not task['act'] or task['act']['status'] != 'approved') for task in tasks):
         return 'awaiting_decision'
     return 'closed'
 
@@ -412,7 +418,7 @@ def list_requests(connection, user, tasks):
                            stage=request_stage(state,items,assigned),
                            task_count=len(assigned), card_count=sum(bool(task['card']) for task in assigned),
                            unassigned_count=sum(item['id'] not in assigned_positions for item in items),
-                           needs_act_count=sum(bool(task['card'] and task['card']['np'] and not task['act'])
+                           needs_act_count=sum(bool(task['card'] and task['card']['np'] and not task.get('repeat') and not task['act'])
                                                for task in assigned)))
     return result
 
@@ -580,7 +586,74 @@ def issue_codes(issues, field):
     return list(dict.fromkeys(row[field] for row in issues if row[field]))
 
 
-def submit_card(connection, user, task_id, data, task):
+def current_issues(route):
+    rows = route.get('issues',[])
+    return [dict(row,index=i) for i,row in enumerate(rows)
+            if 'remaining' not in route or i in route['remaining']]
+
+
+def assign_repeat(db,user,parent,number,route,event,data,source):
+    inspector,name,_ = employee(db,positive(data,'inspector'),('inspector',))
+    due = iso_date(data,'due')
+    issues = current_issues(route)
+    if not issues:
+        raise WorkflowError('Верните акт на оформление несоответствий')
+    qty = len({x['serial'].lower() for x in issues})
+    fields = dict(source[2],instructions=f'Повторный контроль по акту {number}. '+ ' | '.join(
+        f"№ {x['serial']} · {x['defect']} · {x['description']}" for x in issues))
+    item = db.execute('SELECT item FROM control_request_tasks WHERE task=?',(parent,)).fetchone()
+    tid = db.execute('INSERT INTO control_tasks(created_by,assignee,due,quantity,data) VALUES (?,?,?,?,?)',
+                     (user[0],inspector,due,source[1] if item else qty,json_text(fields))).lastrowid
+    if item:
+        db.execute('INSERT INTO control_request_tasks VALUES (?,?,?)',(tid,item[0],qty))
+    db.execute('INSERT INTO act_rechecks VALUES (?,?,?)',(tid,parent,json_text(issues)))
+    route.setdefault('rechecks',[]).append(dict(task=tid,assignee=name,due=due))
+    event['task'] = tid
+    audit(db,user,'Назначено задание ОТК',f'Задание № {tid} · повторный контроль · {number}')
+
+
+def repeat_findings(issues,data):
+    rows = data.get('findings')
+    if not isinstance(rows,list) or len(rows)!=len(issues):
+        raise WorkflowError('Проверьте каждое несоответствие из акта')
+    result = []
+    for issue,row in zip(issues,rows):
+        if not isinstance(row,dict) or type(row.get('ok')) is not bool or not text(row,'fact',1000):
+            raise WorkflowError('Укажите факт и заключение по каждому НП')
+        result.append(dict(issue,fact=text(row,'fact',1000),tool=text(row,'tool',1000),ok=row['ok']))
+    return result
+
+
+def record_repeat(db,user,tid,parent,entry,findings,data):
+    raw,number = db.execute("""SELECT r.data,a.number FROM act_routes r JOIN control_acts a ON r.task=a.task
+                             WHERE r.task=? AND a.status='open'""",(parent,)).fetchone()
+    route = json.loads(raw)
+    if route['stage']!='inspection' or route['rechecks'][-1]['task']!=tid:
+        raise WorkflowError('Акт уже перешёл на другой этап',409)
+    failed = [x for x in findings if not x['ok']]
+    verdict = 'Не соответствует' if failed else 'Соответствует'
+    summary = f'ОК-КРК-{tid} · {verdict} · '+ ' | '.join(
+        f"№ {x['serial']} · {x['defect']} · {x['fact']} · "+('годен' if x['ok'] else 'НП') for x in findings)
+    route['rechecks'][-1].update(date=data['date'],author=user[1],findings=findings,verdict=verdict)
+    route['stage'] = 'tech' if failed else 'review'
+    if failed:
+        route['remaining'] = [x['index'] for x in failed]
+        route['decision'] = ''
+        route['reworked'] = False
+        route.pop('plan',None)
+    else:
+        route.pop('remaining',None)
+    route['events'].append(dict(stage='inspection',title='Повторный контроль',actor=user[1],
+        role=ROLES[user[2]],at=dt.datetime.now(dt.timezone.utc).isoformat(),values=dict(check=summary),
+        action='Вернуть технологу на определение мер' if failed else 'Передать инженеру ОТК',back=bool(failed)))
+    db.execute('UPDATE act_routes SET data=? WHERE task=?',(json_text(route),parent))
+    db.execute('UPDATE control_acts SET recheck=?,decision=? WHERE task=?',(summary,route['decision'],parent))
+    db.execute('DELETE FROM act_drafts WHERE task=?',(parent,))
+    change_journal_act(db,entry,number,verdict)
+    audit(db,user,'Внесён повторный контроль',number+' · '+summary[:180])
+
+
+def submit_card(connection, user, task_id, data, task, findings=None):
     assignee, quantity, fields, check_quantity = task
     authorize(user, ('head',), assignee)
     if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
@@ -598,7 +671,7 @@ def submit_card(connection, user, task_id, data, task):
     if data.get('defects') or data.get('causes'):
         raise WorkflowError('Коды причины и дефекта указывает инженер ОТК в акте')
     measurements = data.get('measurements')
-    if not isinstance(measurements,list) or not 1 <= len(measurements) <= 36:
+    if not isinstance(measurements,list) or not 1 <= len(measurements) <= (len(findings) if findings else 36):
         raise WorkflowError('Заполните от 1 до 36 строк карты контроля')
     parsed = []
     for measurement in measurements:
@@ -612,6 +685,8 @@ def submit_card(connection, user, task_id, data, task):
         parsed.append(line)
     card = dict(date=control_day, checked=checked, np=rejected, description=description,
                 defects=[], causes=[], measurements=parsed, notes=text(data,'notes',3000))
+    if findings:
+        card['findings'] = findings
     serial = connection.execute("SELECT COALESCE(MAX(CAST(json_extract(data,'$[0]') AS INTEGER)),0)+1 FROM records").fetchone()[0]
     row = [''] * 62
     row[0:3] = [serial,control_day,fields['product']]
@@ -661,7 +736,7 @@ def change_inspection_progress(connection, user, operation, task_id, assignee):
 
 
 def rework_estimates(route, rows, draft=False):
-    issues, plan = route['issues'], route['plan']
+    issues, plan = current_issues(route), route['plan']
     field = 'cost' if route['direction']=='ЗРА' else 'resources'
     result, pairs = [], set()
     if not isinstance(rows,list) or len(rows)>len(issues)*len(plan):
@@ -713,7 +788,7 @@ def issue_measures(db,task_id,route,people):
                             VALUES (?,?,?,?,?,?)""",
                          (task_id,row['owner'],'technical' if row['stage']=='tech' else 'design',
                           row.get('cause',''),row['description'],row['due'])).lastrowid
-        info = dict(category=row['category'],author=row['author'])
+        info = dict(category=row['category'],author=row['author'],cycle=len(route.get('rechecks',[])))
         db.execute('INSERT INTO act_measure_info VALUES (?,?)',(key,json_text(info)))
 
 
@@ -732,8 +807,23 @@ def mutate(connection, user, operation, task_id, data):
     task = (*record[:2],json.loads(record[2]),record[3])
     if operation in ('start','return-to-queue'):
         return change_inspection_progress(connection,user,operation,task_id,task[0])
+    repeat = connection.execute('SELECT parent,issues FROM act_rechecks WHERE task=?',(task_id,)).fetchone()
     if operation=='card':
-        return {'entry':submit_card(connection,user,task_id,data,task)}
+        if repeat:
+            authorize(user,(),task[0])
+            findings = repeat_findings(json.loads(repeat[1]),data)
+            failed = [x for x in findings if not x['ok']]
+            data = dict(data,checked=task[3],np=len({x['serial'].lower() for x in failed}),
+                        description='\n'.join(f"№ {x['serial']} · {x['description']} · {x['fact']}" for x in failed))
+            data['measurements'] = [dict(operation_no=task[2]['operation_no'],parameter=x['description'][:1000],
+                first=x['serial'],first_value=x['fact'],tool=x['tool'],note='Соответствует' if x['ok'] else 'Не соответствует')
+                for x in findings]
+        entry = submit_card(connection,user,task_id,data,task,findings if repeat else None)
+        if repeat:
+            record_repeat(connection,user,task_id,repeat[0],entry,findings,data)
+        return {'entry':entry}
+    if repeat:
+        raise WorkflowError('Повторная карта уже связана с исходным актом',409)
     saved = connection.execute('SELECT entry,data FROM control_cards WHERE task=?',(task_id,)).fetchone()
     if saved is None or not json.loads(saved[1])['np']:
         raise WorkflowError('Акт ОК доступен только для карты с несоответствием',409)
@@ -776,6 +866,11 @@ def mutate(connection, user, operation, task_id, data):
                 raise WorkflowError('Этап изменился. Обновите карточку.',409)
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
+                if route['stage']=='check':
+                    if data.get('inspector'):
+                        fields['inspector'] = employee(connection,positive(data,'inspector'),('inspector',))[0]
+                    if data.get('due'):
+                        fields['due'] = iso_date(data,'due')
                 if route['stage'] in ACT_RECIPIENTS:
                     key,role = ACT_RECIPIENTS[route['stage']]
                     if data.get(key) is not None:
@@ -819,9 +914,11 @@ def mutate(connection, user, operation, task_id, data):
         route = json.loads(saved_route[0])
         event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants, people, local_day().isoformat())
         stage = event['stage']
+        if stage=='check' and route['stage']=='inspection':
+            assign_repeat(connection,user,task_id,number,route,event,data,task)
         if stage=='estimate' and not event['back'] and route.get('issues') and route.get('plan'):
             event['estimates'] = rework_estimates(route,data.get('estimates'))
-            event['items'] = route['issues']
+            event['items'] = current_issues(route)
             event['activities'] = route['plan']
         if stage in ACT_RECIPIENTS and not event['back']:
             key,role = ACT_RECIPIENTS[stage]
@@ -829,6 +926,7 @@ def mutate(connection, user, operation, task_id, data):
                 people,data.get(key),route['direction'],role,WorkflowError)
         if stage in ('issued','correct'):
             issues = act_issues(connection,data.get('issues'),card['np'])
+            route.pop('remaining',None)
             route['issues'] = event['issues'] = issues
             change_journal_act(connection,entry,number,'На согласовании',issues)
         if stage in ('tech','design') and not event['back']:
@@ -847,7 +945,7 @@ def mutate(connection, user, operation, task_id, data):
             route['issues'] = event['issues'] = issues
             change_journal_act(connection,entry,number,'На согласовании',issues)
             issue_measures(connection,task_id,route,people)
-        if route['stage'] in ('check', 'final', 'done') and connection.execute(
+        if route['stage'] in ('check', 'inspection', 'final', 'done') and connection.execute(
                 'SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL', (task_id,)).fetchone():
             raise WorkflowError('Сначала завершите назначенные меры', 409)
         connection.execute('DELETE FROM act_drafts WHERE task=?',(task_id,))

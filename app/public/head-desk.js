@@ -186,7 +186,7 @@ function departmentDesk() {
   const inspections = tasks.filter(task=>!task.card);
   const closed = tasks.filter(task=>inPeriod(task.card?.date));
   const acts = tasks.filter(task=>task.act?.status==='open');
-  const pendingActs = tasks.filter(task=>task.card?.np && !task.act);
+  const pendingActs = tasks.filter(task=>task.card?.np && !task.repeat && !task.act);
   const measures = acts.flatMap(task=>task.act.measures.filter(measure=>!measure.completed).map(measure=>({task,measure})));
   const lateInspections = inspections.filter(task=>queueDeadline(task.due)==='late');
   const lateMeasures = measures.filter(({measure})=>queueDeadline(measure.due)==='late');

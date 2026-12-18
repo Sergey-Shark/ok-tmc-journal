@@ -149,7 +149,7 @@ function controlTaskRegistry(tasks) {
   const records = tasks.map(task=>{
     const operation = controlOperation(task.fields);
     const stage = controlStatus(task);
-    const next = task.card ? (task.card.np ? task.act ? (task.act.status==='approved'?'Готово':'Акт в работе') : 'Оформить акт ОК' : 'Готово')
+    const next = task.repeat && task.card ? task.repeat.number : task.card ? (task.card.np ? task.act ? (task.act.status==='approved'?'Готово':'Акт в работе') : 'Оформить акт ОК' : 'Готово')
       : 'Оформить карту контроля';
     return {operation,stage,next,owner:task.assignee_name,date:task.created.slice(0,10),
       search:[task.id,task.request_id,task.fields.product,task.fields.lot,task.assignee_name,task.fields.area].join(' '),
@@ -197,14 +197,14 @@ function controlResultsReport() {
     const date = card?.date || '';
     const operation = controlOperation(fields);
     const status = card ? card.np ? 'Не соответствует' : 'Соответствует' : 'Ожидает контроля';
-    const actState = act ? controlActStage(task).label : card?.np ? 'Требуется акт' : '';
+    const actState = task.repeat ? task.repeat.number : act ? controlActStage(task).label : card?.np ? 'Требуется акт' : '';
     const code = actDefects(task);
     const owner = task.inspector || task.assignee_name;
     return {date,operation,status,owner,actState,code,search:[task.id,fields.product,fields.lot,task.request_id,owner].join(' '),
       cells:[date?day(date):'—',escape(operation),escape(fields.product)+controlSub(fields.lot),
         (card ? resultLink(task.id) : taskLink(task.id))+controlProgress(task),outcome(status),
         (master?'':taskLink(task.id)+' ')+requestLink(task.request_id),escape(owner),
-        act ? actLink(task)+controlSub(actState) : escape(actState || '—')]
+        act ? actLink(task)+controlSub(actState) : task.repeat ? controlLink('controlActs/'+task.repeat.parent,actState) : escape(actState || '—')]
     };
   }).sort((a,b)=>b.date.localeCompare(a.date));
   const counts = controlCounts(records,record=>record.status,'status');
