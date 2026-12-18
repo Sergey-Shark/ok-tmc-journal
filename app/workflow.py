@@ -746,6 +746,9 @@ def mutate(connection, user, operation, task_id, data):
                 raise WorkflowError('Этап изменился. Обновите карточку.',409)
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
+                if route['stage']=='facts' and data.get('technologist') is not None:
+                    fields['technologist'] = act_people.technologist(
+                        people,data['technologist'],route['direction'],WorkflowError)['id']
                 if 'issues' in data:
                     if route['stage'] not in ('issued','correct'):
                         raise WorkflowError('Изменять несоответствия может инженер при оформлении',403)
@@ -779,6 +782,9 @@ def mutate(connection, user, operation, task_id, data):
         route = json.loads(saved_route[0])
         event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants)
         stage = event['stage']
+        if stage=='facts':
+            route['technologist'] = event['technologist'] = act_people.technologist(
+                people,data.get('technologist'),route['direction'],WorkflowError)
         if stage in ('issued','correct'):
             issues = act_issues(connection,data.get('issues'),card['np'])
             route['issues'] = event['issues'] = issues

@@ -606,10 +606,26 @@ def import_review_examples(paths):
     return True
 
 
+def create_review_users(connection, password):
+    logins = []
+    for role,label in workflow.ROLES.items():
+        if role!='tech':
+            workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
+            logins.append('review-'+role)
+    for login,name,direction in [('review-tech','Смирнов Алексей Викторович','КиГО'),
+                                 ('review-tech-zra','Крылова Елена Андреевна','ЗРА')]:
+        workflow.create_user(connection,login,name,'tech',password)
+        person = connection.execute('SELECT id FROM employees WHERE login=?',(login,)).fetchone()[0]
+        act_people.save(connection,dict(rows=[dict(id=person,roles=['tech'],position='Инженер-технолог',
+                        department='ОГТ / ГТРиПП',techDirection=direction)]),workflow.WorkflowError)
+        logins.append(login)
+    return logins
+
+
 def seed_example_tasks():
     with database() as connection:
-        roles = {role:(id_,name,role) for id_,name,role in connection.execute(
-            "SELECT id,name,role FROM employees WHERE login LIKE 'review-%'")}
+        roles = {login.removeprefix('review-'):(id_,name,role) for login,id_,name,role in connection.execute(
+            "SELECT login,id,name,role FROM employees WHERE login LIKE 'review-%'")}
     if not {'planner','inspector','engineer','executor','head',*workflow.act_route.ROLES} <= roles.keys():
         return
 
@@ -668,6 +684,7 @@ def seed_example_tasks():
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
     def sample_route(task_id, direction, *, for_tech=False, for_execution=False, for_analysis=False, rows=issues):
+        tech = 'tech-zra' if direction=='ЗРА' else 'tech'
         number = action('engineer','act',task_id,dict(direction=direction))['number']
         decision = dict(decision='Брак')
         if for_execution or for_analysis:
@@ -676,8 +693,8 @@ def seed_example_tasks():
                 for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
                                               ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
-                ('engineer','head',dict(issues=rows)), ('head','facts',{}), ('production','tech',dict(facts='При чистовом точении обнаружен износ режущей пластины.')),
-                ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
+                ('engineer','head',dict(issues=rows)), ('head','facts',{}), ('production','tech',dict(technologist=roles[tech][0],facts='При чистовом точении обнаружен износ режущей пластины.')),
+                (tech,'techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
                 ('deputy','analysis',{}), ('engineer','final',dict(issue_causes=['П120']))]):
             action(role,'route',task_id,dict(target=target, version=version, **values))
@@ -746,6 +763,12 @@ def seed_example_tasks():
     single = task('Пример · Анализ решений · Одно изделие','УЧ-14')
     card(single,1)
     sample_route(single,'КиГО',for_analysis=True)
+    for direction,code in [('КиГО','УЧ-15'),('ЗРА','УЧ-16')]:
+        example = task('Пример · Выбор технолога · '+direction,code)
+        card(example,1)
+        action('engineer','act',example,dict(direction=direction))
+        action('engineer','route',example,dict(version=0,target='head',issues=issues))
+        action('head','route',example,dict(version=1,target='facts',note='Согласовано'))
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()
@@ -776,9 +799,8 @@ if __name__ == '__main__':
                 print('В проверке доступны учётные записи из копии рабочей базы.')
             else:
                 password = secrets.token_urlsafe(16)
-                for role,label in workflow.ROLES.items():
-                    workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
-                print('Пробные логины: ' + ', '.join('review-'+role for role in workflow.ROLES))
+                logins = create_review_users(connection,password)
+                print('Пробные логины: ' + ', '.join(logins))
                 print('Пароль пробных сотрудников: '+password)
         if examples:
             seed_example_tasks()

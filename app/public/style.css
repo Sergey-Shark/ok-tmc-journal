@@ -992,3 +992,8 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 .ae.analysis .pick select {text-overflow:ellipsis}
 .ae.analysis .group,.ae.analysis .issue {overflow-wrap:anywhere}
 @media(max-width:720px){.ae.analysis .issue .pick,.ae.analysis .line {grid-template-columns:1fr}}
+
+.ae .ae-tech select {display:block;margin-top:6px;width:min(100%,520px);border:1px solid var(--gold);background:#111521;color:white;padding:9px;border-radius:7px}
+#act-people .ap-checks:not(:has(input[value=tech]:checked)) .ap-direction {display:none}
+#act-people .ap-checks .ap-direction {color:var(--gold);background:#171c29}
+#act-people .ap-direction select {padding:4px 8px;font-size:12px;color:white;background:#202639;border:1px solid var(--line);border-radius:8px;opacity:1}

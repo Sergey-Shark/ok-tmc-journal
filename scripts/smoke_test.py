@@ -301,9 +301,9 @@ class JournalSmokeTest(unittest.TestCase):
             server.DB = Path(temp) / 'acts.sqlite3'
             server.initialize()
             with server.database() as db:
-                for role, name in workflow.ROLES.items():
-                    workflow.create_user(db,'review-'+role,name,role,'Test-only-password')
-                actors = {r:(i,n,r) for i,n,r in db.execute('SELECT id,name,role FROM employees')}
+                server.create_review_users(db,'Test-only-password')
+                actors = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                          db.execute('SELECT login,id,name,role FROM employees')}
             server.seed_example_tasks()
 
             def get(task, role='head'):
@@ -440,13 +440,28 @@ class JournalSmokeTest(unittest.TestCase):
                     step('tech','tech',facts='Чужой этап')
                 with self.assertRaises(workflow.WorkflowError):
                     step('production','tech',facts=' ')
-                step('production','tech',facts='Обработка')
+                tech,other_tech = ('tech-zra','tech') if direction=='ЗРА' else ('tech','tech-zra')
+                for invalid in [None,actors['head'][0],actors[other_tech][0],-1]:
+                    with self.assertRaises(workflow.WorkflowError):
+                        step('production','tech',facts='Обработка',technologist=invalid)
+                selected = actors[tech][0]
+                with server.database() as db:
+                    workflow.mutate(db,actors['production'],'draft',task,dict(
+                        version=len(facts['events']),facts='Обработка',technologist=selected))
+                self.assertEqual(get(task,'production')['act']['route']['draft']['technologist'],selected)
+                step('production','tech',facts='Обработка',technologist=selected)
+                assigned = get(task,other_tech)['act']['route']
+                self.assertEqual(assigned['owners'],[actors[tech][1]])
+                self.assertEqual(assigned['events'][-1]['technologist']['id'],selected)
+                self.assertFalse(assigned['options'])
+                with self.assertRaises(workflow.WorkflowError):
+                    step(other_tech,'techlead',decision='Брак')
                 decision = dict(decision='Доработать')
-                route = get(task,'tech')['act']['route']
+                route = get(task,tech)['act']['route']
                 self.assertEqual(route['label'],'Определение мер')
                 self.assertEqual(route['options'][0]['fields'],['decision'])
                 plan = [dict(category='correction',description='Замена',due='2020-01-01',owner=actors['executor'][0])]
-                step('tech','techlead',plan=plan,**decision)
+                step(tech,'techlead',plan=plan,**decision)
                 self.assertFalse(get(task)['act']['measures'])
                 step('techlead','design')
                 route = get(task,'design')['act']['route']
@@ -472,7 +487,7 @@ class JournalSmokeTest(unittest.TestCase):
                 step('engineer','review',check='В допуске')
                 if task == 4:
                     step('engineer','tech_again',opinion='Повторно')
-                    step('tech','lead_again',opinion='Соответствует')
+                    step(tech,'lead_again',opinion='Соответствует')
                     step('techlead','design_again')
                     step('design','designlead',opinion='Годно',decision='Допустить')
                     step('designlead','agree')
@@ -500,9 +515,9 @@ class JournalSmokeTest(unittest.TestCase):
             server.DB = Path(temp) / 'roles.sqlite3'
             server.initialize()
             with server.database() as db:
-                for role, name in workflow.ROLES.items():
-                    workflow.create_user(db,'review-'+role,name,role,'Test-only-password')
-                actors = {r:(i,n,r) for i,n,r in db.execute('SELECT id,name,role FROM employees')}
+                server.create_review_users(db,'Test-only-password')
+                actors = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                          db.execute('SELECT login,id,name,role FROM employees')}
             server.seed_example_tasks()
             tech, executor = actors['tech'],actors['executor']
             def assign(person, roles):

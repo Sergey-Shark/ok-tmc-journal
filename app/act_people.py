@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS act_measure_files(
 """
 HELP = {
     'head':'Согласует и утверждает акт ОК', 'engineer':'Оформляет акт, выбирает коды причин и дефектов, проверяет доработку',
-    'inspector':'Фиксирует результаты контроля и описание несоответствия в карте', 'production':'Описывает обстоятельства и выполняет доработку',
+    'inspector':'Фиксирует результаты контроля и описание несоответствия в карте', 'production':'Описывает обстоятельства, выбирает технолога и выполняет доработку',
     'tech':'Определяет технологические меры', 'techlead':'Согласует технологическое решение',
     'design':'Проверяет причины и дополняет меры', 'designlead':'Согласует решение конструктора',
     'project':'ЗРА · оценивает стоимость и срок', 'shop':'КиГО · оценивает срок и ресурсы',
@@ -73,6 +73,11 @@ def save(db, data, error):
         if 'executor' in person['roles'] and 'executor' not in roles and db.execute(
                 'SELECT 1 FROM control_measures WHERE assignee=? AND completed IS NULL LIMIT 1',(row['id'],)).fetchone():
             raise error('Сначала передайте незавершённые меры сотрудника '+person['name'],409)
+        direction = row.get('techDirection',person.get('techDirection',''))
+        if direction not in ('','ЗРА','КиГО'):
+            raise error('Проверьте направление технолога')
+        if 'tech' in roles:
+            profile['techDirection'] = direction
         if row['id']<0:
             profile['staff_name'] = person['name']
         db.execute('INSERT OR REPLACE INTO act_people VALUES (?,?)',(row['id'],json.dumps(profile,ensure_ascii=False)))
@@ -101,3 +106,10 @@ def link_profile(db, employee, name):
         return
     if sum(' '.join(n.split()).casefold()==key for n, in db.execute("SELECT name FROM employees WHERE secret<>''"))==1:
         db.execute('UPDATE act_people SET person=? WHERE person=?',(employee,person))
+
+
+def technologist(people, person_id, direction, error):
+    person = people.get(person_id) if type(person_id) is int and person_id>0 else None
+    if not person or 'tech' not in person['roles'] or person.get('techDirection') not in (None,'',direction):
+        raise error('Выберите технолога из справочника участников актов для направления '+direction)
+    return dict(id=person_id,name=person['name'])

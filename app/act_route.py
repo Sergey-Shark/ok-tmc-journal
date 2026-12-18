@@ -134,7 +134,10 @@ def actions(route):
         reject('redirect')
     elif stage == 'redirect':
         for target in ('correct', 'facts', 'tech', 'design', branch):
-            reject(target, STAGES[target][0])
+            title = STAGES[target][0]
+            if target in ('tech','design'):
+                title += ' · '+('технолог' if target=='tech' else 'конструктор')
+            reject(target, title)
         if route['reworked'] and all(i.get('cause') for i in route.get('issues',[])):
             reject('work', 'Повторить доработку')
     return options
@@ -145,7 +148,9 @@ def view(route, user, roles, decisions, grants):
     label, owners, index = STAGES[stage]
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
-    allowed = bool(grants.intersection(owners)) or user[2] == 'admin'
+    recipient = route.get('technologist') if stage in ('tech','tech_again') else None
+    allowed = user[2]=='admin' or (bool(grants.intersection(owners)) and
+                                 (not recipient or recipient['id']==user[0]))
     notices = []
     for event in route['events']:
         if event['stage'] == 'head' and not event['back'] and user[1] in RECIPIENTS:
@@ -156,7 +161,7 @@ def view(route, user, roles, decisions, grants):
     if route['decision'] and stage not in ('done','correct','head','facts','tech') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
-    return dict(**route, label=label, index=index, groups=GROUPS, owners=[roles[r] for r in owners],
+    return dict(**route, label=label, index=index, groups=GROUPS, owners=[recipient['name']] if recipient else [roles[r] for r in owners],
                 fields=FIELDS, decisions=decisions, options=options, notices=notices)
 
 

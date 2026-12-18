@@ -472,9 +472,11 @@ function participantReport() {
       '" disabled maxlength="300" value="'+escape(p[key])+'" placeholder="'+label+'">';
     const checks=Object.entries(roles).map(([key,title])=>'<label title="'+escape(tips[key])+'"><input type="checkbox" disabled name="roles" value="'+key+'" '+
       (p.roles.includes(key)?'checked':'')+'>'+escape(title)+'</label>').join('');
+    const direction='<label class="ap-direction">Направление технолога <select disabled name="techDirection">'+
+      ['','КиГО','ЗРА'].map(d=>'<option value="'+d+'" '+(d===p.techDirection?'selected':'')+'>'+(d||'Оба направления')+'</option>').join('')+'</select></label>';
     return '<div class="ap-line" data-person="'+p.id+'"><div><b>'+escape(p.name)+'</b><small>'+
       (p.account==='admin'?'Администратор · все этапы':p.account?'Учётная запись ОК':'Нет учётной записи ОК')+'</small></div>'+
-      field('position','Должность')+field('department','Подразделение')+'<div class="ap-checks">'+checks+'</div>'+field('email','E-mail')+'</div>';
+      field('position','Должность')+field('department','Подразделение')+'<div class="ap-checks">'+checks+direction+'</div>'+field('email','E-mail')+'</div>';
   }).join('');
   return '<section id="act-people" class="ae"><div class="ae-bar"><button class="button secondary" data-report-mode="0">← Все справочники</button>'+
     '<h3>Участники актов и роли</h3><span>БП v.11 · '+rows.length+' сотрудников</span></div>'+
@@ -501,7 +503,7 @@ document.addEventListener('click',async e=>{
   const root=button.closest('#act-people');
   if (button.dataset.people==='cancel') return render();
   if (button.dataset.people==='edit') {
-    root.querySelectorAll('[data-person] input').forEach(x=>x.disabled=false);
+    root.querySelectorAll('[data-person] input, [data-person] select').forEach(x=>x.disabled=false);
     button.dataset.people='save';
     button.textContent='Сохранить';
     button.insertAdjacentHTML('beforebegin','<button class="button secondary" data-people="cancel">Отмена</button>');
@@ -510,13 +512,15 @@ document.addEventListener('click',async e=>{
   }
   const rows=[...root.querySelectorAll('[data-person]')].map(row=>({
     id:Number(row.dataset.person),
-    roles:[...row.querySelectorAll(':checked')].map(x=>x.value),
+    techDirection:row.querySelector('[name=techDirection]').value,
+    roles:[...row.querySelectorAll('input:checked')].map(x=>x.value),
     position:row.querySelector('[name=position]').value,
     department:row.querySelector('[name=department]').value,
     email:row.querySelector('[name=email]').value
   })).filter((p,i)=>{
     const old=data.participants.rows[i];
-    return ['position','department','email'].some(k=>p[k]!==old[k]) || p.roles.length!==old.roles.length ||
+    return (p.roles.includes('tech') && p.techDirection!==(old.techDirection||'')) ||
+      ['position','department','email'].some(k=>p[k]!==old[k]) || p.roles.length!==old.roles.length ||
       p.roles.some(key=>!old.roles.includes(key));
   });
   button.disabled=true;
