@@ -326,11 +326,17 @@ class JournalSmokeTest(unittest.TestCase):
                 step('engineer','head',correction='Уточнено')
                 step('head','facts')
                 step('production','tech',facts='Обработка')
-                decision = dict(decision='Доработать',cause='Износ',actions='Заменить инструмент')
+                decision = dict(decision='Доработать')
+                route = get(task,'tech')['act']['route']
+                self.assertEqual(route['label'],'Определение мер')
+                self.assertEqual(route['options'][0]['fields'],['decision'])
                 plan = [dict(category='correction',description='Замена',due='2020-01-01',owner=actors['executor'][0])]
                 step('tech','techlead',plan=plan,**decision)
                 self.assertFalse(get(task)['act']['measures'])
                 step('techlead','design')
+                route = get(task,'design')['act']['route']
+                self.assertEqual(route['label'],'Определение мер')
+                self.assertEqual(route['plan'][0]['description'],'Замена')
                 step('design','designlead',**decision)
                 step('designlead','estimate')
                 estimate = dict(term='2027-01-10',cost='123',resources='Станок')

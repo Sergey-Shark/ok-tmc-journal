@@ -5,7 +5,7 @@ function actRibbon(task) {
   const phases=[
     ['Оформлено',[],'ОТК'],
     ['Согласование ОТК',['head','correct'],'Начальник ОТК'],
-    ['Причины и решение',['facts','tech','techlead','design','designlead'],'Производство, ОГТ, ОИиР / КО'],
+    ['Определение мер',['facts','tech','techlead','design','designlead'],'Производство, ОГТ, ОИиР / КО'],
     ['Согласование решения',['estimate','agree','deputy','analysis'],r.direction==='ЗРА'?'Менеджер проекта, ЗНУ':'Начальник цеха, ЗНУ'],
     ['Доработка',['work'],'Производство'],
     ['Повторный контроль',['check','review','tech_again','lead_again','design_again'],'ОТК, ОГТ, ОИиР / КО'],
@@ -38,15 +38,15 @@ function actInputs(task) {
   const primary=r.options.filter(o=>!o.back);
   const returns=r.options.filter(o=>o.back && o.target!=='amend');
   const amend=r.options.find(o=>o.target==='amend');
-  const source=r.stage==='design' && r.events.slice().reverse().find(e=>e.stage==='tech' && e.values.cause);
-  const preset={...(source?{cause:source.values.cause,actions:source.values.actions,decision:r.decision}:{}),...r.draft};
+  const planning=['tech','design'].includes(r.stage) && primary.length;
+  const preset={decision:r.decision,...r.draft};
   const keys=new Set(primary.flatMap(o=>o.fields));
   const fields=[...keys].map(key=>key==='decision'?actDecision(preset.decision):
-    textField(key==='actions'?'Техническое решение и условия выполнения':r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
+    textField(r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
   const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'">'+(o.back?'← ':'')+escape(o.label)+(o.back?'':' →')+'</button>';
   const main=primary.length || returns.length ? '<form class="ae-step">'+
-    (source?'<div class="ae-note">Данные ОГТ подставлены. Дополнения ОИиР / КО сохранятся отдельной записью.</div>':'')+fields+
-    (keys.has('actions')?measureTables(r,true):'')+
+    fields+
+    (planning?measureTables(r,true):'')+
     textField('Комментарий к шагу'+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
     '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
   return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
@@ -118,7 +118,7 @@ function actEditor(task,actions) {
     block('Участники',act.author,[...new Set(r.events.map(e=>e.role+' · '+e.actor))].map(x=>'<p>'+escape(x)+'</p>').join('')||'Согласование начато')+
     block('Реквизиты акта',r.direction+' · '+act.number,day(act.issued)+' · '+requestLink(task.request_id)+' '+(isMaster()?'':taskLink(task.id)));
   const prior=r.events.slice().reverse().find(e=>e.values.decision);
-  const review=r.stage==='design' && r.options.some(o=>o.target==='designlead');
+  const review=['tech','design'].includes(r.stage) && own;
   return '<div class="ae" data-act="'+task.id+'"><div class="ae-bar">'+controlLink('controlActs','← Все акты')+
     '<h2>Акт несоответствия ОК № '+escape(act.number)+' от '+day(act.issued)+'</h2><span class="ae-badge">'+escape(r.label)+'</span><span>'+
     escape(f.product)+' · '+r.direction+'</span><div>'+(own?'<button class="button ae-go" data-save-act>Сохранить</button>':'')+actions+'</div></div>'+
@@ -128,9 +128,9 @@ function actEditor(task,actions) {
     '<div class="ae-grid">'+fact(done?'Решение':'Коды дефектов',done?r.decision:c.defects.join(', '))+info+'</div>'+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (prior && !done && !review?actEvent(r,prior):'')+
-    (last && last!==prior && !done && Object.keys(last.values).length?actEvent(r,last):'')+
+    (last && last!==prior && !done && !(review && last.values.decision) && Object.keys(last.values).length?actEvent(r,last):'')+
     actMeasureRows(task)+
-    (['tech','design'].includes(r.stage) && own?'':measureTables(r,false))+
+    (review?'':measureTables(r,false))+
     actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task)+'</div></div>';
 }
 

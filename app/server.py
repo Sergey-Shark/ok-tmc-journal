@@ -658,10 +658,9 @@ def seed_example_tasks():
     card(ready,1)
     def sample_route(task_id, direction, *, for_design=False, for_execution=False):
         number = action('engineer','act',task_id,dict(direction=direction))['number']
-        decision = dict(decision='Брак', cause='Нарушение режима обработки', actions='Проверить инструмент')
+        decision = dict(decision='Брак')
         if for_design or for_execution:
-            decision = dict(decision='Доработать', cause='Износ режущей пластины',
-                            actions='Заменить пластину и проверить шероховатость после доработки')
+            decision = dict(decision='Доработать')
             decision['plan'] = [dict(category=key,description=description,owner=roles['executor'][0],due=limit)
                 for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
                                               ('corrective','Установить периодичность проверки износа',due)]]
@@ -712,7 +711,7 @@ def seed_example_tasks():
         example_request(samples)
     first_queued = task('Крышка DN400 с наплавкой','УЧ-08')
     newest_task = task('Переход приварной DN250','УЧ-09',today.isoformat())
-    design_task = task('Пример · Решение конструктора','УЧ-10')
+    design_task = task('Пример · Определение мер','УЧ-10')
     card(design_task,1)
     sample_route(design_task,'КиГО',for_design=True)
     execution = task('Пример · Выполнение мер','УЧ-11')

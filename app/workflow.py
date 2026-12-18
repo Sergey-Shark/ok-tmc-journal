@@ -639,7 +639,7 @@ def issue_measures(db,task_id,route,people):
         key = db.execute("""INSERT INTO control_measures(task,assignee,kind,cause,description,due)
                             VALUES (?,?,?,?,?,?)""",
                          (task_id,row['owner'],'technical' if row['stage']=='tech' else 'design',
-                          row['cause'],row['description'],row['due'])).lastrowid
+                          row.get('cause',''),row['description'],row['due'])).lastrowid
         info = dict(category=row['category'],author=row['author'])
         db.execute('INSERT INTO act_measure_info VALUES (?,?)',(key,json_text(info)))
 
@@ -732,8 +732,6 @@ def mutate(connection, user, operation, task_id, data):
             previous = route.get('plan',[])
             keep = [m for m in previous if m['stage']!=stage]
             additions = measure_plan(data.get('plan',[]),people,user,stage)
-            for row in additions:
-                row['cause'] = event['values']['cause']
             route['plan'] = additions + keep if stage=='tech' else keep + additions
             if stage=='design' and route['decision']=='Доработать' and not any(
                     m['category']=='correction' for m in route['plan']):
