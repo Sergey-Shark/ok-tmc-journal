@@ -109,7 +109,7 @@ def actions(route):
         reject('techlead', 'Вернуть главному технологу')
         reject('correct', 'Вернуть в ОТК')
     elif stage == 'work':
-        add('check', 'Передать на контроль', 'work')
+        add('check', 'Передать на повторное предъявление')
     elif stage == 'check':
         add('review', 'Зафиксировать контроль', 'check')
     elif stage == 'review':

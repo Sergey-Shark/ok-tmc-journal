@@ -198,7 +198,8 @@ function actInputs(task) {
   const amend=r.options.find(o=>o.target==='amend');
   const planning=['tech','design'].includes(r.stage) && primary.length;
   const preset={decision:r.decision,...r.draft};
-  const locked=planning && !r.decisions.includes(preset.decision);
+  const waiting=r.stage==='work' && task.act.measures.some(m=>!m.completed);
+  const locked=waiting || (planning && !r.decisions.includes(preset.decision));
   const keys=new Set(primary.flatMap(o=>o.fields));
   const fields=[...keys].map(key=>key==='decision'?actDecision(preset.decision):
     textField(r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
@@ -214,6 +215,7 @@ function actInputs(task) {
       measureTables(r,true)+'</fieldset>':'')+
     textField((r.stage==='analysis'?'Комментарий инженера ОТК':'Комментарий к шагу')+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
     (['estimate','agree'].includes(r.stage)?deputyPicker(r):'')+
+    (waiting?'<div class="ae-note">Для повторного предъявления завершите все назначенные мероприятия.</div>':'')+
     (['facts','techlead'].includes(r.stage)?specialistPicker(r):'')+
     (['tech','tech_again','design','design_again'].includes(r.stage)?'<div class="ae-note">Согласует · <b>'+
       (r.supervisor?supervisorName(r.supervisor):'Проверьте руководителя и замещение в справочнике «Участники актов и роли»')+'</b></div>':'')+

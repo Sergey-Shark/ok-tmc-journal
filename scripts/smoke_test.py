@@ -384,6 +384,24 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(len(annex._print_area.ranges),3)
             book.close()
             self.assertTrue(render_pdf(payload).startswith(b'%PDF'))
+            task = 11
+            work = get(task,'production')['act']
+            self.assertEqual(len(work['measures']),2)
+            transfer = next(o for o in work['route']['options'] if o['target']=='check')
+            self.assertEqual(transfer['label'],'Передать на повторное предъявление')
+            self.assertEqual(transfer['fields'],[])
+            for measure in work['measures']:
+                with self.assertRaisesRegex(workflow.WorkflowError,'Сначала завершите') as blocked:
+                    step('production','check')
+                self.assertEqual(blocked.exception.status,409)
+                self.assertEqual(get(task)['act']['route']['stage'],'work')
+                with server.database() as db:
+                    workflow.mutate(db,actors['executor'],'measure-result',task,
+                                    dict(measure=measure['id'],result='Выполнено',delay='Замена инструмента'))
+            step('production','check')
+            submitted = get(task)['act']['route']
+            self.assertEqual(submitted['stage'],'check')
+            self.assertEqual(submitted['events'][-1]['values'],{})
             task = 14
             with self.assertRaises(workflow.WorkflowError):
                 step('engineer','redirect')
@@ -533,7 +551,8 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     workflow.mutate(db,actors['executor'],'measure-result',task,
                                     dict(measure=m['id'],result='Готово',delay='Ожидание инструмента'))
-                step('production','check',work='Заменён инструмент')
+                step('production','check',note='Готово к контролю')
+                self.assertEqual(get(task)['act']['route']['events'][-1]['values'],{'note':'Готово к контролю'})
                 step('engineer','review',check='В допуске')
                 if task == 4:
                     step('engineer','tech_again',opinion='Повторно')
