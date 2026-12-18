@@ -674,13 +674,13 @@ def mutate(connection, user, operation, task_id, data):
             authorize(user, ())
         if act:
             return {'number':act[0]}
-        route = act_route.new(data.get('direction', task[2].get('direction')), WorkflowError)
+        route = act_route.new(data.get('direction', task[2].get('direction')), WorkflowError, user[0])
         today = local_day()
         number = f'ОК-{task_id}/{today:%y}'
         connection.execute("INSERT INTO control_acts(task,number,issued,author,status) VALUES (?,?,?,?,'open')",
                            (task_id,number,today.isoformat(),user[0]))
         connection.execute('INSERT INTO act_routes VALUES (?,?)', (task_id, json_text(route)))
-        change_journal_act(connection,entry,number,'На согласовании')
+        change_journal_act(connection,entry,number,'Оформлено')
         audit(connection,user,'Оформлен акт ОК',number)
         return {'number':number}
     if not act or act[1]!='open':
@@ -728,6 +728,8 @@ def mutate(connection, user, operation, task_id, data):
         route = json.loads(saved_route[0])
         event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants)
         stage = event['stage']
+        if stage=='issued':
+            change_journal_act(connection,entry,number,'На согласовании')
         if stage in ('tech','design') and not event['back']:
             previous = route.get('plan',[])
             keep = [m for m in previous if m['stage']!=stage]

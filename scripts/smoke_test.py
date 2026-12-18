@@ -204,7 +204,8 @@ class JournalSmokeTest(unittest.TestCase):
                 action(head,'approve',task,dict(decision='Допустить'))
             with self.assertRaises(workflow.WorkflowError):
                 action(planner,'route',task,dict(version=0,target='facts'))
-            action(head,'route',task,dict(version=0,target='facts'))
+            action(inspector,'route',task,dict(version=0,target='head'))
+            action(head,'route',task,dict(version=1,target='facts'))
             with self.assertRaises(workflow.WorkflowError):
                 action(head,'route',task,dict(version=0,target='facts'))
             # Simulate an existing pre-v.11 act for the legacy compatibility checks below.
@@ -303,6 +304,17 @@ class JournalSmokeTest(unittest.TestCase):
 
             self.assertEqual(get(7)['act']['status'],'approved')
             self.assertEqual(get(6)['act']['route']['stage'],'final')
+            task = 12
+            issued = get(task,'engineer')['act']
+            self.assertEqual(issued['route']['stage'],'issued')
+            self.assertEqual(issued['route']['events'],[])
+            self.assertFalse(issued['measures'])
+            with self.assertRaises(workflow.WorkflowError):
+                step('tech','head')
+            with self.assertRaises(workflow.WorkflowError):
+                step('head','facts')
+            step('engineer','head')
+            self.assertEqual(get(task)['act']['route']['stage'],'head')
             task = 10
             start = get(task,'tech')['act']['route']
             self.assertEqual(start['stage'],'tech')
@@ -329,14 +341,15 @@ class JournalSmokeTest(unittest.TestCase):
                 if task == 4:
                     with server.database() as db:
                         workflow.mutate(db,actors['engineer'],'act',task,dict(direction=direction))
+                    step('engineer','head')
                 with self.assertRaises(workflow.WorkflowError):
                     step('head','correct')
                 with server.database() as db:
-                    workflow.mutate(db,actors['head'],'draft',task,dict(version=0,note='Проверить'))
+                    workflow.mutate(db,actors['head'],'draft',task,dict(version=1,note='Проверить'))
                 self.assertEqual(get(task)['act']['route']['draft']['note'],'Проверить')
                 self.assertNotIn('draft',get(task,'tech')['act']['route'])
                 with server.database() as db:
-                    workflow.mutate(db,actors['head'],'material',task,dict(version=0,name='акт.txt',content='YWJj'))
+                    workflow.mutate(db,actors['head'],'material',task,dict(version=1,name='акт.txt',content='YWJj'))
                 self.assertNotIn('files',get(task,'planner')['act']['route'])
                 step('head','correct',reason='Уточнить')
                 self.assertNotIn('draft',get(task)['act']['route'])
@@ -436,7 +449,7 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertTrue(task['act']['route']['options'])
             assign(tech[0],['tech','executor'])
             with self.assertRaises(workflow.WorkflowError) as denied:
-                action(tech,'route',5,version=0,target='facts')
+                action(tech,'route',5,version=1,target='facts')
             self.assertEqual(denied.exception.status,403)
             action(executor,'delegate',11,measure=measure,assignee=tech[0],reason='Замещение')
             with self.assertRaises(workflow.WorkflowError):

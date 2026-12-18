@@ -1,7 +1,7 @@
 'use strict';
 
 const actPhases=[
-  ['Оформлено',['correct'],'ОТК','#d8b4fe'],
+  ['Оформлено',['issued','correct'],'ОТК','#d8b4fe'],
   ['На согласовании в ОТК',['head'],'Начальник ОТК','#f2c14e'],
   ['Описание обстоятельств',['facts'],'Мастер участка','#a9ceff'],
   ['Определение мер',['tech','techlead','design','designlead'],'ОГТ, ОИиР / КО','#ff9f68'],
@@ -124,7 +124,7 @@ function actEditor(task,actions) {
     block('Блок 2 · Несоответствия',c.description,'<p>'+escape([...c.causes,...c.defects].map(code=>[code,data['Код дефекта НП']?.[code]||data['Код причины НП']?.[code]].filter(Boolean).join(' · ')).join(', '))+'</p>')+
     block('Блок 3 · Решения и меры',r.decision || 'Ожидает решения',decisions || 'Решений пока нет')+
     block('Блок 4 · После доработки',act.recheck || 'Результаты повторного контроля',r.events.filter(e=>e.values.check || e.values.work).map(e=>actEvent(r,e)).join('')||'Нет записей')+
-    block('Участники',act.author,[...new Set(r.events.map(e=>e.role+' · '+e.actor))].map(x=>'<p>'+escape(x)+'</p>').join('')||'Согласование начато')+
+    block('Участники',act.author,[...new Set(r.events.map(e=>e.role+' · '+e.actor))].map(x=>'<p>'+escape(x)+'</p>').join('')||escape('Подготовил · '+act.author))+
     block('Реквизиты акта',r.direction+' · '+act.number,day(act.issued)+' · '+requestLink(task.request_id)+' '+(isMaster()?'':taskLink(task.id)));
   const prior=r.events.slice().reverse().find(e=>e.values.decision);
   const review=['tech','design'].includes(r.stage) && own;
@@ -135,6 +135,7 @@ function actEditor(task,actions) {
     '<div class="ae-layout"><div><section class="ae-panel"><h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(r.label))+'</h3>'+
     (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b> · ':'Ответственный · ')+escape(r.owners.join(', '))+'</p>')+
     '<div class="ae-grid">'+fact(done?'Решение':'Коды дефектов',done?r.decision:c.defects.join(', '))+info+'</div>'+
+    (r.stage==='issued'?'<div class="ae-note">Проверьте данные карты и описание несоответствия. При необходимости приложите фото или файл.</div><p>'+escape(c.description)+'</p>':'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (prior && !done && !review?actEvent(r,prior):'')+
     (last && last!==prior && !done && !(review && last.values.decision) && Object.keys(last.values).length?actEvent(r,last):'')+

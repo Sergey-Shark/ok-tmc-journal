@@ -654,6 +654,7 @@ def seed_example_tasks():
     open_act = task('Пример · Согласование акта','УЧ-04')
     card(open_act,1)
     action('engineer','act',open_act,{'direction':'КиГО'})
+    action('engineer','route',open_act,dict(target='head',version=0))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
     def sample_route(task_id, direction, *, for_tech=False, for_execution=False):
@@ -665,16 +666,16 @@ def seed_example_tasks():
                 for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
                                               ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
-                ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
+                ('engineer','head',{}), ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
                 ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
                 ('deputy','analysis',{}), ('engineer','final',{})]):
             action(role,'route',task_id,dict(target=target, version=version, **values))
             if for_execution and target=='design':
-                action('design','route',task_id,dict(target='designlead',version=4,**dict(decision,plan=[])))
-                action('designlead','route',task_id,dict(target='estimate',version=5))
-                action('shop','route',task_id,dict(target='deputy',version=6,resources='Станок',term=due))
-                action('deputy','route',task_id,dict(target='work',version=7))
+                action('design','route',task_id,dict(target='designlead',version=5,**dict(decision,plan=[])))
+                action('designlead','route',task_id,dict(target='estimate',version=6))
+                action('shop','route',task_id,dict(target='deputy',version=7,resources='Станок',term=due))
+                action('deputy','route',task_id,dict(target='work',version=8))
                 break
             if for_tech and target == 'tech':
                 break
@@ -684,7 +685,7 @@ def seed_example_tasks():
     approved = task('Пример · Акт утверждён','УЧ-05')
     card(approved,1)
     number = sample_route(approved,'КиГО')
-    action('head','route',approved,dict(target='done',version=9))
+    action('head','route',approved,dict(target='done',version=10))
     with database() as connection:
         historical = connection.execute("""
             SELECT data FROM records WHERE json_extract(data,'$[20]') > 0 AND
@@ -717,6 +718,9 @@ def seed_example_tasks():
     execution = task('Пример · Выполнение мер','УЧ-11')
     card(execution,1)
     sample_route(execution,'КиГО',for_execution=True)
+    issued = task('Пример · Крышка корпуса DN200','УЧ-12')
+    card(issued,1)
+    action('engineer','act',issued,dict(direction='КиГО'))
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()
