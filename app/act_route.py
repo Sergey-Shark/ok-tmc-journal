@@ -95,14 +95,16 @@ def actions(route):
         else:
             reject('design')
     elif stage == 'estimate':
-        add('deputy', 'Доработка целесообразна', '' if route.get('issues') and route.get('plan') else estimate+' term')
-        reject('designlead', 'Доработка нецелесообразна')
+        shop = route['direction']=='КиГО'
+        confirm = 'Подтвердить возможность доработки' if shop else 'Доработка целесообразна'
+        add('deputy', confirm, '' if route.get('issues') and route.get('plan') else estimate+' term')
+        reject('designlead', 'Доработка невозможна' if shop else 'Доработка нецелесообразна')
     elif stage == 'agree':
         add('deputy', 'Согласовать без доработки')
         reject('designlead')
     elif stage == 'deputy':
-        add('analysis', 'Согласовать решение')
-        reject(branch, 'На повторную оценку' if branch == 'estimate' else 'На повторное согласование')
+        add('analysis', 'Согласовать меры')
+        reject(branch, 'Вернуть на пересмотр')
         reject('designlead', 'Вернуть главному конструктору')
         reject('techlead', 'Вернуть главному технологу')
         reject('correct', 'Вернуть в ОТК')

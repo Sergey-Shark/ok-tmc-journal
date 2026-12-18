@@ -163,8 +163,9 @@ function estimateTable(r,event=null) {
   const previous=r.events.at(-1)?.stage==='deputy'?r.events.at(-2)?.estimates:null;
   const saved=edit?(r.draft?.estimates ?? previous):event.estimates;
   const rows=new Map((saved||[]).map(x=>[x.issue+'-'+x.measure,x]));
-  const assessor=key==='cost'?'руководитель или менеджер проекта':'начальник цеха или его заместитель';
-  const hint=edit?'<p>Целесообразность доработки оценивает '+assessor+'. Решение согласует ЗНУ.'+
+  const guidance=key==='cost'?'Руководитель или менеджер проекта оценивает целесообразность доработки по стоимости и сроку.':
+    'Начальник цеха или его заместитель проверяет, хватит ли ресурсов для доработки в указанный срок.';
+  const hint=edit?'<p>'+guidance+' Меры согласует ЗНУ.'+
     (items.length>1?' Снимите отметку, если мероприятие не относится к этому НП.':'')+'</p>':'';
   return '<div class="ap-plans ae-estimates">'+hint+items.map((item,i)=>{
     const lines=plan.map((m,j)=>{
@@ -205,6 +206,8 @@ function actInputs(task) {
   const main=primary.length || returns.length ? '<form class="ae-step">'+
     (['issued','correct'].includes(r.stage)?issueEditor(task):'')+fields+
     (r.stage==='estimate' && r.issues?.length && r.plan?.length?estimateTable(r):'')+
+    (r.stage==='deputy' && r.direction==='КиГО' && r.decision==='Доработать'?
+      '<div class="ae-note">Цех подтвердил возможность доработки. Оцените её целесообразность и согласуйте меры или верните их в цех на пересмотр.</div>':'')+
     (r.stage==='analysis' && primary.length?classification(r):'')+
     (planning?'<fieldset class="ap-editor" aria-label="Мероприятия" '+(locked?'disabled':'')+'>'+
       '<div class="ae-note">Чтобы добавить мероприятия, сначала выберите решение по акту.</div>'+

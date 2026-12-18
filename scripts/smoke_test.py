@@ -498,6 +498,9 @@ class JournalSmokeTest(unittest.TestCase):
                 step(designer,'designlead',**decision)
                 self.assertEqual(get(task,'designlead')['act']['route']['owners'],['Гончаров Александр Александрович'])
                 step('designlead','estimate')
+                labels = {o['target']:o['label'] for o in get(task,manager)['act']['route']['options']}
+                self.assertEqual(labels['deputy'],'Подтвердить возможность доработки' if direction=='КиГО' else 'Доработка целесообразна')
+                self.assertEqual(labels['designlead'],'Доработка невозможна' if direction=='КиГО' else 'Доработка нецелесообразна')
                 estimates = [dict(issue=i,measure=0,term=f'2027-01-1{i}',cost=str(123+i),resources='Станок') for i in range(len(rows))]
                 estimate = dict(estimates=estimates,deputy=actors['deputy'][0])
                 with self.assertRaises(workflow.WorkflowError):
@@ -511,6 +514,13 @@ class JournalSmokeTest(unittest.TestCase):
                     step(other,'deputy',**estimate)
                 step(manager,'deputy',**estimate)
                 assigned = get(task,'deputy')['act']['route']
+                actions = {o['target']:o['label'] for o in assigned['options']}
+                self.assertEqual(actions['analysis'],'Согласовать меры')
+                self.assertEqual(actions['estimate'],'Вернуть на пересмотр')
+                if direction=='КиГО':
+                    step('deputy','estimate',reason='Уточните срок')
+                    self.assertEqual(get(task,manager)['act']['route']['stage'],'estimate')
+                    step(manager,'deputy',**estimate)
                 self.assertEqual(assigned['owners'],['Кузнецов Сергей Юрьевич'])
                 self.assertEqual([x['term'] for x in assigned['events'][-1]['estimates']],[x['term'] for x in estimates])
                 step('deputy','analysis')
