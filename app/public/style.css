@@ -909,8 +909,7 @@ main:has(>.ae)>.page-heading,main:has(>.ae)>.act-log {display:none}
 @media(max-width:1300px){.ae-path{grid-template-columns:repeat(4,1fr)}}
 @media(max-width:920px){.ae-layout{grid-template-columns:1fr}.ae-path{grid-template-columns:repeat(2,1fr)}.ae fieldset .ae-grid{grid-template-columns:1fr}}
 body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
-.ae .ae-extra,.ae .ae-choice {display:block}
-.ae .ae-extra {font-size:11px;color:var(--sub)}
+.ae .ae-choice {display:block}
 .ae .ae-choice small {color:#b4bfd8;margin-left:22px;text-transform:none;font-weight:500;font-size:11px}
 .ae input[type=radio] {display:inline-block;min-height:0;padding:0}
 .ae h4.red,.ae .ae-line b,.ae .ae-measure span {background:transparent}

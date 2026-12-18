@@ -303,6 +303,24 @@ class JournalSmokeTest(unittest.TestCase):
 
             self.assertEqual(get(7)['act']['status'],'approved')
             self.assertEqual(get(6)['act']['route']['stage'],'final')
+            task = 10
+            start = get(task,'tech')['act']['route']
+            self.assertEqual(start['stage'],'tech')
+            self.assertFalse(start['decision'])
+            self.assertFalse(start.get('plan'))
+            self.assertEqual(set(start['decisions']),{'Брак','Допустить','Доработать'})
+            self.assertFalse(get(task,'design')['act']['route']['options'])
+            with self.assertRaises(workflow.WorkflowError):
+                step('tech','techlead',decision='Решение факультативно')
+            def row(kind,description):
+                return dict(category=kind,description=description,due='2027-01-15',owner=actors['executor'][0])
+            step('tech','techlead',decision='Доработать',plan=[row('correction','Доработать деталь')])
+            step('techlead','design')
+            self.assertEqual(get(task,'design')['act']['route']['plan'][0]['author'],actors['tech'][1])
+            step('design','designlead',decision='Доработать',plan=[row('corrective','Уточнить КД')])
+            rows = get(task)['act']['route']['plan']
+            self.assertEqual([(m['author'],m['description']) for m in rows],
+                             [(actors['tech'][1],'Доработать деталь'),(actors['design'][1],'Уточнить КД')])
             task = 6
             step('head','redirect',reason='Уточнить причину')
             step('engineer','design',reason='Дополнить заключение')

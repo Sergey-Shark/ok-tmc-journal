@@ -29,8 +29,7 @@ function actDecision(value) {
     ['Брак','Согласование без доработки','red'],['Допустить','Обоснование допуска → согласование','green']];
   return '<fieldset><legend>Решение по акту</legend><div class="ae-grid">'+choices.map(([name,desc,tone])=>
     '<label class="ae-choice '+tone+'"><input type="radio" name="decision" value="'+name+'" '+(name===value?'checked':'')+'><b>'+name+
-    '</b><small>'+desc+'</small></label>').join('')+'</div><label class="ae-extra"><input type="radio" name="decision" value="Решение факультативно" '+
-    (value==='Решение факультативно'?'checked':'')+'> Решение факультативно</label></fieldset>';
+    '</b><small>'+desc+'</small></label>').join('')+'</div></fieldset>';
 }
 
 function actInputs(task) {

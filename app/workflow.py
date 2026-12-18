@@ -31,7 +31,7 @@ TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наи�
                'instructions': 'Что проверить'}
 MEASUREMENT_FIELDS = ('operation_no', 'parameter', 'tool', 'first', 'first_value',
                       'middle', 'middle_value', 'last', 'last_value', 'np_parts', 'np_decisions', 'note')
-DECISIONS = ('Допустить','Доработать','Брак','Решение факультативно')
+DECISIONS = ('Допустить','Доработать','Брак')
 CONTROL_OPERATION_NUMBER = re.compile(r'[0-9]+(?:\.[0-9]+)*')
 SCHEMA = act_people.SCHEMA + """
 CREATE TABLE IF NOT EXISTS employees(

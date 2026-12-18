@@ -445,7 +445,7 @@ function handleControl(action, id) {
       value:action==='recheck' ? task.act.recheck : ''}), action==='measure-result' ? {measure} : {});
   if (action==='approve') controlMutation('Утвердить акт ОК',task,action,
     '<label>Решение по акту<select required name="decision"><option value="">Выберите решение</option>' +
-    ['Допустить','Доработать','Брак','Решение факультативно'].map(text=>'<option>'+text+'</option>').join('') + '</select></label>');
+    ['Допустить','Доработать','Брак'].map(text=>'<option>'+text+'</option>').join('') + '</select></label>');
 }
 
 function actChoice(label,name,choices,value='') {

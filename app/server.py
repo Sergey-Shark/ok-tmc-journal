@@ -656,10 +656,10 @@ def seed_example_tasks():
     action('engineer','act',open_act,{'direction':'КиГО'})
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
-    def sample_route(task_id, direction, *, for_design=False, for_execution=False):
+    def sample_route(task_id, direction, *, for_tech=False, for_execution=False):
         number = action('engineer','act',task_id,dict(direction=direction))['number']
         decision = dict(decision='Брак')
-        if for_design or for_execution:
+        if for_execution:
             decision = dict(decision='Доработать')
             decision['plan'] = [dict(category=key,description=description,owner=roles['executor'][0],due=limit)
                 for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
@@ -676,7 +676,7 @@ def seed_example_tasks():
                 action('shop','route',task_id,dict(target='deputy',version=6,resources='Станок',term=due))
                 action('deputy','route',task_id,dict(target='work',version=7))
                 break
-            if for_design and target == 'design':
+            if for_tech and target == 'tech':
                 break
         return number
 
@@ -711,9 +711,9 @@ def seed_example_tasks():
         example_request(samples)
     first_queued = task('Крышка DN400 с наплавкой','УЧ-08')
     newest_task = task('Переход приварной DN250','УЧ-09',today.isoformat())
-    design_task = task('Пример · Определение мер','УЧ-10')
-    card(design_task,1)
-    sample_route(design_task,'КиГО',for_design=True)
+    tech_task = task('Пример · Определение мер','УЧ-10')
+    card(tech_task,1)
+    sample_route(tech_task,'КиГО',for_tech=True)
     execution = task('Пример · Выполнение мер','УЧ-11')
     card(execution,1)
     sample_route(execution,'КиГО',for_execution=True)
