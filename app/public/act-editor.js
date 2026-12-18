@@ -41,6 +41,41 @@ function actDecision(value) {
     '</b><small>'+desc+'</small></label>').join('')+'</div></fieldset>';
 }
 
+function actDefects(task) {
+  const issues=task.act?.route?.issues;
+  return issues ? [...new Set(issues.map(row=>row.defect))] : task.card?.defects || [];
+}
+
+function issueRow(row={}) {
+  const picker=(field,label)=>{
+    const entries=Object.entries(data[label]||{});
+    return '<select aria-label="'+label+'" data-field="'+field+'"><option value="">'+
+      (entries.length?'Выберите код':'Справочник пуст')+'</option>'+
+      entries.map(([code,name])=>'<option value="'+escape(code)+'" '+(code===row[field]?'selected':'')+'>'+
+        escape(code+' — '+name)+'</option>').join('')+'</select>';
+  };
+  return '<div class="ae-issue"><span></span><input aria-label="№ изделия" data-field="serial" maxlength="200" value="'+escape(row.serial)+'">'+
+    '<textarea aria-label="Описание несоответствия" data-field="description" maxlength="16000">'+escape(row.description)+'</textarea>'+
+    picker('cause','Код причины НП')+picker('defect','Код дефекта НП')+
+    '<button type="button" class="button secondary" data-remove-issue aria-label="Удалить несоответствие">×</button></div>';
+}
+
+function issueEditor(task) {
+  const {act:{route:r},fields,card}=task;
+  const rows=r.draft?.issues ?? r.issues ?? [{serial:fields.serial,description:card.description}];
+  return '<section class="ae-issues"><div class="ap-tools"><h4>Описание несоответствий</h4>'+
+    '<button type="button" class="button secondary" data-add-issue>+ Строка</button></div>'+
+    '<div class="ae-issue-head"><b>№</b><b>№ изделия</b><b>Описание несоответствия</b><b>Код причины НП</b><b>Код дефекта НП</b></div>'+
+    '<div class="ae-issue-list">'+rows.map(issueRow).join('')+'</div>'+
+    '<p>Для отправки в ОТК выберите оба кода в каждой строке. Черновик можно сохранить без кодов.</p></section>';
+}
+
+function issueSummary(rows) {
+  return rows.map(row=>'<article><b>'+escape([row.serial,row.description].filter(Boolean).join(' · '))+'</b>'+
+    [['Код причины НП',row.cause],['Код дефекта НП',row.defect]].map(([label,code])=>
+      '<div>'+escape([label,code,data[label]?.[code]].filter(Boolean).join(' · '))+'</div>').join('')+'</article>').join('');
+}
+
 function actInputs(task) {
   const r=task.act.route;
   const primary=r.options.filter(o=>!o.back);
@@ -53,7 +88,7 @@ function actInputs(task) {
     textField(r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
   const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'">'+(o.back?'← ':'')+escape(o.label)+(o.back?'':' →')+'</button>';
   const main=primary.length || returns.length ? '<form class="ae-step">'+
-    fields+
+    (['issued','correct'].includes(r.stage)?issueEditor(task):'')+fields+
     (planning?measureTables(r,true):'')+
     textField('Комментарий к шагу'+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
     '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
@@ -64,6 +99,7 @@ function actInputs(task) {
 function actEvent(r,e,history=false) {
   return '<article><small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small><b>'+escape(e.title)+' → '+escape(e.action)+'</b>'+
     Object.entries(e.values).map(([k,v])=>'<div>'+escape(r.fields[k])+' · '+escape(v)+'</div>').join('')+
+    (history && e.issues?issueSummary(e.issues):'')+
     (history?(e.plan||[]).map(m=>'<div>'+escape([planKinds[m.category],m.description,m.name,day(m.due)].join(' · '))+'</div>').join(''):'')+'</article>';
 }
 
@@ -121,7 +157,7 @@ function actEditor(task,actions) {
   const info=done?fact('Утвердил',act.approver)+fact('Дата',last && new Date(last.at).toLocaleDateString('ru-RU')):
     fact('НП из проверенных',c.np+' из '+c.checked+' шт.')+fact('Подготовил',act.author);
   const blocks=block('Блок 1 · ТМЦ',f.product,'<div class="ae-grid">'+Object.entries(f).filter(([k,v])=>v).map(([k,v])=>fact(taskFields[k]||k,v)).join('')+'</div>')+
-    block('Блок 2 · Несоответствия',c.description,'<p>'+escape([...c.causes,...c.defects].map(code=>[code,data['Код дефекта НП']?.[code]||data['Код причины НП']?.[code]].filter(Boolean).join(' · ')).join(', '))+'</p>')+
+    block('Блок 2 · Несоответствия',r.issues?'Строк · '+r.issues.length:c.description,r.issues?issueSummary(r.issues):'<p>'+escape([...c.causes,...c.defects].map(code=>[code,data['Код дефекта НП']?.[code]||data['Код причины НП']?.[code]].filter(Boolean).join(' · ')).join(', '))+'</p>')+
     block('Блок 3 · Решения и меры',r.decision || 'Ожидает решения',decisions || 'Решений пока нет')+
     block('Блок 4 · После доработки',act.recheck || 'Результаты повторного контроля',r.events.filter(e=>e.values.check || e.values.work).map(e=>actEvent(r,e)).join('')||'Нет записей')+
     block('Участники',act.author,[...new Set(r.events.map(e=>e.role+' · '+e.actor))].map(x=>'<p>'+escape(x)+'</p>').join('')||escape('Подготовил · '+act.author))+
@@ -134,8 +170,8 @@ function actEditor(task,actions) {
     actRibbon(task)+'<div class="ae-line">Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b> · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
     '<div class="ae-layout"><div><section class="ae-panel"><h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(r.label))+'</h3>'+
     (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b> · ':'Ответственный · ')+escape(r.owners.join(', '))+'</p>')+
-    '<div class="ae-grid">'+fact(done?'Решение':'Коды дефектов',done?r.decision:c.defects.join(', '))+info+'</div>'+
-    (r.stage==='issued'?'<div class="ae-note">Проверьте данные карты и описание несоответствия. При необходимости приложите фото или файл.</div><p>'+escape(c.description)+'</p>':'')+
+    '<div class="ae-grid">'+fact(done?'Решение':'Карта контроля',done?r.decision:'ОК-КРК-'+task.id)+info+'</div>'+
+    (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (prior && !done && !review?actEvent(r,prior):'')+
     (last && last!==prior && !done && !(review && last.values.decision) && Object.keys(last.values).length?actEvent(r,last):'')+
@@ -156,6 +192,14 @@ document.addEventListener('click',async e=>{
   if (!btn) return;
   const {root,task,version}=actContext(btn);
   const {tab,next,addPlan}=btn.dataset;
+  if (btn.hasAttribute('data-add-issue')) {
+    const list=root.querySelector('.ae-issue-list');
+    if (list.children.length>=36) return notify('В акте допускается до 36 строк',true);
+    list.insertAdjacentHTML('beforeend',issueRow());
+    list.lastElementChild.querySelector('input').focus();
+    return;
+  }
+  if (btn.hasAttribute('data-remove-issue')) return btn.closest('.ae-issue').remove();
   if (addPlan) {
     const lines=btn.closest('section').querySelector('.ap-lines');
     lines.insertAdjacentHTML('beforeend',planRow({category:addPlan},true));
@@ -171,6 +215,17 @@ document.addEventListener('click',async e=>{
   if (!next && !btn.hasAttribute('data-save-act')) return;
   const form=btn.closest('form') || root.querySelector('.ae-step');
   const fields=Object.fromEntries(new FormData(form));
+  if (form.querySelector('.ae-issues')) {
+    fields.issues=[...form.querySelectorAll('.ae-issue')].map(row=>
+      Object.fromEntries([...row.querySelectorAll('[data-field]')].map(el=>[el.dataset.field,el.value.trim()])));
+    if (next) {
+      const missing=[...form.querySelectorAll('[data-field]:not([data-field=serial])')].find(el=>!el.value.trim());
+      if (missing) {
+        missing.focus();
+        return notify('Заполните поле «'+missing.getAttribute('aria-label')+'»',true);
+      }
+    }
+  }
   if (form.querySelector('.ap-plans') && (!next || ['designlead','techlead'].includes(next))) {
     fields.plan=[...form.querySelectorAll('[data-plan-row]')].map(row=>({
       category:row.dataset.planRow,description:row.querySelector('textarea').value,

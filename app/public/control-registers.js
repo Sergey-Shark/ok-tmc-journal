@@ -198,7 +198,7 @@ function controlResultsReport() {
     const operation = controlOperation(fields);
     const status = card ? card.np ? 'Не соответствует' : 'Соответствует' : 'Ожидает контроля';
     const actState = act ? controlActStage(task).label : card?.np ? 'Требуется акт' : '';
-    const code = card?.defects || [];
+    const code = actDefects(task);
     const owner = task.inspector || task.assignee_name;
     return {date,operation,status,owner,actState,code,search:[task.id,fields.product,fields.lot,task.request_id,owner].join(' '),
       cells:[date?day(date):'—',escape(operation),escape(fields.product)+controlSub(fields.lot),

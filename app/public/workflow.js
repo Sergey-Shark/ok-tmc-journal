@@ -94,7 +94,7 @@ function employeeQueue() {
     const own = task.assignee===user.id;
     if (!task.card && own) items.push({task,kind:'inspect',due:task.due});
     if (!task.card && !own && task.creator_id===user.id) items.push({task,kind:'issued',due:task.due});
-    if (task.card?.np && !task.act && ((own && canAct('inspector')) || canAct('head','engineer'))) {
+    if (task.card?.np && !task.act && canAct('engineer')) {
       items.push({task,kind:'act',due:''});
     }
     if (task.act?.status!=='open') continue;
@@ -299,7 +299,7 @@ function taskDetail(task, view='task') {
   let actCard = '';
   if (card?.np && !act) {
     actCard = reportCard('Акт операционного контроля','По карте выявлено несоответствие',
-      empty('Акт по карте ещё не оформлен'),(ownsTask && canAct('inspector')) || canAct('engineer','head') ?
+      empty('Акт по карте ещё не оформлен'),canAct('engineer') ?
         controlButton('act','Оформить акт ОК',task.id,true) : '');
   } else if (act) {
     const isOpen = act.status==='open';
@@ -357,9 +357,7 @@ function createControlCard(task) {
     entrySection('Объём и результаты контроля','quantity',textField('Дата контроля','date',{type:'date',required:true,value:today}) +
     textField('Проверено, шт.','checked',{type:'number',required:true,min:1,max:task.check_quantity,value:task.check_quantity}) +
     textField('Количество НП, шт.','np',{type:'number',required:true,value:0}))+
-    entrySection('Несоответствия','act',textField('Коды дефектов через запятую','defects') +
-    textField('Коды причин через запятую','causes') +
-    textField('Описание несоответствия','description',{type:'textarea',limit:16000}))+
+    entrySection('Несоответствия','act',textField('Описание несоответствия','description',{type:'textarea',limit:16000}))+
     entrySection('Измерения','control','<div id="measurement-lines" class="entry-wide">' +
     controlMeasurement(0,task.fields.operation_no) + '</div>'+
     '<button type="button" class="button secondary" id="more-measurements">Добавить параметр</button>')+
@@ -368,8 +366,7 @@ function createControlCard(task) {
       const values=Object.fromEntries(form);
       const measurements=Array.from({length:count},(_,i)=>Object.fromEntries(measurementFields.map(([key])=>[key,values[key+'-'+i]])));
       return postJSON('workflow/'+task.id+'/card',{
-        date:values.date,checked:Number(values.checked),np:Number(values.np),defects:values.defects,
-        causes:values.causes,description:values.description,notes:values.notes,measurements
+        date:values.date,checked:Number(values.checked),np:Number(values.np),description:values.description,notes:values.notes,measurements
       });
     });
   $('#more-measurements').onclick=()=>{

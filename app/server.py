@@ -613,6 +613,15 @@ def seed_example_tasks():
     if not {'planner','inspector','engineer','executor','head',*workflow.act_route.ROLES} <= roles.keys():
         return
 
+    with database() as connection:
+        for key,code,label in [('Код причины НП','П120','Ошибка технологии'),
+                               ('Код дефекта НП','Д1','Отклонение от шероховатости')]:
+            old = connection.execute('SELECT value FROM meta WHERE key=?',(key,)).fetchone()
+            entries = json.loads(old[0]) if old else {}
+            entries.setdefault(code,label)
+            connection.execute('INSERT OR REPLACE INTO meta VALUES (?,?)',(key,encode(entries)))
+    issues = [dict(serial='1',description='Шероховатость превышает требование КД',cause='П120',defect='Д1')]
+
     def action(role, operation, task, data):
         with database() as connection:
             return workflow.mutate(connection,roles[role],operation,task,data)
@@ -643,7 +652,6 @@ def seed_example_tasks():
     def card(task_id, np):
         action('inspector','card',task_id,dict(date=today.isoformat(),checked=5,np=np,
                description='Шероховатость превышает требование КД' if np else '',
-               defects='Д1' if np else '',causes='П120' if np else '',
                measurements=[dict(operation_no='25',parameter='Ra не более 0,4',tool='Профилометр',
                                   first='№ 1',first_value='0,64' if np else '0,32')]))
 
@@ -654,7 +662,7 @@ def seed_example_tasks():
     open_act = task('Пример · Согласование акта','УЧ-04')
     card(open_act,1)
     action('engineer','act',open_act,{'direction':'КиГО'})
-    action('engineer','route',open_act,dict(target='head',version=0))
+    action('engineer','route',open_act,dict(target='head',version=0,issues=issues))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
     def sample_route(task_id, direction, *, for_tech=False, for_execution=False):
@@ -666,7 +674,7 @@ def seed_example_tasks():
                 for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
                                               ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
-                ('engineer','head',{}), ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
+                ('engineer','head',dict(issues=issues)), ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
                 ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
                 ('deputy','analysis',{}), ('engineer','final',{})]):

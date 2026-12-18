@@ -531,11 +531,32 @@ def create_task(connection, user, data):
     audit(connection,user,'Назначено задание ОТК',f'Задание № {task} · заявка № {request_id}')
     return task
 
-def split_codes(value):
-    codes = list(dict.fromkeys(token.upper() for token in re.split(r'[\s,;]+',value) if token))
-    if len(codes)>11 or any(len(code)>30 for code in codes):
-        raise WorkflowError('Допускается до 11 кодов каждого типа')
-    return codes
+def act_issues(db, rows, draft=False):
+    if not isinstance(rows,list) or len(rows)>36 or (not rows and not draft):
+        raise WorkflowError('Добавьте от 1 до 36 строк несоответствий')
+    catalogs = {key:json.loads(raw) for key,raw in db.execute(
+        "SELECT key,value FROM meta WHERE key IN ('Код причины НП','Код дефекта НП')")}
+    issues = []
+    for i, row in enumerate(rows,1):
+        if not isinstance(row,dict):
+            raise WorkflowError('Проверьте строку несоответствия')
+        issue = dict(serial=text(row,'serial',200),description=text(row,'description',16000))
+        if not draft and not issue['description']:
+            raise WorkflowError(f'Строка {i} · укажите описание несоответствия')
+        for field, label in [('cause','Код причины НП'),('defect','Код дефекта НП')]:
+            code = text(row,field,30)
+            if (code or not draft) and (not code or code not in catalogs.get(label,{})):
+                raise WorkflowError(f'Строка {i} · выберите «{label}» из справочника')
+            issue[field] = code
+        issues.append(issue)
+    for field in ('cause','defect'):
+        if len({r[field] for r in issues if r[field]})>11:
+            raise WorkflowError('Журнал поддерживает до 11 разных кодов каждого типа')
+    return issues
+
+
+def issue_codes(issues, field):
+    return list(dict.fromkeys(row[field] for row in issues if row[field]))
 
 
 def submit_card(connection, user, task_id, data, task):
@@ -553,8 +574,8 @@ def submit_card(connection, user, task_id, data, task):
         raise WorkflowError('Количество НП не может превышать проверенное, а проверенное — объём задания')
     control_day = iso_date(data,'date')
     description = text(data,'description',16000, bool(rejected))
-    defects = split_codes(text(data,'defects',400, bool(rejected)))
-    causes = split_codes(text(data,'causes',400))
+    if data.get('defects') or data.get('causes'):
+        raise WorkflowError('Коды причины и дефекта указывает инженер ОТК в акте')
     measurements = data.get('measurements')
     if not isinstance(measurements,list) or not 1 <= len(measurements) <= 36:
         raise WorkflowError('Заполните от 1 до 36 строк карты контроля')
@@ -569,7 +590,7 @@ def submit_card(connection, user, task_id, data, task):
             raise WorkflowError('Укажите фактические результаты или примечание по каждому параметру')
         parsed.append(line)
     card = dict(date=control_day, checked=checked, np=rejected, description=description,
-                defects=defects, causes=causes, measurements=parsed, notes=text(data,'notes',3000))
+                defects=[], causes=[], measurements=parsed, notes=text(data,'notes',3000))
     serial = connection.execute("SELECT COALESCE(MAX(CAST(json_extract(data,'$[0]') AS INTEGER)),0)+1 FROM records").fetchone()[0]
     row = [''] * 62
     row[0:3] = [serial,control_day,fields['product']]
@@ -579,8 +600,6 @@ def submit_card(connection, user, task_id, data, task):
         row[idx] = fields[key]
     row[16] = f'ОК-КРК-{task_id}'
     row[18:21] = [quantity,checked,rejected]
-    row[21:21+len(causes)] = causes
-    row[32:32+len(defects)] = defects
     row[43] = 'Несоответствует' if rejected else 'Соответствует'
     row[45:47] = [description,user[1]]
     row[50] = card['notes']
@@ -591,9 +610,13 @@ def submit_card(connection, user, task_id, data, task):
     return entry
 
 
-def change_journal_act(connection, entry, number, decision):
+def change_journal_act(connection, entry, number, decision, issues=None):
     row = json.loads(connection.execute('SELECT data FROM records WHERE id=?',(entry,)).fetchone()[0])
     row[44],row[47] = number,decision
+    if issues is not None:
+        for start,field in [(21,'cause'),(32,'defect')]:
+            codes = issue_codes(issues,field)
+            row[start:start+11] = codes + ['']*(11-len(codes))
     connection.execute('UPDATE records SET data=? WHERE id=?',(json_text(row),entry))
 
 
@@ -670,11 +693,11 @@ def mutate(connection, user, operation, task_id, data):
     people = act_people.directory(connection)
     grants = act_people.assigned(people,user)
     if operation=='act':
-        if not (grants.intersection(act_route.OTK) or ('inspector' in grants and user[0]==task[0])):
+        if 'engineer' not in grants:
             authorize(user, ())
         if act:
             return {'number':act[0]}
-        route = act_route.new(data.get('direction', task[2].get('direction')), WorkflowError, user[0])
+        route = act_route.new(data.get('direction', task[2].get('direction')), WorkflowError)
         today = local_day()
         number = f'ОК-{task_id}/{today:%y}'
         connection.execute("INSERT INTO control_acts(task,number,issued,author,status) VALUES (?,?,?,?,'open')",
@@ -703,6 +726,10 @@ def mutate(connection, user, operation, task_id, data):
                 raise WorkflowError('Этап изменился. Обновите карточку.',409)
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
+                if 'issues' in data:
+                    if route['stage'] not in ('issued','correct'):
+                        raise WorkflowError('Изменять несоответствия может инженер при оформлении',403)
+                    fields['issues'] = act_issues(connection,data['issues'],draft=True)
                 if 'plan' in data:
                     fields['plan'] = measure_plan(data['plan'],people,user,route['stage'],True)
                 connection.execute('INSERT OR REPLACE INTO act_drafts VALUES (?,?,?)',
@@ -728,8 +755,10 @@ def mutate(connection, user, operation, task_id, data):
         route = json.loads(saved_route[0])
         event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants)
         stage = event['stage']
-        if stage=='issued':
-            change_journal_act(connection,entry,number,'На согласовании')
+        if stage in ('issued','correct'):
+            issues = act_issues(connection,data.get('issues'))
+            route['issues'] = event['issues'] = issues
+            change_journal_act(connection,entry,number,'На согласовании',issues)
         if stage in ('tech','design') and not event['back']:
             previous = route.get('plan',[])
             keep = [m for m in previous if m['stage']!=stage]
@@ -946,6 +975,11 @@ def workbook_document(task, kind, dictionaries):
             issued_sheet.title = title if page==1 else f'{title} л{page}'
         book.active = 0
     else:
+        route = act.get('route') or {}
+        issues = route.get('draft',{}).get('issues',route.get('issues'))
+        if issues is not None:
+            card = dict(card,causes=issue_codes(issues,'cause'),defects=issue_codes(issues,'defect'),
+                        description='\n'.join(' · '.join(filter(None,[r['serial'],r['description'],r['cause'],r['defect']])) for r in issues))
         issued = dt.date.fromisoformat(act['issued'])
         assign({'G4':act['number'],'I4':issued,'L4':'Лист: 1','N4':'Листов: 3',
                 'A6':data['drawing'] or data['product'],'C6':data['designation'],'D6':data['area'],

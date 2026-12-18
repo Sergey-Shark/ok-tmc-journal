@@ -186,10 +186,13 @@ class JournalSmokeTest(unittest.TestCase):
             task = action(head,'task',None,dict(assigned,item=first,control_no='090',standard='Подмена'))['id']
             self.assertEqual(state(request_id)['stage'],'in_progress')
             self.assertEqual(state(request_id)['unassigned_count'],1)
-            card = dict(date='2026-12-07',checked=2,np=1,defects='Д1',description='Шероховатость',
+            card = dict(date='2026-12-07',checked=2,np=1,description='Шероховатость',
                         measurements=[dict(parameter='Ra',first_value='0,64')])
             with self.assertRaises(workflow.WorkflowError):
                 action(inspector,'card',task,dict(card,checked=3))
+            for field in ('causes','defects'):
+                with self.assertRaises(workflow.WorkflowError):
+                    action(inspector,'card',task,{**card,field:'Д1'})
             entry = action(inspector,'card',task,card)['entry']
             self.assertEqual(state(request_id)['stage'],'assigning')
             good = action(head,'task',None,dict(assigned,item=second,control_no='020',standard='Учебный стандарт'))['id']
@@ -199,12 +202,22 @@ class JournalSmokeTest(unittest.TestCase):
                 action(inspector,'act',good,{})
             self.assertEqual(outcome.exception.status,409)
             self.assertEqual(state(request_id)['stage'],'awaiting_decision')
-            number = action(inspector,'act',task,dict(direction='ЗРА'))['number']
+            engineer = (4,'Инженер','engineer')
+            with self.assertRaises(workflow.WorkflowError):
+                action(inspector,'act',task,dict(direction='ЗРА'))
+            number = action(engineer,'act',task,dict(direction='ЗРА'))['number']
+            with server.database() as db:
+                db.executemany('INSERT OR REPLACE INTO meta VALUES (?,?)',[
+                    ('Код причины НП',json.dumps({'П120':'Ошибка технологии'})),
+                    ('Код дефекта НП',json.dumps({'Д1':'Шероховатость'}))])
             with self.assertRaises(workflow.WorkflowError):
                 action(head,'approve',task,dict(decision='Допустить'))
             with self.assertRaises(workflow.WorkflowError):
                 action(planner,'route',task,dict(version=0,target='facts'))
-            action(inspector,'route',task,dict(version=0,target='head'))
+            issues = [dict(serial='1',description='Шероховатость',cause='П120',defect='Д1')]
+            with self.assertRaises(workflow.WorkflowError):
+                action(inspector,'route',task,dict(version=0,target='head',issues=issues))
+            action(engineer,'route',task,dict(version=0,target='head',issues=issues))
             action(head,'route',task,dict(version=1,target='facts'))
             with self.assertRaises(workflow.WorkflowError):
                 action(head,'route',task,dict(version=0,target='facts'))
@@ -313,8 +326,27 @@ class JournalSmokeTest(unittest.TestCase):
                 step('tech','head')
             with self.assertRaises(workflow.WorkflowError):
                 step('head','facts')
-            step('engineer','head')
-            self.assertEqual(get(task)['act']['route']['stage'],'head')
+            issue = dict(serial='1',description='Ra 0,64',cause='П120',defect='Д1')
+            for invalid in [[],[dict(issue,cause='')],[dict(issue,defect='')],[dict(issue,defect='П120')]]:
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','head',issues=invalid)
+            with server.database() as db:
+                workflow.mutate(db,actors['engineer'],'draft',task,dict(version=0,issues=[dict(issue,cause='')]))
+            self.assertEqual(get(task,'engineer')['act']['route']['draft']['issues'][0]['cause'],'')
+            step('engineer','head',issues=[issue,dict(issue,serial='2')])
+            submitted = get(task)
+            self.assertEqual(submitted['act']['route']['stage'],'head')
+            self.assertEqual(submitted['card']['defects'],[])
+            self.assertEqual(submitted['card']['causes'],[])
+            self.assertNotEqual(submitted['card']['description'],issue['description'])
+            with server.database() as db:
+                values = json.loads(db.execute('SELECT data FROM records WHERE id=?',(submitted['entry'],)).fetchone()[0])
+                self.assertEqual(values[21:23],['П120',''])
+                self.assertEqual(values[32:34],['Д1',''])
+            book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(submitted,'act',{})))
+            self.assertEqual(book.active['B40'].value,'П120')
+            self.assertEqual(book.active['H40'].value,'Д1')
+            book.close()
             task = 10
             start = get(task,'tech')['act']['route']
             self.assertEqual(start['stage'],'tech')
@@ -341,7 +373,7 @@ class JournalSmokeTest(unittest.TestCase):
                 if task == 4:
                     with server.database() as db:
                         workflow.mutate(db,actors['engineer'],'act',task,dict(direction=direction))
-                    step('engineer','head')
+                    step('engineer','head',issues=[issue])
                 with self.assertRaises(workflow.WorkflowError):
                     step('head','correct')
                 with server.database() as db:
@@ -354,7 +386,7 @@ class JournalSmokeTest(unittest.TestCase):
                 step('head','correct',reason='Уточнить')
                 self.assertNotIn('draft',get(task)['act']['route'])
                 self.assertEqual(get(task)['act']['route']['files'][0]['name'],'акт.txt')
-                step('engineer','head',correction='Уточнено')
+                step('engineer','head',correction='Уточнено',issues=[issue])
                 step('head','facts')
                 facts = get(task,'production')['act']['route']
                 self.assertEqual(facts['label'],'Описание обстоятельств')

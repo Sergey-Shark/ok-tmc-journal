@@ -73,7 +73,7 @@ function headDeskDecisionPanel(requests, inspections, pendingActs, acts, measure
   for (const task of pendingActs) {
     items.push({title:'Задание № '+task.id+' · '+task.fields.product,
       note:'Несоответствующая продукция · '+fmt(task.card.np)+' шт.',
-      kind:'Требуется акт',href:'#workflow/'+task.id+'/act',action:'Оформить акт',act:true});
+      kind:'Требуется акт',href:'#workflow/'+task.id+'/act',action:canAct('engineer')?'Оформить акт':'Открыть карту',act:true});
   }
   for (const task of acts) {
     const stage = controlActStage(task);

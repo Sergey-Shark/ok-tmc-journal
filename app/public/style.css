@@ -943,3 +943,11 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 @media(max-width:1150px){.ap-plan{grid-template-columns:1fr 1fr}.ap-label{display:none}.ap-plan textarea{grid-column:1/-1}}
 .ap-stages {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;color:#a6b6d2}
 .ap-stages span {background:#262f43;color:#c5d3eb;padding:5px 9px;border-radius:14px}
+.ae-issues {overflow-x:auto;counter-reset:issue}
+.ae-issue-head,.ae-issue {display:grid;grid-template-columns:24px 12% 1.6fr 1fr 1fr 32px;gap:8px;align-items:center;min-width:660px;border-radius:8px;padding:8px 10px}
+.ae-issue-head {background:#262f43;color:var(--gold);font-size:11px;text-transform:uppercase}
+.ae-issue {counter-increment:issue;background:#1a2030;border-left:3px solid var(--gold);margin:5px 0}
+.ae-issue>span::before {content:counter(issue)}
+.ae-issue>* {min-width:0}
+.ae .ae-issue :is(input,textarea,select) {width:100%;padding:6px;font-size:12px}
+.ae .ae-issue textarea {min-height:56px;resize:vertical}

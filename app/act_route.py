@@ -16,8 +16,8 @@ GROUPS = ['Согласование ОТК', 'Определение мер', '�
           'Доработка и контроль', 'Утверждение ОТК', 'Утверждён']
 # Stage name, acting roles, position in the compact path.
 STAGES = {
-    'issued': ('Оформление акта', OTK, 0),
-    'correct': ('Корректировка акта в ОТК', OTK, 0),
+    'issued': ('Оформление акта', ('engineer',), 0),
+    'correct': ('Корректировка акта в ОТК', ('engineer',), 0),
     'head': ('Согласование акта в ОТК', ('head',), 0),
     'facts': ('Описание обстоятельств', ('production',), 1),
     'tech': ('Определение мер', ('tech',), 1),
@@ -49,10 +49,10 @@ FIELDS = {
 }
 
 
-def new(direction, error, author):
+def new(direction, error):
     if direction not in ('ЗРА', 'КиГО'):
         raise error('Укажите направление ЗРА или КиГО')
-    return dict(direction=direction, stage='issued', issuer=author, events=[], decision='', reworked=False)
+    return dict(direction=direction, stage='issued', events=[], decision='', reworked=False)
 
 
 def actions(route):
@@ -139,8 +139,6 @@ def view(route, user, roles, decisions, grants):
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
     allowed = bool(grants.intersection(owners)) or user[2] == 'admin'
-    if stage == 'issued' and route['issuer']==user[0] and 'inspector' in grants:
-        allowed = True
     notices = []
     for event in route['events']:
         if event['stage'] == 'head' and not event['back'] and user[1] in RECIPIENTS:
