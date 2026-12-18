@@ -343,6 +343,13 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual(get(task)['act']['route']['files'][0]['name'],'акт.txt')
                 step('engineer','head',correction='Уточнено')
                 step('head','facts')
+                facts = get(task,'production')['act']['route']
+                self.assertEqual(facts['label'],'Описание обстоятельств')
+                self.assertEqual(facts['options'][0]['fields'],['facts'])
+                with self.assertRaises(workflow.WorkflowError):
+                    step('tech','tech',facts='Чужой этап')
+                with self.assertRaises(workflow.WorkflowError):
+                    step('production','tech',facts=' ')
                 step('production','tech',facts='Обработка')
                 decision = dict(decision='Доработать')
                 route = get(task,'tech')['act']['route']

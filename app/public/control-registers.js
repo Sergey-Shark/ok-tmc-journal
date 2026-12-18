@@ -224,8 +224,11 @@ function controlResultsReport() {
 
 function controlActStage(task) {
   const {act} = task;
+  if (act.route) {
+    const phase=actPhaseIndex(act.route);
+    return {...act.route,phase,label:actPhases[phase][0],assigned:act.route.options.some(o=>o.target!=='amend')};
+  }
   if (act.status==='approved') return {label:'Утверждён',index:5,owners:[]};
-  if (act.route) return {...act.route,assigned:act.route.options.some(o=>o.target!=='amend')};
   const latest = act.history?.at(-1)?.action;
   if (latest==='Акт ОК передан на утверждение') {
     return {label:'На утверждении',index:4,owners:['Руководитель ОТК'],assigned:canControl('head')};
@@ -263,7 +266,7 @@ function controlActsReport() {
     return {stage:stage.label,area:fields.area || '—',decision,owner,late:late?'Да':'Нет',mine:stage.assigned?'Да':'Нет',
       open:act.status!=='approved',search:[act.number,fields.product,fields.lot,fields.area,task.request_id,owner].join(' '),
       cells:[actLink(task)+controlSub(day(act.issued)), escape(act.route?.direction || 'ОК'),
-        '<div class="control-act-track" aria-hidden="true">'+Array.from({length:6},(_,i)=>'<i'+(i<=stage.index?' class="current"':'')+'></i>').join('')+'</div>'+
+        '<div class="control-act-track" aria-hidden="true">'+Array.from({length:act.route?actPhases.length:6},(_,i)=>'<i'+(i<=(stage.phase??stage.index)?' class="current"':'')+'></i>').join('')+'</div>'+
           escape(stage.label)+(stage.assigned?controlSub('Ждёт вас'):''),
         escape(fields.area || '—')+controlSub(fields.lot)+requestLink(task.request_id),
         escape(fields.product),fmt(task.card.np),outcome(decision),act.status==='approved'?'—':day(since)+(late?controlSub('Срок меры истёк'):''),

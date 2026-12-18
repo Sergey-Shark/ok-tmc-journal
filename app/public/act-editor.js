@@ -1,25 +1,34 @@
 'use strict';
 
+const actPhases=[
+  ['Оформлено',['correct'],'ОТК','#d8b4fe'],
+  ['На согласовании в ОТК',['head'],'Начальник ОТК','#f2c14e'],
+  ['Описание обстоятельств',['facts'],'Мастер участка','#a9ceff'],
+  ['Определение мер',['tech','techlead','design','designlead'],'ОГТ, ОИиР / КО','#ff9f68'],
+  ['Согласование мер',['estimate','agree','deputy','analysis'],'ЗНУ','#e7d3a8'],
+  ['Выполнение мер',['work'],'Производство','#bef264'],
+  ['Повторное предъявление',['check','review','tech_again','lead_again','design_again'],'ОТК, ОГТ, ОИиР / КО','#93c5fd'],
+  ['На утверждении',['final','redirect'],'Начальник ОТК','#fda4af'],
+  ['Утверждено',['done'],'Начальник ОТК','#14b8a6']
+];
+
+function actPhaseIndex(route) {
+  return actPhases.findIndex(([,keys])=>keys.includes(route.stage));
+}
+
 function actRibbon(task) {
   const {act}=task, r=act.route;
-  const phases=[
-    ['Оформлено',[],'ОТК'],
-    ['Согласование ОТК',['head','correct'],'Начальник ОТК'],
-    ['Определение мер',['facts','tech','techlead','design','designlead'],'Производство, ОГТ, ОИиР / КО'],
-    ['Согласование решения',['estimate','agree','deputy','analysis'],r.direction==='ЗРА'?'Менеджер проекта, ЗНУ':'Начальник цеха, ЗНУ'],
-    ['Доработка',['work'],'Производство'],
-    ['Повторный контроль',['check','review','tech_again','lead_again','design_again'],'ОТК, ОГТ, ОИиР / КО'],
-    ['На утверждении',['final','redirect'],'Начальник ОТК'],
-    ['Утверждено',['done'],'Начальник ОТК']
-  ];
-  const current=phases.findIndex(([,keys])=>keys.includes(r.stage));
-  return '<div class="ae-path">'+phases.map(([title,keys,owner],i)=>{
+  const current=actPhaseIndex(r);
+  return '<div class="ae-path">'+actPhases.map(([title,keys,owner],i)=>{
+    if (keys.includes('estimate')) owner=(r.direction==='ЗРА'?'Менеджер проекта':'Начальник цеха')+', ЗНУ';
     const event=r.events.slice().reverse().find(e=>keys.includes(e.stage) && !e.back);
-    const skip=[4,5].includes(i) && !r.reworked && r.decision!=='Доработать' && current>=3;
+    const skip=(keys.includes('work') || keys.includes('check')) && !r.reworked &&
+      ['Брак','Допустить'].includes(r.decision) && current>=actPhaseIndex({stage:'estimate'});
     const state=skip?'skip':i<current || r.stage==='done'?'done':i===current?'now':'';
-    const info=skip?'Не требуется':!i?day(act.issued)+' · '+act.author:
+    if (keys.includes('head') && state==='done') title='Согласовано в ОТК';
+    const info=skip?'Не требуется · '+r.decision:!i && state==='done' && !event?day(act.issued)+' · '+act.author:
       state==='now'?r.owners.join(', '):state==='done' && event?new Date(event.at).toLocaleDateString('ru-RU')+' · '+event.actor:
-      i===7 && act.approver?act.approver:owner;
+      keys.includes('done') && act.approver?act.approver:owner;
     return '<div class="'+state+'"><b>'+(state==='done'?'✓ ':state==='now'?'● ':'')+title+'</b><small title="'+escape(info)+'">'+escape(info)+'</small></div>';
   }).join('')+'</div>';
 }
@@ -103,6 +112,7 @@ function actMeasureRows(task) {
 
 function actEditor(task,actions) {
   const {act,fields:f,card:c}=task, r=act.route, last=r.events.at(-1);
+  const [phase,,,color]=actPhases[actPhaseIndex(r)];
   const own=r.options.some(o=>o.target!=='amend'), done=r.stage==='done';
   const tone=r.decision==='Брак'?'red':r.decision==='Допустить'?'green':'gold';
   const block=(title,summary,body)=>'<details><summary><b>'+title+'</b> '+escape(summary)+'</summary>'+body+'</details>';
@@ -119,7 +129,7 @@ function actEditor(task,actions) {
   const prior=r.events.slice().reverse().find(e=>e.values.decision);
   const review=['tech','design'].includes(r.stage) && own;
   return '<div class="ae" data-act="'+task.id+'"><div class="ae-bar">'+controlLink('controlActs','← Все акты')+
-    '<h2>Акт несоответствия ОК № '+escape(act.number)+' от '+day(act.issued)+'</h2><span class="ae-badge">'+escape(r.label)+'</span><span>'+
+    '<h2>Акт несоответствия ОК № '+escape(act.number)+' от '+day(act.issued)+'</h2><span class="ae-badge" style="background:'+color+'">'+escape(phase)+'</span><span>'+
     escape(f.product)+' · '+r.direction+'</span><div>'+(own?'<button class="button ae-go" data-save-act>Сохранить</button>':'')+actions+'</div></div>'+
     actRibbon(task)+'<div class="ae-line">Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b> · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
     '<div class="ae-layout"><div><section class="ae-panel"><h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(r.label))+'</h3>'+

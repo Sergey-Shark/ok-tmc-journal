@@ -464,7 +464,7 @@ async function refreshAudit() {
 function participantReport() {
   const {rows,roles,tips}=data.participants;
   const admin=data.user.role==='admin';
-  const stages=['Оформление','Согласование ОТК','Определение мер','Согласование решения','Доработка','Повторный контроль','Утверждение ОТК','Утверждён'];
+  const stages=actPhases.map(([name])=>name);
   const columns=['ФИО','Должность','Подразделение','Роли · наведите для подсказки','E-mail для уведомлений'];
   const header='<div class="ap-line">'+columns.map(x=>'<b>'+x+'</b>').join('')+'</div>';
   const people=rows.map(p=>{
