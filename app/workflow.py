@@ -7,6 +7,7 @@ import io
 import json
 import re
 import secrets
+import textwrap
 from copy import deepcopy
 from http.cookies import SimpleCookie
 from itertools import groupby
@@ -531,28 +532,45 @@ def create_task(connection, user, data):
     audit(connection,user,'Назначено задание ОТК',f'Задание № {task} · заявка № {request_id}')
     return task
 
-def act_issues(db, rows, draft=False):
-    if not isinstance(rows,list) or len(rows)>36 or (not rows and not draft):
-        raise WorkflowError('Добавьте от 1 до 36 строк несоответствий')
-    catalogs = {key:json.loads(raw) for key,raw in db.execute(
-        "SELECT key,value FROM meta WHERE key IN ('Код причины НП','Код дефекта НП')")}
+def act_catalog(db, label):
+    saved = db.execute('SELECT value FROM meta WHERE key=?',(label,)).fetchone()
+    return json.loads(saved[0]) if saved else {}
+
+
+def act_issues(db, rows, np, draft=False):
+    if not isinstance(rows,list) or (not rows and not draft):
+        raise WorkflowError('Добавьте несоответствия по каждому изделию')
+    defects = act_catalog(db,'Код дефекта НП')
     issues = []
     for i, row in enumerate(rows,1):
         if not isinstance(row,dict):
             raise WorkflowError('Проверьте строку несоответствия')
-        issue = dict(serial=text(row,'serial',200),description=text(row,'description',16000))
-        if not draft and not issue['description']:
-            raise WorkflowError(f'Строка {i} · укажите описание несоответствия')
-        for field, label in [('cause','Код причины НП'),('defect','Код дефекта НП')]:
-            code = text(row,field,30)
-            if (code or not draft) and (not code or code not in catalogs.get(label,{})):
-                raise WorkflowError(f'Строка {i} · выберите «{label}» из справочника')
-            issue[field] = code
+        issue = dict(serial=text(row,'serial',200),description=text(row,'description',16000),
+                     defect=text(row,'defect',30),cause='')
+        if text(row,'cause',30):
+            raise WorkflowError('Код причины указывает инженер при анализе принятых решений')
+        if not draft and (not issue['serial'] or not issue['description']):
+            raise WorkflowError(f'Строка {i} · укажите номер изделия и описание несоответствия')
+        if (issue['defect'] or not draft) and issue['defect'] not in defects:
+            raise WorkflowError(f'Строка {i} · выберите код дефекта из справочника')
         issues.append(issue)
-    for field in ('cause','defect'):
-        if len({r[field] for r in issues if r[field]})>11:
-            raise WorkflowError('Журнал поддерживает до 11 разных кодов каждого типа')
+    if not draft and len({r['serial'].lower() for r in issues}) != np:
+        raise WorkflowError(f'По карте контроля укажите {np} несоответствующих изделий. Повторите номер для нескольких несоответствий одного изделия.')
     return issues
+
+
+def classify_issues(db, route, codes, draft=False):
+    # The event version fixes the order of the signed rows, including repeated serials.
+    rows = route.get('issues',[])
+    if not rows or not isinstance(codes,list) or len(codes)!=len(rows):
+        raise WorkflowError('Укажите код причины для каждого несоответствия')
+    catalog = act_catalog(db,'Код причины НП')
+    result = []
+    for i,(row,code) in enumerate(zip(rows,codes),1):
+        if not isinstance(code,str) or ((code or not draft) and code not in catalog):
+            raise WorkflowError(f'Изделие № {row["serial"]} · строка {i} · выберите код причины из справочника')
+        result.append(dict(row,cause=code))
+    return result
 
 
 def issue_codes(issues, field):
@@ -616,6 +634,8 @@ def change_journal_act(connection, entry, number, decision, issues=None):
     if issues is not None:
         for start,field in [(21,'cause'),(32,'defect')]:
             codes = issue_codes(issues,field)
+            if len(codes)>11:
+                codes = codes[:10] + [', '.join(codes[10:])]
             row[start:start+11] = codes + ['']*(11-len(codes))
     connection.execute('UPDATE records SET data=? WHERE id=?',(json_text(row),entry))
 
@@ -729,7 +749,11 @@ def mutate(connection, user, operation, task_id, data):
                 if 'issues' in data:
                     if route['stage'] not in ('issued','correct'):
                         raise WorkflowError('Изменять несоответствия может инженер при оформлении',403)
-                    fields['issues'] = act_issues(connection,data['issues'],draft=True)
+                    fields['issues'] = act_issues(connection,data['issues'],card['np'],draft=True)
+                if 'issue_causes' in data:
+                    if route['stage']!='analysis' or not any(not o['back'] for o in state['options']):
+                        raise WorkflowError('Коды причин доступны инженеру при анализе решений',403)
+                    fields['issues'] = classify_issues(connection,route,data['issue_causes'],draft=True)
                 if 'plan' in data:
                     fields['plan'] = measure_plan(data['plan'],people,user,route['stage'],True)
                 connection.execute('INSERT OR REPLACE INTO act_drafts VALUES (?,?,?)',
@@ -756,7 +780,7 @@ def mutate(connection, user, operation, task_id, data):
         event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants)
         stage = event['stage']
         if stage in ('issued','correct'):
-            issues = act_issues(connection,data.get('issues'))
+            issues = act_issues(connection,data.get('issues'),card['np'])
             route['issues'] = event['issues'] = issues
             change_journal_act(connection,entry,number,'На согласовании',issues)
         if stage in ('tech','design') and not event['back']:
@@ -770,9 +794,12 @@ def mutate(connection, user, operation, task_id, data):
             if len(route['plan'])>36:
                 raise WorkflowError('В акте допускается до 36 мер')
             event['plan'] = additions
-        if stage=='deputy' and not event['back']:
+        if stage=='analysis' and not event['back']:
+            issues = classify_issues(connection,route,data.get('issue_causes'))
+            route['issues'] = event['issues'] = issues
+            change_journal_act(connection,entry,number,'На согласовании',issues)
             issue_measures(connection,task_id,route,people)
-        if route['stage'] in ('final', 'done') and connection.execute(
+        if route['stage'] in ('check', 'final', 'done') and connection.execute(
                 'SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL', (task_id,)).fetchone():
             raise WorkflowError('Сначала завершите назначенные меры', 409)
         connection.execute('DELETE FROM act_drafts WHERE task=?',(task_id,))
@@ -896,6 +923,32 @@ def native_remarks(connection):
     return result
 
 
+def act_description(book, number, issues):
+    lines = [' · '.join(filter(None,[f'{i}. Изделие № '+r['serial'],r['defect'],r['cause'],r['description']]))
+             for i,r in enumerate(issues,1)]
+    # The form reserves 25 lines for the description and 11 entries per code list.
+    wrapped = [part for line in lines for paragraph in line.splitlines()
+               for part in textwrap.wrap(paragraph,76)]
+    if len(wrapped)<=25 and all(len(issue_codes(issues,k))<=11 for k in ('defect','cause')):
+        return '\n'.join(lines)
+    annex = book.create_sheet('Несоответствия')
+    annex.column_dimensions['A'].width = 110
+    areas = []
+    for page,start in enumerate(range(0,len(wrapped),36),1):
+        first = annex.max_row+1 if areas else 1
+        heading = annex.cell(first,1,f'Акт {number} · Несоответствия · Приложение, лист {page}')
+        heading.font = openpyxl.styles.Font(bold=True,size=13)
+        for row,line in enumerate(wrapped[start:start+36],first+1):
+            cell = annex.cell(row,1,line)
+            cell.data_type = 's'
+            annex.row_dimensions[row].height = 21
+        areas.append(f'A{first}:A{annex.max_row}')
+    annex.print_area = areas
+    annex.sheet_properties.pageSetUpPr.fitToPage = True
+    annex.page_setup.fitToWidth = annex.page_setup.fitToHeight = 1
+    return f'Несоответствий · {len(lines)}. Номера изделий, коды и описания см. в приложении «Несоответствия».'
+
+
 def workbook_document(task, kind, dictionaries):
     data = task['fields']
     card = task['card']
@@ -979,7 +1032,7 @@ def workbook_document(task, kind, dictionaries):
         issues = route.get('draft',{}).get('issues',route.get('issues'))
         if issues is not None:
             card = dict(card,causes=issue_codes(issues,'cause'),defects=issue_codes(issues,'defect'),
-                        description='\n'.join(' · '.join(filter(None,[r['serial'],r['description'],r['cause'],r['defect']])) for r in issues))
+                        description=act_description(book,act['number'],issues))
         issued = dt.date.fromisoformat(act['issued'])
         assign({'G4':act['number'],'I4':issued,'L4':'Лист: 1','N4':'Листов: 3',
                 'A6':data['drawing'] or data['product'],'C6':data['designation'],'D6':data['area'],
@@ -998,7 +1051,7 @@ def workbook_document(task, kind, dictionaries):
             put('H2',act['approver'])
         for column, desc_column, codes, name in [('B','C',card['causes'],'Код причины НП'),
                                                   ('H','I',card['defects'],'Код дефекта НП')]:
-            for i, code in enumerate(codes,40):
+            for i, code in enumerate(codes[:11],40):
                 put(f'{column}{i}',code)
                 put(f'{desc_column}{i}',dictionaries.get(name,{}).get(code,''))
         if act.get('route'):

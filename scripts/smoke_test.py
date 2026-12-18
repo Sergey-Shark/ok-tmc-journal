@@ -214,7 +214,7 @@ class JournalSmokeTest(unittest.TestCase):
                 action(head,'approve',task,dict(decision='Допустить'))
             with self.assertRaises(workflow.WorkflowError):
                 action(planner,'route',task,dict(version=0,target='facts'))
-            issues = [dict(serial='1',description='Шероховатость',cause='П120',defect='Д1')]
+            issues = [dict(serial='1',description='Шероховатость',defect='Д1')]
             with self.assertRaises(workflow.WorkflowError):
                 action(inspector,'route',task,dict(version=0,target='head',issues=issues))
             action(engineer,'route',task,dict(version=0,target='head',issues=issues))
@@ -326,14 +326,14 @@ class JournalSmokeTest(unittest.TestCase):
                 step('tech','head')
             with self.assertRaises(workflow.WorkflowError):
                 step('head','facts')
-            issue = dict(serial='1',description='Ra 0,64',cause='П120',defect='Д1')
-            for invalid in [[],[dict(issue,cause='')],[dict(issue,defect='')],[dict(issue,defect='П120')]]:
+            issue = dict(serial='1',description='Ra 0,64',defect='Д1')
+            for invalid in [[],[dict(issue,cause='П120')],[dict(issue,serial='')],[issue,dict(issue,serial='2')],[dict(issue,defect='')],[dict(issue,defect='П120')]]:
                 with self.assertRaises(workflow.WorkflowError):
                     step('engineer','head',issues=invalid)
             with server.database() as db:
                 workflow.mutate(db,actors['engineer'],'draft',task,dict(version=0,issues=[dict(issue,cause='')]))
             self.assertEqual(get(task,'engineer')['act']['route']['draft']['issues'][0]['cause'],'')
-            step('engineer','head',issues=[issue,dict(issue,serial='2')])
+            step('engineer','head',issues=[issue,dict(issue,description='Повторное отклонение')])
             submitted = get(task)
             self.assertEqual(submitted['act']['route']['stage'],'head')
             self.assertEqual(submitted['card']['defects'],[])
@@ -341,12 +341,56 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertNotEqual(submitted['card']['description'],issue['description'])
             with server.database() as db:
                 values = json.loads(db.execute('SELECT data FROM records WHERE id=?',(submitted['entry'],)).fetchone()[0])
-                self.assertEqual(values[21:23],['П120',''])
+                self.assertEqual(values[21:23],['',''])
                 self.assertEqual(values[32:34],['Д1',''])
             book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(submitted,'act',{})))
-            self.assertEqual(book.active['B40'].value,'П120')
+            self.assertFalse(book.active['B40'].value)
             self.assertEqual(book.active['H40'].value,'Д1')
             book.close()
+            task = 13
+            analysis = get(task,'engineer')['act']['route']
+            self.assertEqual(analysis['stage'],'analysis')
+            self.assertEqual([i['serial'] for i in analysis['issues']],['1','1','2'])
+            codes = ['П101','П120','П120']
+            for invalid in [[],codes[:2],codes+['П101'],['П101','','П120'],['Д1']*3]:
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','work',issue_causes=invalid)
+            with self.assertRaises(workflow.WorkflowError):
+                step('head','work',issue_causes=codes)
+            with server.database() as db:
+                workflow.mutate(db,actors['engineer'],'draft',task,dict(version=9,issue_causes=['П101','','']))
+            draft = get(task,'engineer')['act']['route']
+            self.assertEqual(draft['draft']['issues'][0]['cause'],'П101')
+            self.assertFalse(draft['issues'][0]['cause'])
+            step('engineer','work',issue_causes=codes)
+            result = get(task)
+            route = result['act']['route']
+            self.assertEqual([i['cause'] for i in route['issues']],codes)
+            self.assertFalse(route['events'][0]['issues'][0]['cause'])
+            self.assertEqual(route['events'][-1]['issues'],route['issues'])
+            with server.database() as db:
+                values = json.loads(db.execute('SELECT data FROM records WHERE id=?',(result['entry'],)).fetchone()[0])
+                self.assertEqual(values[21:23],['П101','П120'])
+                self.assertEqual(values[32:34],['Д1','Д2Л'])
+            book = openpyxl.load_workbook(io.BytesIO(workflow.workbook_document(result,'act',{})))
+            self.assertEqual(len(book.active['B13'].value.splitlines()),3)
+            self.assertEqual(book.active['B40'].value,'П101')
+            book.close()
+            route['issues'] = [dict(route['issues'][0],description=f'Отклонение {i}') for i in range(75)]
+            payload = workflow.workbook_document(result,'act',{})
+            book = openpyxl.load_workbook(io.BytesIO(payload))
+            annex = book['Несоответствия']
+            self.assertIn('Отклонение 74',annex.cell(annex.max_row,1).value)
+            self.assertEqual(len(annex._print_area.ranges),3)
+            book.close()
+            self.assertTrue(render_pdf(payload).startswith(b'%PDF'))
+            task = 14
+            with self.assertRaises(workflow.WorkflowError):
+                step('engineer','redirect')
+            step('engineer','redirect',reason='Уточнить меры')
+            self.assertFalse(get(task)['act']['measures'])
+            step('engineer','tech',reason='Проверить срок')
+            self.assertEqual(get(task)['act']['route']['stage'],'tech')
             task = 10
             start = get(task,'tech')['act']['route']
             self.assertEqual(start['stage'],'tech')
@@ -370,10 +414,11 @@ class JournalSmokeTest(unittest.TestCase):
             step('engineer','design',reason='Дополнить заключение')
             self.assertFalse(get(6,'planner')['act']['route']['options'])
             for task, direction, manager, other in [(4,'ЗРА','project','shop'),(5,'КиГО','shop','project')]:
+                rows = [issue,dict(issue,serial='2')] if task==4 else [issue]
                 if task == 4:
                     with server.database() as db:
                         workflow.mutate(db,actors['engineer'],'act',task,dict(direction=direction))
-                    step('engineer','head',issues=[issue])
+                    step('engineer','head',issues=rows)
                 with self.assertRaises(workflow.WorkflowError):
                     step('head','correct')
                 with server.database() as db:
@@ -386,7 +431,7 @@ class JournalSmokeTest(unittest.TestCase):
                 step('head','correct',reason='Уточнить')
                 self.assertNotIn('draft',get(task)['act']['route'])
                 self.assertEqual(get(task)['act']['route']['files'][0]['name'],'акт.txt')
-                step('engineer','head',correction='Уточнено',issues=[issue])
+                step('engineer','head',correction='Уточнено',issues=rows)
                 step('head','facts')
                 facts = get(task,'production')['act']['route']
                 self.assertEqual(facts['label'],'Описание обстоятельств')
@@ -413,7 +458,9 @@ class JournalSmokeTest(unittest.TestCase):
                 with self.assertRaises(workflow.WorkflowError):
                     step(other,'deputy',**estimate)
                 step(manager,'deputy',**estimate)
-                step('deputy','work')
+                step('deputy','analysis')
+                self.assertFalse(get(task)['act']['measures'])
+                step('engineer','work',issue_causes=['П120']*len(rows))
                 m = get(task)['act']['measures'][0]
                 self.assertEqual(m['category'],'correction')
                 with self.assertRaises(workflow.WorkflowError), server.database() as db:
@@ -431,7 +478,7 @@ class JournalSmokeTest(unittest.TestCase):
                     step('designlead','agree')
                     step(manager,'deputy')
                     step('deputy','analysis')
-                    step('engineer','final')
+                    step('engineer','final',issue_causes=['П120']*len(rows))
                 else:
                     step('engineer','final',opinion='Годно')
                 step('head','done')

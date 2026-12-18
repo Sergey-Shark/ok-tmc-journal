@@ -33,7 +33,8 @@ STAGES = {
     'tech_again': ('Решение ОГТ по доработке', ('tech',), 3),
     'lead_again': ('Согласование доработки ОП / ОГТ', ('techlead',), 3),
     'design_again': ('Решение ОИиР / КО по доработке', ('design',), 3),
-    'analysis': ('Анализ принятых решений в ОТК', OTK, 2),
+    'analysis': ('Анализ принятых решений', ('engineer',), 2),
+    'measures': ('Выполнение мер', ('engineer',), 3),
     'redirect': ('Направление на устранение замечаний', OTK, 4),
     'final': ('Утверждение акта в ОТК', ('head',), 4),
     'done': ('Утверждён', (), 5),
@@ -98,7 +99,7 @@ def actions(route):
         add('deputy', 'Согласовать без доработки')
         reject('designlead')
     elif stage == 'deputy':
-        add('work' if branch == 'estimate' else 'analysis', 'Согласовать решение')
+        add('analysis', 'Согласовать решение')
         reject(branch, 'На повторную оценку' if branch == 'estimate' else 'На повторное согласование')
         reject('designlead', 'Вернуть в ОИиР / КО')
         reject('techlead', 'Вернуть в ОП / ОГТ')
@@ -120,15 +121,21 @@ def actions(route):
         add('designlead', 'Принять решение по доработке', 'decision opinion')
         reject('tech_again', 'Уточнить заключение ОГТ')
     elif stage == 'analysis':
+        if route.get('issues'):
+            if branch == 'estimate' or route.get('plan'):
+                add('work' if branch == 'estimate' else 'measures', 'Подтвердить → Выполнение мер')
+            else:
+                add('final', 'Подтвердить → На утверждение')
+        reject('redirect', 'Вернуть на уточнение')
+    elif stage == 'measures':
         add('final', 'Передать на утверждение')
-        reject('redirect')
     elif stage == 'final':
         add('done', 'Утвердить акт')
         reject('redirect')
     elif stage == 'redirect':
         for target in ('correct', 'facts', 'tech', 'design', branch):
             reject(target, STAGES[target][0])
-        if route['reworked']:
+        if route['reworked'] and all(i.get('cause') for i in route.get('issues',[])):
             reject('work', 'Повторить доработку')
     return options
 

@@ -615,12 +615,14 @@ def seed_example_tasks():
 
     with database() as connection:
         for key,code,label in [('Код причины НП','П120','Ошибка технологии'),
+                               ('Код причины НП','П101','Неисправность оснастки или режущего инструмента'),
+                               ('Код дефекта НП','Д2Л','Отклонение линейного размера'),
                                ('Код дефекта НП','Д1','Отклонение от шероховатости')]:
             old = connection.execute('SELECT value FROM meta WHERE key=?',(key,)).fetchone()
             entries = json.loads(old[0]) if old else {}
             entries.setdefault(code,label)
             connection.execute('INSERT OR REPLACE INTO meta VALUES (?,?)',(key,encode(entries)))
-    issues = [dict(serial='1',description='Шероховатость превышает требование КД',cause='П120',defect='Д1')]
+    issues = [dict(serial='1',description='Шероховатость превышает требование КД',defect='Д1')]
 
     def action(role, operation, task, data):
         with database() as connection:
@@ -665,25 +667,27 @@ def seed_example_tasks():
     action('engineer','route',open_act,dict(target='head',version=0,issues=issues))
     ready = task('Пример · Акт готов к утверждению','УЧ-07')
     card(ready,1)
-    def sample_route(task_id, direction, *, for_tech=False, for_execution=False):
+    def sample_route(task_id, direction, *, for_tech=False, for_execution=False, for_analysis=False, rows=issues):
         number = action('engineer','act',task_id,dict(direction=direction))['number']
         decision = dict(decision='Брак')
-        if for_execution:
-            decision = dict(decision='Доработать')
+        if for_execution or for_analysis:
+            decision = dict(decision='Доработать',note='В технологической карте не указана периодичность проверки износа пластины.')
             decision['plan'] = [dict(category=key,description=description,owner=roles['executor'][0],due=limit)
                 for key,description,limit in [('correction','Заменить пластину и доработать деталь',overdue),
                                               ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
-                ('engineer','head',dict(issues=issues)), ('head','facts',{}), ('production','tech',dict(facts='Обработка на станке')),
+                ('engineer','head',dict(issues=rows)), ('head','facts',{}), ('production','tech',dict(facts='При чистовом точении обнаружен износ режущей пластины.')),
                 ('tech','techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
-                ('deputy','analysis',{}), ('engineer','final',{})]):
+                ('deputy','analysis',{}), ('engineer','final',dict(issue_causes=['П120']))]):
             action(role,'route',task_id,dict(target=target, version=version, **values))
-            if for_execution and target=='design':
-                action('design','route',task_id,dict(target='designlead',version=5,**dict(decision,plan=[])))
+            if (for_execution or for_analysis) and target=='design':
+                action('design','route',task_id,dict(target='designlead',version=5,**dict(decision,plan=[],note='Припуск позволяет выполнить чистовую обработку по чертежу.')))
                 action('designlead','route',task_id,dict(target='estimate',version=6))
                 action('shop','route',task_id,dict(target='deputy',version=7,resources='Станок',term=due))
-                action('deputy','route',task_id,dict(target='work',version=8))
+                action('deputy','route',task_id,dict(target='analysis',version=8))
+                if for_execution:
+                    action('engineer','route',task_id,dict(target='work',version=9,issue_causes=['П120']))
                 break
             if for_tech and target == 'tech':
                 break
@@ -729,6 +733,19 @@ def seed_example_tasks():
     issued = task('Пример · Крышка корпуса DN200','УЧ-12')
     card(issued,1)
     action('engineer','act',issued,dict(direction='КиГО'))
+    multi = task('Пример · Анализ решений · Два изделия','УЧ-13')
+    action('inspector','card',multi,dict(date=today.isoformat(),checked=5,np=2,
+           description='Шероховатость на изделиях 1 и 2, превышение диаметра на изделии 1',
+           measurements=[dict(parameter='Ra не более 0,4',tool='Профилометр',first='№ 1',first_value='0,64',
+                              last='№ 2',last_value='0,56'),
+                         dict(parameter='Диаметр 50 ± 0,1 мм',tool='Микрометр',first='№ 1',first_value='50,18')]))
+    sample_route(multi,'КиГО',for_analysis=True,rows=[
+        dict(serial='1',description='Шероховатость Ra 0,64 при норме до 0,4',defect='Д1'),
+        dict(serial='1',description='Диаметр 50,18 мм при допуске 50 ± 0,1 мм',defect='Д2Л'),
+        dict(serial='2',description='Шероховатость Ra 0,56 при норме до 0,4',defect='Д1')])
+    single = task('Пример · Анализ решений · Одно изделие','УЧ-14')
+    card(single,1)
+    sample_route(single,'КиГО',for_analysis=True)
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()
