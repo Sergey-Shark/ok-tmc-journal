@@ -472,7 +472,7 @@ function participantReport() {
       '" disabled maxlength="300" value="'+escape(p[key])+'" placeholder="'+label+'">';
     const checks=Object.entries(roles).map(([key,title])=>'<label title="'+escape(tips[key])+'"><input type="checkbox" disabled name="roles" value="'+key+'" '+
       (p.roles.includes(key)?'checked':'')+'>'+escape(title)+'</label>').join('');
-    const direction='<label class="ap-direction">Направление технолога <select disabled name="techDirection">'+
+    const direction='<label class="ap-direction">Направление <select disabled name="techDirection">'+
       ['','КиГО','ЗРА'].map(d=>'<option value="'+d+'" '+(d===p.techDirection?'selected':'')+'>'+(d||'Оба направления')+'</option>').join('')+'</select></label>';
     return '<div class="ap-line" data-person="'+p.id+'"><div><b>'+escape(p.name)+'</b><small>'+
       (p.account==='admin'?'Администратор · все этапы':p.account?'Учётная запись ОК':'Нет учётной записи ОК')+'</small></div>'+
@@ -519,7 +519,7 @@ document.addEventListener('click',async e=>{
     email:row.querySelector('[name=email]').value
   })).filter((p,i)=>{
     const old=data.participants.rows[i];
-    return (p.roles.includes('tech') && p.techDirection!==(old.techDirection||'')) ||
+    return (p.roles.some(k=>k==='tech' || k==='techlead') && p.techDirection!==(old.techDirection||'')) ||
       ['position','department','email'].some(k=>p[k]!==old[k]) || p.roles.length!==old.roles.length ||
       p.roles.some(key=>!old.roles.includes(key));
   });

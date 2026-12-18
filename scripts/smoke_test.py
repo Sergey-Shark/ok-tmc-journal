@@ -463,7 +463,14 @@ class JournalSmokeTest(unittest.TestCase):
                 plan = [dict(category='correction',description='Замена',due='2020-01-01',owner=actors['executor'][0])]
                 step(tech,'techlead',plan=plan,**decision)
                 self.assertFalse(get(task)['act']['measures'])
-                step('techlead','design')
+                lead,other_lead = ('techlead-zra','techlead') if direction=='ЗРА' else ('techlead','techlead-zra')
+                expected = 'Буфетов Дмитрий Леонидович' if direction=='ЗРА' else 'Кучинский Игорь Александрович'
+                self.assertEqual(route['techLeads'],[expected])
+                self.assertEqual(get(task,lead)['act']['route']['owners'],[expected])
+                self.assertFalse(get(task,other_lead)['act']['route']['options'])
+                with self.assertRaises(workflow.WorkflowError):
+                    step(other_lead,'design')
+                step(lead,'design')
                 route = get(task,'design')['act']['route']
                 self.assertEqual(route['label'],'Определение мер')
                 self.assertEqual(route['plan'][0]['description'],'Замена')
@@ -488,7 +495,9 @@ class JournalSmokeTest(unittest.TestCase):
                 if task == 4:
                     step('engineer','tech_again',opinion='Повторно')
                     step(tech,'lead_again',opinion='Соответствует')
-                    step('techlead','design_again')
+                    with self.assertRaises(workflow.WorkflowError):
+                        step(other_lead,'design_again')
+                    step(lead,'design_again')
                     step('design','designlead',opinion='Годно',decision='Допустить')
                     step('designlead','agree')
                     step(manager,'deputy')

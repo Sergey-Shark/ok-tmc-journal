@@ -276,7 +276,7 @@ def list_tasks(connection, user):
     '''):
         measures.setdefault(task, []).append(dict(**meta.get(id_,{}),id=id_, owner=owner, name=name, kind=kind, cause=cause,
                                                   description=desc, due=due, result=result, completed=completed, defect=defect))
-    routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS, grants)
+    routes = {key: act_route.view(json.loads(raw), user, ROLES, DECISIONS, grants, people)
               for key, raw in connection.execute('SELECT task,data FROM act_routes')}
     for key, raw in connection.execute('SELECT task,data FROM act_drafts WHERE author=?', (user[0],)):
         routes[key]['draft'] = json.loads(raw)
@@ -733,7 +733,7 @@ def mutate(connection, user, operation, task_id, data):
     if saved_route and operation not in ('measure', 'measure-result','delegate'):
         if operation in ('draft','material'):
             route = json.loads(saved_route[0])
-            state = act_route.view(route, user, ROLES, DECISIONS, grants)
+            state = act_route.view(route, user, ROLES, DECISIONS, grants, people)
             attachment = data.get('measure') if operation=='material' else None
             if attachment is not None:
                 owner = connection.execute('SELECT assignee FROM control_measures WHERE task=? AND id=? AND completed IS NULL',
@@ -780,7 +780,7 @@ def mutate(connection, user, operation, task_id, data):
         if operation != 'route':
             raise WorkflowError('Используйте текущий этап согласования акта', 403)
         route = json.loads(saved_route[0])
-        event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants)
+        event = act_route.advance(route, user, ROLES, DECISIONS, data, WorkflowError, grants, people)
         stage = event['stage']
         if stage=='facts':
             route['technologist'] = event['technologist'] = act_people.technologist(

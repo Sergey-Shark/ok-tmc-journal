@@ -155,6 +155,8 @@ function actInputs(task) {
     (planning?measureTables(r,true):'')+
     textField((r.stage==='analysis'?'Комментарий инженера ОТК':'Комментарий к шагу')+(returns.length?' · обязателен при возврате':''),'note',{value:preset.note,type:'textarea',limit:3000})+
     (r.stage==='facts'?technologistPicker(r):'')+
+    (['tech','tech_again'].includes(r.stage)?'<div class="ae-note">Главный технолог · '+escape(r.direction)+' · <b>'+
+      escape(r.techLeads.join(', ') || 'Не назначен в справочнике участников актов')+'</b></div>':'')+
     '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
   return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
     textField('Основание изменения','correction',{type:'textarea',limit:3000})+button(amend)+'</form></details>':'');

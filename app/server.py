@@ -609,14 +609,19 @@ def import_review_examples(paths):
 def create_review_users(connection, password):
     logins = []
     for role,label in workflow.ROLES.items():
-        if role!='tech':
+        if role not in ('tech','techlead'):
             workflow.create_user(connection,'review-'+role,'Проверка — '+label,role,password)
             logins.append('review-'+role)
-    for login,name,direction in [('review-tech','Смирнов Алексей Викторович','КиГО'),
-                                 ('review-tech-zra','Крылова Елена Андреевна','ЗРА')]:
-        workflow.create_user(connection,login,name,'tech',password)
+    for role,name,direction in [
+            ('tech','Смирнов Алексей Викторович','КиГО'),
+            ('tech','Крылова Елена Андреевна','ЗРА'),
+            ('techlead','Кучинский Игорь Александрович','КиГО'),
+            ('techlead','Буфетов Дмитрий Леонидович','ЗРА')]:
+        login = 'review-'+role+('-zra' if direction=='ЗРА' else '')
+        position = 'Главный технолог' if role=='techlead' else 'Инженер-технолог'
+        workflow.create_user(connection,login,name,role,password)
         person = connection.execute('SELECT id FROM employees WHERE login=?',(login,)).fetchone()[0]
-        act_people.save(connection,dict(rows=[dict(id=person,roles=['tech'],position='Инженер-технолог',
+        act_people.save(connection,dict(rows=[dict(id=person,roles=[role],position=position,
                         department='ОГТ / ГТРиПП',techDirection=direction)]),workflow.WorkflowError)
         logins.append(login)
     return logins
@@ -685,6 +690,7 @@ def seed_example_tasks():
     card(ready,1)
     def sample_route(task_id, direction, *, for_tech=False, for_execution=False, for_analysis=False, rows=issues):
         tech = 'tech-zra' if direction=='ЗРА' else 'tech'
+        lead = 'techlead-zra' if direction=='ЗРА' else 'techlead'
         number = action('engineer','act',task_id,dict(direction=direction))['number']
         decision = dict(decision='Брак')
         if for_execution or for_analysis:
@@ -694,7 +700,7 @@ def seed_example_tasks():
                                               ('corrective','Установить периодичность проверки износа',due)]]
         for version, (role, target, values) in enumerate([
                 ('engineer','head',dict(issues=rows)), ('head','facts',{}), ('production','tech',dict(technologist=roles[tech][0],facts='При чистовом точении обнаружен износ режущей пластины.')),
-                (tech,'techlead',decision), ('techlead','design',{}), ('design','designlead',decision),
+                (tech,'techlead',decision), (lead,'design',{}), ('design','designlead',decision),
                 ('designlead','agree',{}), ('project' if direction=='ЗРА' else 'shop','deputy',{}),
                 ('deputy','analysis',{}), ('engineer','final',dict(issue_causes=['П120']))]):
             action(role,'route',task_id,dict(target=target, version=version, **values))

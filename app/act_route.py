@@ -4,7 +4,7 @@ import re
 
 ROLES = {
     'production': 'Мастер участка / начальник смены / руководитель ИЛ',
-    'tech': 'ОГТ / ГТРиПП', 'techlead': 'Начальник ОП / ОГТ',
+    'tech': 'ОГТ / ГТРиПП', 'techlead': 'Главный технолог',
     'design': 'ОИиР / КО', 'designlead': 'Начальник ОИиР / КО',
     'project': 'Менеджер проекта ЗРА', 'shop': 'Начальник цеха / заместитель КиГО',
     'deputy': 'Зам. начальника управления по производству',
@@ -21,7 +21,7 @@ STAGES = {
     'head': ('Согласование акта в ОТК', ('head',), 0),
     'facts': ('Описание обстоятельств', ('production',), 1),
     'tech': ('Определение мер', ('tech',), 1),
-    'techlead': ('Согласование начальником ОП / ОГТ', ('techlead',), 1),
+    'techlead': ('Согласование главным технологом', ('techlead',), 1),
     'design': ('Определение мер', ('design',), 1),
     'designlead': ('Согласование начальником ОИиР / КО', ('designlead',), 1),
     'estimate': ('Оценка доработки', (), 2),
@@ -31,7 +31,7 @@ STAGES = {
     'check': ('Контроль после доработки', OTK, 3),
     'review': ('Анализ доработки в ОТК', OTK, 3),
     'tech_again': ('Решение ОГТ по доработке', ('tech',), 3),
-    'lead_again': ('Согласование доработки ОП / ОГТ', ('techlead',), 3),
+    'lead_again': ('Согласование доработки главным технологом', ('techlead',), 3),
     'design_again': ('Решение ОИиР / КО по доработке', ('design',), 3),
     'analysis': ('Анализ принятых решений', ('engineer',), 2),
     'measures': ('Выполнение мер', ('engineer',), 3),
@@ -102,7 +102,7 @@ def actions(route):
         add('analysis', 'Согласовать решение')
         reject(branch, 'На повторную оценку' if branch == 'estimate' else 'На повторное согласование')
         reject('designlead', 'Вернуть в ОИиР / КО')
-        reject('techlead', 'Вернуть в ОП / ОГТ')
+        reject('techlead', 'Вернуть главному технологу')
         reject('correct', 'Вернуть в ОТК')
     elif stage == 'work':
         add('check', 'Передать на контроль', 'work')
@@ -143,14 +143,24 @@ def actions(route):
     return options
 
 
-def view(route, user, roles, decisions, grants):
+def view(route, user, roles, decisions, grants, people):
     stage = route['stage']
     label, owners, index = STAGES[stage]
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
     recipient = route.get('technologist') if stage in ('tech','tech_again') else None
-    allowed = user[2]=='admin' or (bool(grants.intersection(owners)) and
-                                 (not recipient or recipient['id']==user[0]))
+    owner_names = [recipient['name']] if recipient else [roles[r] for r in owners]
+    allowed = bool(grants.intersection(owners)) and (not recipient or recipient['id']==user[0])
+    leads = []
+    if stage in ('tech','tech_again','techlead','lead_again'):
+        candidates = [p for i,p in people.items() if i>0 and 'techlead' in p['roles']]
+        leads = [p for p in candidates if p.get('techDirection')==route['direction']]
+        if not leads:
+            leads = [p for p in candidates if not p.get('techDirection')]
+        if stage in ('techlead','lead_again'):
+            owner_names = [p['name'] for p in leads] or ['Главный технолог не назначен']
+            allowed = any(p['id']==user[0] for p in leads)
+    allowed = allowed or user[2]=='admin'
     notices = []
     for event in route['events']:
         if event['stage'] == 'head' and not event['back'] and user[1] in RECIPIENTS:
@@ -161,12 +171,13 @@ def view(route, user, roles, decisions, grants):
     if route['decision'] and stage not in ('done','correct','head','facts','tech') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
-    return dict(**route, label=label, index=index, groups=GROUPS, owners=[recipient['name']] if recipient else [roles[r] for r in owners],
+    return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names,
+                techLeads=[p['name'] for p in leads],
                 fields=FIELDS, decisions=decisions, options=options, notices=notices)
 
 
-def advance(route, user, roles, decisions, data, error, grants):
-    state = view(route, user, roles, decisions, grants)
+def advance(route, user, roles, decisions, data, error, grants, people):
+    state = view(route, user, roles, decisions, grants, people)
     if data.get('version') != len(route['events']):
         raise error('Этап уже изменился. Обновите карточку акта.', 409)
     option = next((o for o in state['options'] if o['target'] == data.get('target')), None)

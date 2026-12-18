@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS act_measure_files(
 HELP = {
     'head':'Согласует и утверждает акт ОК', 'engineer':'Оформляет акт, выбирает коды причин и дефектов, проверяет доработку',
     'inspector':'Фиксирует результаты контроля и описание несоответствия в карте', 'production':'Описывает обстоятельства, выбирает технолога и выполняет доработку',
-    'tech':'Определяет технологические меры', 'techlead':'Согласует технологическое решение',
+    'tech':'Определяет технологические меры', 'techlead':'Согласует решения технологов своего направления',
     'design':'Проверяет причины и дополняет меры', 'designlead':'Согласует решение конструктора',
     'project':'ЗРА · оценивает стоимость и срок', 'shop':'КиГО · оценивает срок и ресурсы',
     'deputy':'Согласует решение от производства', 'executor':'Выполняет персональные поручения',
@@ -76,7 +76,7 @@ def save(db, data, error):
         direction = row.get('techDirection',person.get('techDirection',''))
         if direction not in ('','ЗРА','КиГО'):
             raise error('Проверьте направление технолога')
-        if 'tech' in roles:
+        if 'tech' in roles or 'techlead' in roles:
             profile['techDirection'] = direction
         if row['id']<0:
             profile['staff_name'] = person['name']
