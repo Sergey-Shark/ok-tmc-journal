@@ -36,6 +36,12 @@ function actNumber(value) {
 const newestFirst = (a,b) => b.values[1].localeCompare(a.values[1]) || b.id-a.id;
 
 function reportTable(headers, lines) {
+  // Длинные записи замечаний, мер и истории PDM читаются по одной записи.
+  if (headers.length > 10 && lines.length) {
+    return '<div class="report-scroll report-entries" tabindex="0">'+lines.map(line=>
+      '<dl>'+line.map((value,i)=>'<div><dt>'+escape(headers[i])+'</dt><dd>'+value+'</dd></div>').join('')+'</dl>'
+    ).join('')+'</div>';
+  }
   return lines.length ? '<div class="table-scroll report-scroll"><table><thead><tr>' +
     headers.map(title=>'<th>' + escape(title) + '</th>').join('') + '</tr></thead><tbody>' +
     lines.map(line=>'<tr>' + line.map(cell=>'<td>' + cell + '</td>').join('') + '</tr>').join('') +

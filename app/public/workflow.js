@@ -462,7 +462,7 @@ function handleControl(action, id) {
     '<label>Новый исполнитель<select required name="assignee">'+executorOptions(null,assignedMeasure.owner)+'</select></label>'+
     textField('Причина передачи','reason',{required:true}),{measure});
   if (action==='measure-result' && task.act.route && assignedMeasure) return controlMutation('Выполнить мероприятие',task,action,
-    '<p>'+escape(assignedMeasure.description)+'</p>'+textField('Результат','result',{type:'textarea',required:true,limit:6000})+
+    '<p>'+escape(assignedMeasure.description)+'<br><small>Исполнитель · '+escape(assignedMeasure.name)+'</small></p>'+textField('Результат','result',{type:'textarea',required:true,limit:6000})+
     (assignedMeasure.due<controlData.today?textField('Причина просрочки','delay',{type:'textarea',required:true,limit:1000}):''),{measure});
   if (action==='measure-result' || action==='recheck') controlMutation(
     action==='recheck' ? 'Повторный контроль' : 'Результат корректирующей меры',task,action,

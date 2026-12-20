@@ -711,10 +711,126 @@ class JournalSmokeTest(unittest.TestCase):
                 assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
                 action(executor,'measure-result',11,measure=measure,result='Готово',delay='Простой')
-            action(tech,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+            with server.database() as db:
+                workflow.mutate(db,actors['admin'],'measure-result',11,
+                                dict(measure=measure,result='Готово',delay='Простой',executor_name='Другой'),
+                                review_session=True)
+            with server.database() as db:
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                done = next(m for m in act['measures'] if m['id']==measure)
+                self.assertEqual((done['executor_id'],done['executor_name']),tech[:2])
+                self.assertEqual((done['recorded_by_id'],done['completed_by']),actors['admin'][:2])
+                self.assertEqual(done['delay'],'Простой')
+                other = next(m for m in act['measures'] if m['id']!=measure)
+                workflow.mutate(db,actors['admin'],'measure-result',11,
+                                dict(measure=other['id'],result='Готово',delay='Простой',review_session=True))
+            with server.database() as db:
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                self.assertNotIn('executor_name',next(m for m in act['measures'] if m['id']==other['id']))
             assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
                 action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
+
+    def test_review_with_older_installation(self):
+        import manage
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Maintenance(Path(temp))
+            sha = 'a' * 40
+            old = tool.snapshot_path(sha) / 'scripts' / 'manage.py'
+            old.parent.mkdir(parents=True)
+            old.write_text('raise AssertionError("old review menu")')
+            write_json(tool.active, {'sha':sha})
+            with patch.object(sys, 'argv', ['manage.py','review','--home',temp]), \
+                    patch.object(Maintenance,'review') as review, patch.object(manage,'run') as delegate:
+                manage.main()
+                review.assert_called_once_with()
+                delegate.assert_not_called()
+
+    def test_review_branch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Maintenance(Path(temp))
+            tool.state.mkdir()
+            tool.git('init', '--bare', '--quiet')
+            tree = tool.git('write-tree')
+            def commit(label, second, parent=None):
+                env = dict(os.environ, GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.org',
+                           GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.org',
+                           GIT_COMMITTER_DATE=f'2026-01-01T00:00:0{second}Z')
+                args = ['-p', parent] if parent else []
+                sha = tool.git('commit-tree', tree, '-m', label, *args, env=env)
+                tool.git('update-ref', 'refs/remotes/origin/'+label, sha)
+                return sha
+            base = commit('base',0)
+            main = commit('main',1,base)
+            commit('codex/stale',5,base)
+            commit('other',6,main)
+            with patch.object(tool,'sync',return_value=main), patch('builtins.input',side_effect=AssertionError):
+                tool.review()
+                self.assertFalse(tool.checked.exists())
+                commit('codex/older',2,main)
+                latest = commit('codex/latest',3,main)
+                with patch.object(tool,'snapshot',side_effect=StopIteration) as snapshot:
+                    with self.assertRaises(StopIteration):
+                        tool.review()
+                    snapshot.assert_called_once_with(latest)
+
+    def test_review_window(self):
+        import desktop
+        import subprocess
+        from http.cookiejar import CookieJar
+        from urllib.error import HTTPError
+        from urllib.request import build_opener, HTTPCookieProcessor
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'.updates'/'review-test'/'journal.sqlite3'
+            path.parent.mkdir(parents=True)
+            revision = '0123456789ab'
+            env = dict(os.environ,JOURNAL_DB=str(path),JOURNAL_REVIEW=revision)
+            def prepare():
+                subprocess.run([sys.executable,str(server.ROOT/'server.py'),'--review-accounts'],
+                               env=env,check=True,capture_output=True)
+            with patch.object(server,'DB',path), patch.object(desktop,'DB',path):
+                prepare()
+                self.assertEqual(desktop.window_handler()[0],server.Handler)
+                with patch.dict(os.environ,JOURNAL_REVIEW=revision):
+                    handler,link = desktop.window_handler()
+                    self.assertIsNot(handler,server.Handler)
+                    self.assertIs(desktop.window_handler()[0],server.Handler)
+                with ThreadingHTTPServer(('127.0.0.1',0),handler) as http:
+                    origin = f'http://127.0.0.1:{http.server_port}'
+                    thread = threading.Thread(target=http.serve_forever,daemon=True)
+                    thread.start()
+                    try:
+                        browser = build_opener(HTTPCookieProcessor(CookieJar()))
+                        def data():
+                            with browser.open(origin+'/api/data') as response:
+                                return json.load(response)
+                        with self.assertRaises(HTTPError) as error:
+                            data()
+                        self.assertEqual(error.exception.code,401)
+                        with browser.open(origin+link) as page:
+                            self.assertEqual(page.url,origin+'/')
+                        self.assertEqual(data()['user']['role'],'admin')
+                        with self.assertRaises(HTTPError):
+                            urlopen(origin+link)
+                        with server.database() as db:
+                            ids = dict(db.execute('SELECT role,id FROM employees'))
+                        for role in ('planner','inspector','engineer','admin'):
+                            req = Request(origin+'/api/review-user/'+str(ids[role]),data=b'{}',headers={'Origin':origin})
+                            with self.assertRaises(HTTPError):
+                                urlopen(req)
+                            with browser.open(req) as response:
+                                self.assertEqual(response.status,200)
+                            self.assertEqual(data()['user']['role'],role)
+                    finally:
+                        http.shutdown()
+                        thread.join()
+                # A copy with existing accounts receives its own temporary administrator.
+                prepare()
+                with patch.dict(os.environ,JOURNAL_REVIEW=revision):
+                    handler,_ = desktop.window_handler()
+                    self.assertNotEqual(handler.current,ids['admin'])
+                with server.database() as db:
+                    self.assertEqual(workflow.employee(db,handler.current)[2],'admin')
 
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):

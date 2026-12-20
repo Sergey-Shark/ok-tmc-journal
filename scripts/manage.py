@@ -185,27 +185,16 @@ class Maintenance:
 
     def review(self):
         main = self.sync()
-        branches = self.git('for-each-ref', '--no-merged', MAIN, '--sort=-committerdate',
-                            '--format=%(refname)', BRANCHES).splitlines()
-        if not branches:
-            print('Новых правок для проверки нет.')
+        candidate = self.git('for-each-ref', '--no-merged', main, '--contains', main,
+                             '--sort=-committerdate', '--count=1',
+                             '--format=%(objectname) %(refname) %(subject)', BRANCHES)
+        if not candidate:
+            print('Нет новых веток для проверки на основе актуальной main.')
             return
-        for i, branch in enumerate(branches, 1):
-            summary = self.git('log', '-1', '--format=%s', branch)
-            print(f'{i}. {branch.removeprefix(BRANCHES)} — {summary}')
-        choices = {str(index): ref for index, ref in enumerate(branches, 1)}
-        ref = branches[0]
-        if len(branches) > 1:
-            while True:
-                answer = input('Номер ветки для проверки [1]: ').strip() or '1'
-                if answer in choices:
-                    ref = choices[answer]
-                    break
-                print(f'Введите номер от 1 до {len(branches)} или нажмите Enter для выбора 1.')
-        sha = self.git('rev-parse', ref)
-        if self.git('merge-base', main, sha) != main:
-            raise RuntimeError('Ветка отстаёт от main. Сначала обновите ветку и проверьте её заново.')
-        checked = {'sha': sha, 'main': main, 'branch': 'codex/' + ref.removeprefix(BRANCHES)}
+        sha, ref, *subject = candidate.split(' ', 2)
+        branch = 'codex/' + ref.removeprefix(BRANCHES)
+        print(f"Автоматически выбрана ветка {branch} — {''.join(subject)}", flush=True)
+        checked = {'sha': sha, 'main': main, 'branch': branch}
         folder = self.snapshot(sha)
         self.checked.unlink(missing_ok=True)
         with tempfile.TemporaryDirectory(prefix='review-', dir=self.state) as temp:
@@ -336,7 +325,8 @@ def main():
     maintenance = Maintenance(options.home)
     try:
         installed = read_json(maintenance.active)
-        if installed and not options.local and options.action != 'launch':
+        # Keep branch selection in the launcher even when an older release is active.
+        if installed and not options.local and options.action not in ('launch', 'review'):
             script = maintenance.snapshot_path(installed['sha']) / 'scripts' / 'manage.py'
             if script.is_file() and script != Path(__file__).resolve():
                 run([sys.executable, str(script), options.action, '--home', str(maintenance.home), '--local'])

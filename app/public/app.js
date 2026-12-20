@@ -110,7 +110,7 @@ async function refresh() {
     if (issue.status!==401) throw issue;
     data = {headers:[]};
     for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
-    for (const id of ['operator','add','import','sign-out','session-name','app-version']) document.getElementById(id).hidden=true;
+    for (const id of ['operator','add','import','sign-out','session-name','app-version','review-user']) document.getElementById(id).hidden=true;
     $('#main').classList.remove('analytics-page','journal-page');
     await sessionLogin();
     return;
@@ -119,8 +119,14 @@ async function refresh() {
   if (!data.shared) $('#operator-staff').replaceChildren(...staffNames().map(name=>new Option(name,name)));
   $('#add').hidden = data.shared;
   $('#import').hidden = data.shared;
-  $('#sign-out').hidden = !data.shared;
-  $('#session-name').hidden = !data.shared;
+  $('#sign-out').hidden = !data.shared || Boolean(data.review_users);
+  const picker=$('#review-user');
+  picker.hidden=!data.review_users;
+  if (data.review_users) {
+    picker.replaceChildren(...data.review_users.map(p=>new Option(p.label,p.id)));
+    picker.value=String(data.user.id);
+  }
+  $('#session-name').hidden = !data.shared || !picker.hidden;
   $('#session-name').textContent = data.user?.name || '';
   $('.app-name').href = isMaster() ? '#desk' : '#overview';
   if (isMaster()) section = masterSection();
@@ -772,6 +778,19 @@ $('#main').addEventListener('click', event => {
   if (code && selectedCode) $('.records-card').scrollIntoView({block:'start',behavior:'smooth'});
 });
 
+$('#review-user').onchange = async event=>{
+  const picker=event.target;
+  picker.disabled=true;
+  try {
+    await postJSON('review-user/'+picker.value,{});
+    location.replace(location.pathname+'#desk');
+    location.reload();
+  } catch (issue) {
+    picker.value=String(data.user.id);
+    picker.disabled=false;
+    notify(issue.message,true);
+  }
+};
 $('#sign-out').onclick = async () => {
   try {
     await postJSON('logout',{});

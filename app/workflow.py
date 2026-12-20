@@ -792,7 +792,7 @@ def issue_measures(db,task_id,route,people):
         db.execute('INSERT INTO act_measure_info VALUES (?,?)',(key,json_text(info)))
 
 
-def mutate(connection, user, operation, task_id, data):
+def mutate(connection, user, operation, task_id, data, *, review_session=False):
     if not isinstance(data,dict):
         raise WorkflowError('Некорректные данные формы')
     connection.execute('BEGIN IMMEDIATE')
@@ -1024,6 +1024,10 @@ def mutate(connection, user, operation, task_id, data):
             if not info['delay']:
                 raise WorkflowError('Укажите причину просрочки')
         info['completed_by'] = user[1]
+        if saved_route and review_session and user[2]=='admin':
+            executor = connection.execute('SELECT name FROM employees WHERE id=?',(assigned[0],)).fetchone()
+            info.update(executor_id=assigned[0],executor_name=executor[0],recorded_by_id=user[0],
+                        recorded_at=dt.datetime.now(dt.timezone.utc).isoformat())
         connection.execute('INSERT OR REPLACE INTO act_measure_info VALUES (?,?)',(measure,json_text(info)))
         connection.execute('UPDATE control_measures SET result=?,completed=? WHERE id=?',
                            (text(data,'result',6000,True),local_day().isoformat(),measure))
