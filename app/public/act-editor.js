@@ -276,7 +276,13 @@ function actFiles(task,photo) {
 
 function actMaterials(task) {
   const {card,act}=task, r=act.route;
-  const history=r.events.slice().reverse().map(e=>actEvent(r,e,true)).join('')+'<article>'+day(act.issued)+' · '+escape(act.author)+' · Оформлен акт</article>';
+  const entries=r.events.map(e=>({at:e.at,html:actEvent(r,e,true)}));
+  for (const m of act.measures.filter(m=>m.recorded_at)) {
+    entries.push({at:m.recorded_at,html:'<article><small>Тестовый режим · '+new Date(m.recorded_at).toLocaleString('ru-RU')+
+      '</small><b>'+escape(m.description)+'</b><div>Исполнитель · '+escape(m.executor_name)+
+      '</div><div>Результат внёс · '+escape(m.completed_by)+'</div></article>'});
+  }
+  const history=entries.reverse().sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).map(e=>e.html).join('')+'<article>'+day(act.issued)+' · '+escape(act.author)+' · Оформлен акт</article>';
   const results='<div class="ae-grid"><div><small>Карта контроля</small>'+resultLink(task.id)+'</div><div><small>Итог</small><span class="ae-badge red">Не соответствует</span></div></div>'+
     '<div class="ae-grid"><div><small>В партии</small>'+fmt(task.quantity)+'</div><div><small>Проверено</small>'+fmt(card.checked)+'</div><div><small>Изделий с НП</small>'+fmt(card.np)+'</div></div>'+
     (r.issues?groupedIssues(r.issues).map(group=>'<h4>Изделие № '+escape(group[0].row.serial)+' · Несоответствий '+group.length+'</h4>'+
@@ -289,7 +295,7 @@ function actMaterials(task) {
     '<h4>Фото акта</h4><div class="ae-files" data-files="photo">'+actFiles(task,true)+'</div>';
   const files=r.files||[], count=files.filter(f=>f.photo).length;
   const tabs=[['Результат контроля',1,results],['Фото',count,'<div class="ae-files" data-files="photo">'+actFiles(task,true)+'</div>'],
-    ['Файлы',files.length-count,'<div class="ae-files" data-files="file">'+actFiles(task,false)+'</div>'],['История',r.events.length+1,history]];
+    ['Файлы',files.length-count,'<div class="ae-files" data-files="file">'+actFiles(task,false)+'</div>'],['История',entries.length+1,history]];
   return '<aside class="ae-panel"><h3>Материалы акта</h3><div class="ae-tabs">'+tabs.map(([name,n],i)=>
     '<button class="button secondary" data-tab="'+i+'" aria-pressed="'+(!i)+'">'+name+' <span>'+n+'</span></button>').join('')+'</div>'+
     tabs.map(([,n,body],i)=>'<section data-panel="'+i+'" '+(i?'hidden':'')+'>'+body+'</section>').join('')+
@@ -306,10 +312,12 @@ function actMeasureRows(task) {
       const extra=(m.transfers||[]).map(t=>'<small>'+escape(t.day+' · '+t.actor+' · '+t.before+' → '+t.after+' · '+t.reason)+'</small>').join('');
       const files=(task.act.route.files||[]).filter(f=>f.measure===m.id).map(f=>'<a href="/api/workflow/'+task.id+'/material/'+f.id+'" download="'+escape(f.name)+'">'+escape(f.name)+'</a>').join(' · ');
       return '<div class="ae-measure" data-measure="'+m.id+'"><div><small>'+escape(planKinds[m.category] || 'Мера')+' · '+escape(m.author||task.act.author)+'</small><b>'+(i+1)+'. '+escape(m.description)+'</b><small>'+
-        escape([m.name,m.cause,m.defect].filter(Boolean).join(' · '))+'</small>'+extra+'<div class="ap-files">'+files+'</div></div><span class="'+(late?'red':'')+'">Срок · '+day(m.due)+'</span>'+
+        escape(['Исполнитель · '+(m.executor_name||m.name),m.cause,m.defect].filter(Boolean).join(' · '))+'</small>'+extra+'<div class="ap-files">'+files+'</div></div><span class="'+(late?'red':'')+'">Срок · '+day(m.due)+'</span>'+
         (m.completed?'<span class="green">✓ '+day(m.completed)+'</span>':canFinish?controlButton('measure-result','Внести результат',task.id+'-'+m.id):'В работе')+
         (canFinish?controlButton('delegate','Передать',task.id+'-'+m.id)+'<label class="ae-upload">＋ Файл<input type="file" hidden></label>':'')+
-        (m.result?'<div>'+escape([m.completed_by,m.result,m.delay && 'Причина просрочки · '+m.delay].filter(Boolean).join(' · '))+'</div>':'')+'</div>';
+        (m.result?'<div class="ae-outcome"><b>Результат</b>'+escape(m.result)+
+          (!m.executor_name && m.completed_by?'<small>Внёс · '+escape(m.completed_by)+'</small>':'')+
+          (m.delay?'<div class="ae-delay"><b>Причина просрочки</b>'+escape(m.delay)+'</div>':'')+'</div>':'')+'</div>';
     }).join('');
 }
 

@@ -711,7 +711,22 @@ class JournalSmokeTest(unittest.TestCase):
                 assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
                 action(executor,'measure-result',11,measure=measure,result='Готово',delay='Простой')
-            action(tech,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+            with server.database() as db:
+                workflow.mutate(db,actors['admin'],'measure-result',11,
+                                dict(measure=measure,result='Готово',delay='Простой',executor_name='Другой'),
+                                review_session=True)
+            with server.database() as db:
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                done = next(m for m in act['measures'] if m['id']==measure)
+                self.assertEqual((done['executor_id'],done['executor_name']),tech[:2])
+                self.assertEqual((done['recorded_by_id'],done['completed_by']),actors['admin'][:2])
+                self.assertEqual(done['delay'],'Простой')
+                other = next(m for m in act['measures'] if m['id']!=measure)
+                workflow.mutate(db,actors['admin'],'measure-result',11,
+                                dict(measure=other['id'],result='Готово',delay='Простой',review_session=True))
+            with server.database() as db:
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                self.assertNotIn('executor_name',next(m for m in act['measures'] if m['id']==other['id']))
             assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
                 action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')

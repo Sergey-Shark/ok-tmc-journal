@@ -433,7 +433,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise workflow.WorkflowError('Действие не найдено',404)
                 action = route[1].split('/')
                 with database() as connection:
-                    result = workflow.mutate(connection,user,action[-1],int(action[0]) if len(action)>1 else None,json.loads(raw))
+                    result = workflow.mutate(connection,user,action[-1],int(action[0]) if len(action)>1 else None,
+                                             json.loads(raw),review_session=bool(getattr(self,'review_users',None)))
                 self.json(result)
                 return
             if self.path == '/api/import' and self.command == 'POST':

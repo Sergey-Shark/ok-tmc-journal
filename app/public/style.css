@@ -917,6 +917,10 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 .ae .ae-measure {display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:#202638;border-radius:8px;margin:6px 0;padding:10px}
 .ae-measure>div:first-child {flex:1;min-width:160px}
 .ae-measure>div:last-child {width:100%}
+.ae-measure .ae-outcome {white-space:pre-wrap;overflow-wrap:anywhere;border-top:1px solid #39445b;padding-top:10px}
+.ae-measure .ae-outcome b,.ae-measure .ae-outcome small {display:block}
+.ae-measure .ae-delay {margin-top:10px;padding:9px 12px;border-left:3px solid #ffc657;border-radius:4px;background:#393134}
+.ae-measure .ae-delay b {color:#ffd27b;margin-bottom:3px}
 .ae details summary:after {margin-left:10px}
 
 /* Справочник участников и персональные меры */
