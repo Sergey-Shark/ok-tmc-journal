@@ -731,6 +731,34 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError):
                 action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
 
+    def test_review_branch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Maintenance(Path(temp))
+            tool.state.mkdir()
+            tool.git('init', '--bare', '--quiet')
+            tree = tool.git('write-tree')
+            def commit(label, second, parent=None):
+                env = dict(os.environ, GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.org',
+                           GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.org',
+                           GIT_COMMITTER_DATE=f'2026-01-01T00:00:0{second}Z')
+                args = ['-p', parent] if parent else []
+                sha = tool.git('commit-tree', tree, '-m', label, *args, env=env)
+                tool.git('update-ref', 'refs/remotes/origin/'+label, sha)
+                return sha
+            base = commit('base',0)
+            main = commit('main',1,base)
+            commit('codex/stale',5,base)
+            commit('other',6,main)
+            with patch.object(tool,'sync',return_value=main), patch('builtins.input',side_effect=AssertionError):
+                tool.review()
+                self.assertFalse(tool.checked.exists())
+                commit('codex/older',2,main)
+                latest = commit('codex/latest',3,main)
+                with patch.object(tool,'snapshot',side_effect=StopIteration) as snapshot:
+                    with self.assertRaises(StopIteration):
+                        tool.review()
+                    snapshot.assert_called_once_with(latest)
+
     def test_review_window(self):
         import desktop
         import subprocess
