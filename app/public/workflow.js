@@ -271,8 +271,12 @@ function assignmentCard(task,actions,desk=false) {
   const group=(body,cls='')=>body?'<div class="job-data '+cls+'">'+body+'</div>':'';
   const extra=Object.keys(taskFields).filter(k=>!['product','operation','operation_no','mtp','standard','control_no','instructions'].includes(k))
     .map(k=>field(taskFields[k],f[k])).join('');
+  const act=repeat || (task.act && {parent:task.id,number:task.act.number});
+  const links=(task.request_id?requestLink(task.request_id):'')+
+    (act?controlLink('controlActs/'+act.parent,'Акт '+act.number+' ›'):'');
   const header='<div class="job-bar"><b>Задание № '+task.id+'</b>'+
-    (repeat?'<span>Повторный контроль</span>'+controlLink('controlActs/'+repeat.parent,'Акт '+repeat.number+' ›'):'')+
+    (repeat?'<span>Повторный контроль</span>':'')+
+    (links?'<div class="job-links">'+links+'</div>':'')+
     (desk?(task.started_at?'<small>В работе с '+escape(inspectorDateTime(task.started_at,true))+'</small>':'')+inspectorDueBadge(task.due):'')+'</div>';
   const people=group(field('Контролёр ОТК',task.assignee_name)+field('Срок контроля',day(task.due))+
     field('Проверить',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'),'job-people');
@@ -295,8 +299,7 @@ function assignmentCard(task,actions,desk=false) {
   return '<section class="job-sheet">'+header+
     section('Задание',people)+section('ТМЦ','<b>'+escape(f.product)+'</b>'+group(extra,'job-inline'))+
     section('Операция',operation)+section('Контроль',scope)+readings+section('Выдал',escape(author))+
-    '<div class="job-actions">'+(task.request_id?requestLink(task.request_id):'')+
-    '<div class="actions">'+actions+'</div></div></section>';
+    (actions?'<div class="job-actions"><div class="actions">'+actions+'</div></div>':'')+'</section>';
 }
 
 function taskDetail(task, view='task') {
@@ -368,7 +371,7 @@ function taskDetail(task, view='task') {
   }
   if (view==='act') return actCard;
   return '<div id="task-detail" tabindex="-1">' +
-    assignmentCard(task,card?'':controls)+operationRisk(fields,task.entry)+
+    assignmentCard(task,card?'':controls)+operationRisk(fields,task.entry,{assignment:task})+
     '<div id="task-card" tabindex="-1">' + resultCard +
     '</div>' + (actCard ? '<div id="task-act" tabindex="-1">' + actCard + '</div>' : '') + '</div>';
 }

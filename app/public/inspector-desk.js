@@ -219,7 +219,7 @@ function showNomenclatureHistory(task) {
     '<h2 id="inspector-history-title">История · '+escape(product || designation)+'</h2>'+
     (designation && product ? '<p class="muted">'+escape(designation)+'</p>' : '')+
     '</div><button class="icon-button" aria-label="Закрыть" autofocus>'+icon('close')+'</button></div>'+
-    '<div class="dialog-body">'+operationRisk({product,designation},task.entry,{history:true,fullHistory:true})+
+    '<div class="dialog-body">'+operationRisk({product,designation},task.entry,{history:true,fullHistory:true,assignment:task})+
     inspectorParameters(previous)+'</div></form>';
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   dialog.addEventListener('click',event=>{ if (event.target.closest('a[href^="#"]')) dialog.close(); });

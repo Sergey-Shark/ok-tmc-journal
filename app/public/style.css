@@ -1123,10 +1123,11 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .job-sheet .job-bar {border-bottom:1px solid #354159;border-radius:14px 14px 0 0}
 .job-bar>b {font-size:1.4em}
 .job-bar>b+span:not(.queue-deadline) {background:#403626;color:#ffcd6a;padding:4px 10px;border-radius:7px;font-size:.92em;font-weight:700}
-.job-bar>a,.job-actions .actions {margin-left:auto}
+.job-links {display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap}
+.job-links .text-button {font-weight:700}
+.job-bar small,.job-actions .actions {margin-left:auto}
 .job-actions {border-top:1px solid #354159;border-radius:0 0 14px 14px}
 .job-actions .actions {flex-wrap:wrap;margin-block:0}
-.job-actions .actions:empty,.job-actions:has(>.actions:only-child:empty) {display:none}
 .job-sheet .job-row {margin:0 2.2%;display:grid;grid-template-columns:clamp(122px,14cqw,160px) minmax(0,1fr);padding:13px 0}
 .job-row+.job-row {border-top:1px solid #374156}
 .job-sheet .job-row h3 {margin:0;padding:2px 0;color:#ffca5b;font-size:.92em;text-transform:uppercase;letter-spacing:.04em}
@@ -1155,3 +1156,14 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .job-sheet .job-actions .button.primary:hover {background:#ffd479}
 .job-sheet .text-button {color:#99c9ff;font-size:inherit}
 .job-sheet .job-actions,.job-sheet .job-bar {row-gap:8px}
+.risk-item {display:grid;grid-template-columns:minmax(160px,1fr) minmax(0,3fr) minmax(115px,auto);gap:6px 16px;padding:9px 12px;border-bottom:1px solid var(--border);overflow-wrap:anywhere;font-size:var(--ui-text)}
+.risk-item b {color:#ff948b}
+.risk-item small {display:block;color:var(--muted);font-size:var(--ui-small)}
+.risk-current {border-left:4px solid #ff8175;background:#402b39;border-radius:6px}
+.risk-current>div:first-child small {color:#ffcf74}
+.risk-item+.operation-risk-types,.operation-risk details+.operation-risk-types {margin-top:12px}
+.operation-risk {container-type:inline-size}
+@container (max-width:560px) {
+  .risk-item {grid-template-columns:1fr}
+  .risk-item>div:last-child {display:flex;gap:12px;flex-wrap:wrap}
+}
