@@ -384,7 +384,14 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(len(annex._print_area.ranges),3)
             book.close()
             self.assertTrue(render_pdf(payload).startswith(b'%PDF'))
-            task = 11
+            ready = get(11,'engineer')['act']
+            self.assertEqual(ready['route']['stage'],'check')
+            self.assertFalse(ready['route'].get('rechecks'))
+            self.assertIn('inspection',[o['target'] for o in ready['route']['options']])
+            self.assertEqual(len(ready['measures']),2)
+            self.assertTrue(all(m['result'] for m in ready['measures']))
+            self.assertIn('Сменную режущую пластину',ready['measures'][0]['delay'])
+            task = 19
             work = get(task,'production')['act']
             self.assertEqual(len(work['measures']),2)
             transfer = next(o for o in work['route']['options'] if o['target']=='check')
@@ -697,7 +704,7 @@ class JournalSmokeTest(unittest.TestCase):
                     workflow.mutate(db,actor,operation,task,fields)
             with server.database() as db:
                 staff = next(p for i,p in server.act_people.directory(db).items() if i<0)
-                measure = db.execute('SELECT id FROM control_measures WHERE task=11').fetchone()[0]
+                measure = db.execute('SELECT id FROM control_measures WHERE task=19').fetchone()[0]
             assign(staff['id'],['production','executor'])
             with server.database() as db:
                 workflow.create_user(db,'linked',staff['name'],'production','Test-only-password')
@@ -714,30 +721,30 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError) as denied:
                 action(tech,'route',5,version=1,target='facts')
             self.assertEqual(denied.exception.status,403)
-            action(executor,'delegate',11,measure=measure,assignee=tech[0],reason='Замещение')
+            action(executor,'delegate',19,measure=measure,assignee=tech[0],reason='Замещение')
             with self.assertRaises(workflow.WorkflowError):
                 assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
-                action(executor,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+                action(executor,'measure-result',19,measure=measure,result='Готово',delay='Простой')
             with server.database() as db:
-                workflow.mutate(db,actors['admin'],'measure-result',11,
+                workflow.mutate(db,actors['admin'],'measure-result',19,
                                 dict(measure=measure,result='Готово',delay='Простой',executor_name='Другой'),
                                 review_session=True)
             with server.database() as db:
-                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==19)
                 done = next(m for m in act['measures'] if m['id']==measure)
                 self.assertEqual((done['executor_id'],done['executor_name']),tech[:2])
                 self.assertEqual((done['recorded_by_id'],done['completed_by']),actors['admin'][:2])
                 self.assertEqual(done['delay'],'Простой')
                 other = next(m for m in act['measures'] if m['id']!=measure)
-                workflow.mutate(db,actors['admin'],'measure-result',11,
+                workflow.mutate(db,actors['admin'],'measure-result',19,
                                 dict(measure=other['id'],result='Готово',delay='Простой',review_session=True))
             with server.database() as db:
-                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==19)
                 self.assertNotIn('executor_name',next(m for m in act['measures'] if m['id']==other['id']))
             assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
-                action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
+                action(tech,'delegate',19,measure=measure,assignee=executor[0],reason='Поздно')
 
     def test_review_with_older_installation(self):
         import manage

@@ -788,9 +788,19 @@ def seed_example_tasks():
     tech_task = task('Пример · Определение мер','УЧ-10')
     card(tech_task,1)
     sample_route(tech_task,'КиГО',for_tech=True)
-    execution = task('Пример · Выполнение мер','УЧ-11')
+    execution = task('Пример · Выдача задания на повторный контроль','УЧ-11')
     card(execution,1)
     sample_route(execution,'КиГО',for_execution=True)
+    with database() as connection:
+        measures = next(t['act']['measures'] for t in workflow.list_tasks(connection,roles['engineer'])['tasks'] if t['id']==execution)
+    results = {
+        'correction': dict(result='Выполнена замена режущей пластины и повторная чистовая обработка поверхности изделия № 1 согласно требованиям КД.',
+                           delay=f'Сменную режущую пластину получили {today:%d.%m.%Y}.'),
+        'corrective': dict(result='Установлена проверка износа режущей пластины перед началом смены и после каждых 10 деталей. Порядок доведён до исполнителей.'),
+    }
+    for measure in measures:
+        action('executor','measure-result',execution,dict(measure=measure['id'],**results[measure['category']]))
+    action('production','route',execution,dict(target='check',version=10))
     issued = task('Пример · Крышка корпуса DN200','УЧ-12')
     card(issued,1)
     action('engineer','act',issued,dict(direction='КиГО'))
@@ -818,6 +828,9 @@ def seed_example_tasks():
         card(example,1)
         rows = issues if step=='techlead' else issues+[dict(serial='1',description='Превышение диаметра',defect='Д2Л')]
         sample_route(example,'КиГО',stop_at=step,rows=rows)
+    work = task('Пример · Выполнение мер','УЧ-19')
+    card(work,1)
+    sample_route(work,'КиГО',for_execution=True)
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()
