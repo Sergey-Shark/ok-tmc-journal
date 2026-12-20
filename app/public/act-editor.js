@@ -205,6 +205,22 @@ function repeatAssignment(task) {
     (options?'':'<p>Добавьте контролёра в справочник сотрудников ОТК.</p>');
 }
 
+function repeatReadings(row) {
+  return row.findings.map(x=>'<div class="ae-reading'+(x.ok?' ae-pass':'')+'"><div>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
+      ' · '+escape(x.defect)+'<small>'+escape(x.description)+'</small></div><div>Факт · '+escape(x.fact)+
+      '<small>'+escape(x.tool)+'</small><b class="'+(x.ok?'green':'red')+'">'+(x.ok?'Соответствует':'Не соответствует')+'</b></div></div>').join('');
+}
+
+function repeatMaterial(row,index) {
+  const title='<h4>Контроль после доработки · Проверка № '+(index+1)+'</h4>';
+  const owner='<p>Контролёр ОТК · '+escape(row.assignee)+' · Задание '+taskLink(row.task)+'</p>';
+  if (!row.findings) return title+owner+'<p class="ae-note">Ожидается результат · Срок '+day(row.due)+'</p>';
+  const tone=row.findings.every(x=>x.ok)?'green':'red';
+  return title+'<div class="ae-grid"><div><small>Карта контроля</small>'+resultLink(row.task)+' · '+day(row.date)+
+    '</div><div><small>Итог</small><span class="ae-badge '+tone+'">'+escape(row.verdict)+'</span></div></div>'+
+    owner+repeatReadings(row)+controlLink('controlResults/'+row.task,'Открыть результат после доработки ›');
+}
+
 function repeatResult(row,event) {
   const status=row.verdict || 'Задание выдано · ожидается карта контролёра';
   const tone=row.findings?(row.findings.every(x=>x.ok)?'green':'red'):'gold';
@@ -215,9 +231,7 @@ function repeatResult(row,event) {
     (event?.values.note?actField('Комментарий',event.values.note):'')+
     (row.findings?actField('Результат внёс',row.author+' · '+day(row.date))+
       '<p>Карта повторного контроля · '+resultLink(row.task)+'</p>'+
-      row.findings.map(x=>'<div class="ae-reading'+(x.ok?' ae-pass':'')+'"><div>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
-      ' · '+escape(x.defect)+'<small>'+escape(x.description)+'</small></div><div>Факт · '+escape(x.fact)+
-      '<small>'+escape(x.tool)+'</small><b class="'+(x.ok?'green':'red')+'">'+(x.ok?'Соответствует':'Не соответствует')+'</b></div></div>').join(''):'')+'</article>';
+      repeatReadings(row):'')+'</article>';
 }
 
 function actInputs(task) {
@@ -294,7 +308,10 @@ function actMaterials(task) {
       '</div><div>Результат внёс · '+escape(m.completed_by)+'</div></article>'});
   }
   const history=entries.reverse().sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).map(e=>e.html).join('')+'<article>'+day(act.issued)+' · '+escape(act.author)+' · Оформлен акт</article>';
-  const results='<div class="ae-grid"><div><small>Карта контроля</small>'+resultLink(task.id)+'</div><div><small>Итог</small><span class="ae-badge red">Не соответствует</span></div></div>'+
+  const rounds=r.rechecks||[];
+  const cardCount=1+rounds.filter(row=>row.findings).length;
+  const results=(rounds.length?'<h4>Первичный контроль</h4>':'')+
+    '<div class="ae-grid"><div><small>Карта контроля</small>'+resultLink(task.id)+'</div><div><small>Итог</small><span class="ae-badge red">Не соответствует</span></div></div>'+
     '<div class="ae-grid"><div><small>В партии</small>'+fmt(task.quantity)+'</div><div><small>Проверено</small>'+fmt(card.checked)+'</div><div><small>Изделий с НП</small>'+fmt(card.np)+'</div></div>'+
     (r.issues?groupedIssues(r.issues).map(group=>'<h4>Изделие № '+escape(group[0].row.serial)+' · Несоответствий '+group.length+'</h4>'+
       group.map(({row,index})=>'<article><b class="red">'+(index+1)+'. '+escape(row.defect)+' · '+escape(row.description)+'</b></article>').join('')).join(''):'')+
@@ -302,10 +319,11 @@ function actMaterials(task) {
     card.measurements.map(m=>'<div class="ae-reading"><div><small>Параметр</small>'+escape(m.parameter)+'<small>'+escape(m.tool)+'</small></div>'+
       '<div><small>Факт</small>'+escape(['first','middle','last'].filter(k=>m[k+'_value']).map(k=>[m[k],m[k+'_value']].filter(Boolean).join(' — ')).filter(Boolean).join(' · ') || '—')+
       '<small>'+escape(m.np_decisions || m.note)+'</small></div></div>').join('')+
-    controlLink('controlResults/'+task.id,'Открыть результат контроля ›')+
+    controlLink('controlResults/'+task.id,rounds.length?'Открыть первичный результат ›':'Открыть результат контроля ›')+
+    rounds.map(repeatMaterial).join('')+
     '<h4>Фото акта</h4><div class="ae-files" data-files="photo">'+actFiles(task,true)+'</div>';
   const files=r.files||[], count=files.filter(f=>f.photo).length;
-  const tabs=[['Результат контроля',1,results],['Фото',count,'<div class="ae-files" data-files="photo">'+actFiles(task,true)+'</div>'],
+  const tabs=[['Результаты контроля',cardCount,results],['Фото',count,'<div class="ae-files" data-files="photo">'+actFiles(task,true)+'</div>'],
     ['Файлы',files.length-count,'<div class="ae-files" data-files="file">'+actFiles(task,false)+'</div>'],['История',entries.length+1,history]];
   return '<aside class="ae-panel"><h3>Материалы акта</h3><div class="ae-tabs">'+tabs.map(([name,n],i)=>
     '<button class="button secondary" data-tab="'+i+'" aria-pressed="'+(!i)+'">'+name+' <span>'+n+'</span></button>').join('')+'</div>'+
