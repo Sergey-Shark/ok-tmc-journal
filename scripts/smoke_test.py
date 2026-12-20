@@ -716,6 +716,64 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError):
                 action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
 
+    def test_review_window(self):
+        import desktop
+        import subprocess
+        from http.cookiejar import CookieJar
+        from urllib.error import HTTPError
+        from urllib.request import build_opener, HTTPCookieProcessor
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'.updates'/'review-test'/'journal.sqlite3'
+            path.parent.mkdir(parents=True)
+            revision = '0123456789ab'
+            env = dict(os.environ,JOURNAL_DB=str(path),JOURNAL_REVIEW=revision)
+            def prepare():
+                subprocess.run([sys.executable,str(server.ROOT/'server.py'),'--review-accounts'],
+                               env=env,check=True,capture_output=True)
+            with patch.object(server,'DB',path), patch.object(desktop,'DB',path):
+                prepare()
+                self.assertEqual(desktop.window_handler()[0],server.Handler)
+                with patch.dict(os.environ,JOURNAL_REVIEW=revision):
+                    handler,link = desktop.window_handler()
+                    self.assertIsNot(handler,server.Handler)
+                    self.assertIs(desktop.window_handler()[0],server.Handler)
+                with ThreadingHTTPServer(('127.0.0.1',0),handler) as http:
+                    origin = f'http://127.0.0.1:{http.server_port}'
+                    thread = threading.Thread(target=http.serve_forever,daemon=True)
+                    thread.start()
+                    try:
+                        browser = build_opener(HTTPCookieProcessor(CookieJar()))
+                        def data():
+                            with browser.open(origin+'/api/data') as response:
+                                return json.load(response)
+                        with self.assertRaises(HTTPError) as error:
+                            data()
+                        self.assertEqual(error.exception.code,401)
+                        with browser.open(origin+link) as page:
+                            self.assertEqual(page.url,origin+'/')
+                        self.assertEqual(data()['user']['role'],'admin')
+                        with self.assertRaises(HTTPError):
+                            urlopen(origin+link)
+                        with server.database() as db:
+                            ids = dict(db.execute('SELECT role,id FROM employees'))
+                        for role in ('planner','inspector','engineer','admin'):
+                            req = Request(origin+'/api/review-user/'+str(ids[role]),data=b'{}',headers={'Origin':origin})
+                            with self.assertRaises(HTTPError):
+                                urlopen(req)
+                            with browser.open(req) as response:
+                                self.assertEqual(response.status,200)
+                            self.assertEqual(data()['user']['role'],role)
+                    finally:
+                        http.shutdown()
+                        thread.join()
+                # A copy with existing accounts receives its own temporary administrator.
+                prepare()
+                with patch.dict(os.environ,JOURNAL_REVIEW=revision):
+                    handler,_ = desktop.window_handler()
+                    self.assertNotEqual(handler.current,ids['admin'])
+                with server.database() as db:
+                    self.assertEqual(workflow.employee(db,handler.current)[2],'admin')
+
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):
             with self.subTest(installed=installed), tempfile.TemporaryDirectory() as temp:

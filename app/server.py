@@ -308,6 +308,7 @@ class Handler(BaseHTTPRequestHandler):
                     participants = dict(rows=list(act_people.directory(connection).values()),
                         roles={k:workflow.ROLES[k] for k in act_people.HELP}, tips=act_people.HELP)
             self.json({**load(master=master, include_catalog=True), 'participants':participants, 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
+                       'review_users':getattr(self,'review_users',None),
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
@@ -834,14 +835,17 @@ if __name__ == '__main__':
             raise SystemExit(f'Не удалось подготовить примеры: {error}') from error
         with database() as connection:
             if workflow.enabled(connection):
-                print('В проверке доступны учётные записи из копии рабочей базы.')
+                # Keep the test administrator distinct from employees in the original database.
+                admin_login = 'review-admin-'+secrets.token_hex(6)
+                workflow.create_user(connection,admin_login,'Проверка — Администратор','admin',secrets.token_urlsafe(24))
             else:
-                password = secrets.token_urlsafe(16)
-                logins = create_review_users(connection,password)
-                print('Пробные логины: ' + ', '.join(logins))
-                print('Пароль пробных сотрудников: '+password)
+                create_review_users(connection,secrets.token_urlsafe(24))
+                admin_login = 'review-admin'
         if examples:
             seed_example_tasks()
+        DB.with_name('review-window.json').write_text(encode(dict(
+            revision=os.environ['JOURNAL_REVIEW'],login=admin_login,db=str(DB.resolve()))),encoding='utf-8')
+        print('Автоматический вход администратором. Сотрудника можно сменить в шапке окна.')
     elif len(sys.argv)>1 and sys.argv[1]=='--add-user':
         import argparse
         import getpass
