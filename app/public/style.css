@@ -251,7 +251,7 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .control-theme .badge.red { background: #4a2d3b; color: var(--control-red); }
 .control-theme .badge.amber { background: #483928; color: var(--control-amber); }
 .control-theme .desk-identity {
-  display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; align-items: center;
+  display: grid; grid-template-columns: auto minmax(200px,1fr) minmax(0,4fr); gap: 12px; align-items: center;
   margin-bottom: 16px; padding: 14px 16px; background: var(--card); border: 1px solid var(--border); border-radius: 12px;
 }
 .desk-avatar {
@@ -1059,4 +1059,53 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 @media screen and (min-width: 1000px) and (max-width: 1699px) {
   .app-header .topbar {grid-template-columns:minmax(155px,1fr) auto minmax(330px,1fr)}
   #review-user {width:clamp(205px,17vw,280px)}
+}
+
+
+/* Рабочие столы, отчёты и справочники на дисплеях Full HD. */
+@media screen and (max-width: 1920px) {
+  .desk-identity > div {min-width:0;overflow-wrap:anywhere}
+  .desk-identity .actions {justify-content:flex-end}
+  .page-heading,.card-heading,.table-foot {flex-wrap:wrap;row-gap:7px}
+  .analytics-content .chart-card,.department-desk-grid > * {min-width:0}
+  .analytics-content .table-scroll :is(th,td),.report-scroll :is(th,td) {
+    white-space:normal;overflow-wrap:anywhere;padding:7px 6px
+  }
+  .analytics-content .table-scroll :is(.badge,.code-tag,button),.report-scroll .badge {
+    max-width:100%;white-space:normal;overflow-wrap:anywhere
+  }
+  .analytics-content .records-card .table-scroll td:first-child {min-width:84px}
+  .analytics-content .chart-grid:has(.report-scroll) {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ap-line {min-width:0;gap:6px;padding:8px}
+  .ap-line .ap-checks label {max-width:100%}
+  .journal-sheet .journal-compact {min-width:940px}
+  .journal-sheet .journal-compact td {padding-inline:4px}
+  .journal-sheet .journal-compact .badge {white-space:normal}
+  .report-switch .button {white-space:normal}
+}
+.report-entries {margin-top:12px;overflow:auto;scrollbar-gutter:stable}
+.report-entries dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:10px 14px;
+  margin:0 0 8px;padding:12px;background:var(--control-base);border:1px solid var(--border);border-radius:8px}
+.report-entries dt {font-size:var(--ui-small);color:var(--muted);margin-bottom:4px}
+.report-entries dd {margin:0;overflow-wrap:anywhere;font-size:var(--ui-text)}
+.report-entries dl>div:first-child dd {color:var(--control-mint);font-weight:700}
+.report-entries .badge {white-space:normal}
+@media screen and (max-width: 1400px) {
+  .analytics-content .chart-grid:not(.analytics-rankings) {grid-template-columns:minmax(0,1fr)}
+  .analytics-heading {margin-bottom:12px}
+  .analytics-content .records-card :is(th,td) {font-size:12px}
+  .analytics-filters {padding:7px}
+  .analytics-filters label {padding:5px}
+  .journal-toolbar {gap:6px}
+  .report-switch {gap:5px}
+  .report-switch .button {padding-inline:8px}
+  .ap-line {grid-template-columns:15fr 12fr 10fr 27fr 23fr 13fr}
+  .ae .ae-measure>div:first-child {flex-basis:100%}
+  .ae .ae-measure>span:first-of-type {margin-right:auto}
+}
+@media screen and (min-width: 940px) and (max-width: 1920px) {
+  body:has(> main.journal-page) {display:flex;flex-direction:column;height:100dvh}
+  main.journal-page {display:flex;flex-direction:column;flex:1;min-height:0}
+  .journal-page .journal-sheet {flex:1;min-height:265px;height:auto}
+  .journal-page .journal-toolbar {flex-shrink:0}
 }
