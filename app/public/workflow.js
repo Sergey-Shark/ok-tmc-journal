@@ -315,6 +315,7 @@ function taskDetail(task, view='task') {
   const cardBlock = card && view!=='act' ? '<div class="card-result"><span>Карта <b>ОК-КРК-' + task.id + '</b></span><span>Дата ' +
     day(card.date) + '</span><span>Проверено <b>' + fmt(card.checked) + '</b></span><span>НП <b>' + fmt(card.np) +
     '</b></span><span>' + escape(task.inspector) + '</span>' +
+    (card.recorded_by?'<span>Запись внёс · '+escape(card.recorded_by)+'</span>':'')+
     (master ? outcome(card.np ? 'Не соответствует' : 'Соответствует') : '') + '</div>' +
     (task.repeat?'<p>'+controlLink('controlActs/'+task.repeat.parent,'Исходный акт '+task.repeat.number)+'</p>':'')+
     (card.defects.length ? '<p class="card-note">Дефекты: ' + escape(card.defects.join(', ')) + '</p>' : '') +
@@ -376,9 +377,81 @@ function taskDetail(task, view='task') {
     '</div>' + (actCard ? '<div id="task-act" tabindex="-1">' + actCard + '</div>' : '') + '</div>';
 }
 
+function instrumentField(name) {
+  return '<div class="si-field"><label>Инструмент<input type="hidden" name="'+name+'"></label>'+
+    '<details><summary>Выберите инструмент</summary><div class="si-picker">'+
+    '<input type="search" aria-label="Поиск инструмента" placeholder="Название или заводской №">'+
+    '<div class="si-options"></div></div></details><small aria-live="polite"></small></div>';
+}
+
+function bindInstruments(root) {
+  const form=root.closest('form');
+  const catalog=[...(data.instruments || [])];
+  if (data.training_tool) catalog.unshift({label:data.training_tool,training:true});
+  function state(item) {
+    if (item.training) return ['Только для проверки',true];
+    if (item.status!=='В эксплуатации') return [item.status,false];
+    if (item.due==='') return ['МК не требуется',true];
+    if (!item.due) return ['Нет даты МК',false];
+    const valid=item.due>=form.elements.date.value;
+    return [(valid?'МК до ':'МК просрочен · ')+day(item.due),valid];
+  }
+  function show(field) {
+    const query=normalize(field.querySelector('[type=search]').value).replace(/\s/g,'');
+    const used=new Set([...root.querySelectorAll('.si-field [type=hidden]')].map(el=>el.value));
+    const options=catalog.map((item,index)=>({item,index})).filter(({item})=>
+      normalize(item.label).replace(/\s/g,'').includes(query))
+      .sort((a,b)=>Number(used.has(b.item.label))-Number(used.has(a.item.label)));
+    field.querySelector('.si-options').innerHTML='<button type="button" data-si="">Убрать инструмент</button>'+
+      (options.map(({item,index})=>{
+        const [note,valid]=state(item);
+        return '<button type="button" data-si="'+index+'"'+(valid?'':' disabled')+'>'+escape(item.label)+
+          '<small>'+(used.has(item.label)?'Выбран в карте · ':'')+escape(note)+'</small></button>';
+      }).join('') || '<p>Нет совпадений</p>');
+  }
+  function update(field,item) {
+    field.querySelector('[type=hidden]').value=item?.label || '';
+    field.querySelector('summary').textContent=item?.label || 'Выберите инструмент';
+    const [note,ok]=item?state(item):['',true];
+    const status=field.querySelector(':scope > small');
+    status.textContent=note;
+    status.classList.toggle('red',!ok);
+  }
+  root.addEventListener('toggle',event=>{
+    const details=event.target;
+    if (!details.open || !details.matches('.si-field details')) return;
+    root.querySelectorAll('.si-field details[open]').forEach(other=>{if(other!==details) other.open=false;});
+    const search=details.querySelector('input');
+    search.value='';
+    show(details.closest('.si-field'));
+    search.focus();
+  },true);
+  root.addEventListener('input',event=>{
+    if (event.target.matches('.si-picker input')) show(event.target.closest('.si-field'));
+  });
+  root.addEventListener('keydown',event=>{
+    if (event.target.matches('.si-picker input') && event.key==='Enter') event.preventDefault();
+  });
+  root.addEventListener('click',event=>{
+    const choice=event.target.closest('[data-si]');
+    if (!choice) return;
+    const field=choice.closest('.si-field');
+    update(field,catalog[choice.dataset.si]);
+    field.querySelector('details').open=false;
+    field.querySelector('summary').focus();
+  });
+  form.elements.date.addEventListener('change',()=>{
+    for (const field of root.querySelectorAll('.si-field')) {
+      update(field,catalog.find(item=>item.label===field.querySelector('[type=hidden]').value));
+      if (field.querySelector('details').open) show(field);
+    }
+  });
+}
+
 function controlMeasurement(index,operation='') {
   return '<fieldset class="measurement-line"><legend>Параметр ' + (index+1) + '</legend><div class="form-grid">' +
     measurementFields.map(([key,label])=>{
+      if (key==='tool') return instrumentField('tool-'+index);
       const multiple = ['middle','middle_value'].includes(key);
       return textField(label + (multiple ? ' (по одному на строку)' : ''),key+'-'+index,{
         required:key==='parameter',type:multiple || ['np_parts','np_decisions','note'].includes(key) ? 'textarea' : 'text',
@@ -397,13 +470,14 @@ function repeatCard(task,today) {
     entrySection('Измерения по несоответствиям','control','<div class="entry-wide" id="repeat-findings">'+
       issues.map((x,i)=>'<fieldset class="measurement-line"><legend>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
         ' · '+escape(x.defect)+'</legend><p>'+escape(x.description)+'</p><div class="form-grid">'+
-        textField('Инструмент','tool'+i,{limit:1000})+textField('Фактический результат','fact'+i,{required:true,limit:1000})+
+        instrumentField('tool'+i)+textField('Фактический результат','fact'+i,{required:true,limit:1000})+
         '<label>Заключение<select required name="verdict'+i+'"><option value="">Выберите заключение</option>'+
         '<option value="yes">Соответствует</option><option value="no">Не соответствует</option></select></label></div></fieldset>').join('')+'</div>')+
     entrySection('Примечание','notes',textField('Примечание','notes',{type:'textarea',limit:3000}))+'</div>',
     form=>postJSON('workflow/'+task.id+'/card',{date:form.get('date'),notes:form.get('notes'),
       findings:issues.map((_,i)=>({fact:form.get('fact'+i),tool:form.get('tool'+i),ok:form.get('verdict'+i)==='yes'}))}));
   const root=$('#repeat-findings');
+  bindInstruments(root);
   root.onchange=()=>{
     const picks=[...root.querySelectorAll('select')];
     root.closest('form').elements.np.value=picks.every(el=>el.value)?
@@ -433,6 +507,7 @@ function createControlCard(task) {
         date:values.date,checked:Number(values.checked),np:Number(values.np),description:values.description,notes:values.notes,measurements
       });
     });
+  bindInstruments($('#measurement-lines'));
   $('#more-measurements').onclick=()=>{
     $('#measurement-lines').insertAdjacentHTML('beforeend',controlMeasurement(count,task.fields.operation_no));
     count++;

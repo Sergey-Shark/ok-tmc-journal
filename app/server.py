@@ -209,6 +209,7 @@ def load(*, master=False, include_catalog=False):
             catalog = production_catalog(connection, payload['records'], additions)
             if not master:
                 payload['staff_directory'] = staff_directory.catalog(connection)
+                payload['instruments'] = list(workflow.INSTRUMENTS.values())
     if master:
         # Risk history needs only these journal fields. Hide full records and register metadata.
         history = [[index, *(value if col in RISK_COLUMNS else '' for col, value in enumerate(row))]
@@ -309,6 +310,7 @@ class Handler(BaseHTTPRequestHandler):
                         roles={k:workflow.ROLES[k] for k in act_people.HELP}, tips=act_people.HELP)
             self.json({**load(master=master, include_catalog=True), 'participants':participants, 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'review_users':getattr(self,'review_users',None),
+                       'training_tool':workflow.TRAINING_TOOL if getattr(self,'review_users',None) and not master else None,
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:

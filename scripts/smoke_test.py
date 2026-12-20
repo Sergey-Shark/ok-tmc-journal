@@ -296,6 +296,39 @@ class JournalSmokeTest(unittest.TestCase):
                     paper_size = (297,210) if kind == 'card' else (210,297)
                     self.assertEqual([(sheet['width'],sheet['height']) for sheet in printable], [paper_size] * pages)
 
+    def test_repeat_review_inspector_and_instrument(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'repeat.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                users = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                         db.execute('SELECT login,id,name,role FROM employees')}
+            server.seed_example_tasks()
+            engineer, inspector = users['engineer'], users['inspector-2']
+            def route(db):
+                return next(t['act']['route'] for t in workflow.list_tasks(db,engineer)['tasks'] if t['id']==11)
+            with server.database() as db:
+                workflow.mutate(db,engineer,'route',11,dict(target='inspection',inspector=inspector[0],
+                                due='2026-12-21',version=len(route(db)['events'])))
+                tid = route(db)['rechecks'][-1]['task']
+            def submit(db,tool,review):
+                workflow.mutate(db,users['admin'],'card',tid,dict(date='2026-12-20',
+                    findings=[dict(tool=tool,fact='0,32',ok=True)]),review_session=review)
+            expired = next(x['label'] for x in workflow.INSTRUMENTS.values() if x['due'] and x['due']<'2026-12-20')
+            with self.assertRaisesRegex(workflow.WorkflowError,'МК'), server.database() as db:
+                submit(db,expired,True)
+            with self.assertRaisesRegex(workflow.WorkflowError,'Учебный'), server.database() as db:
+                submit(db,workflow.TRAINING_TOOL,False)
+            with server.database() as db:
+                submit(db,workflow.TRAINING_TOOL,True)
+                label, = workflow.label_tasks(db,inspector,dict(tasks=[tid]))
+                self.assertEqual(label['inspector'],inspector[1])
+                self.assertEqual(label['card']['recorded_by_id'],users['admin'][0])
+                self.assertEqual(route(db)['rechecks'][-1]['author'],inspector[1])
+                self.assertIn('Повторный контроль завершён',route(db)['notices'][-1])
+                self.assertEqual(route(db)['stage'],'review')
+
     def test_act_v11(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'acts.sqlite3'
