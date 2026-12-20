@@ -325,7 +325,8 @@ def main():
     maintenance = Maintenance(options.home)
     try:
         installed = read_json(maintenance.active)
-        if installed and not options.local and options.action != 'launch':
+        # Keep branch selection in the launcher even when an older release is active.
+        if installed and not options.local and options.action not in ('launch', 'review'):
             script = maintenance.snapshot_path(installed['sha']) / 'scripts' / 'manage.py'
             if script.is_file() and script != Path(__file__).resolve():
                 run([sys.executable, str(script), options.action, '--home', str(maintenance.home), '--local'])

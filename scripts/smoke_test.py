@@ -731,6 +731,21 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError):
                 action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
 
+    def test_review_with_older_installation(self):
+        import manage
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Maintenance(Path(temp))
+            sha = 'a' * 40
+            old = tool.snapshot_path(sha) / 'scripts' / 'manage.py'
+            old.parent.mkdir(parents=True)
+            old.write_text('raise AssertionError("old review menu")')
+            write_json(tool.active, {'sha':sha})
+            with patch.object(sys, 'argv', ['manage.py','review','--home',temp]), \
+                    patch.object(Maintenance,'review') as review, patch.object(manage,'run') as delegate:
+                manage.main()
+                review.assert_called_once_with()
+                delegate.assert_not_called()
+
     def test_review_branch(self):
         with tempfile.TemporaryDirectory() as temp:
             tool = Maintenance(Path(temp))
