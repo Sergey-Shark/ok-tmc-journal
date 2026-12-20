@@ -595,7 +595,15 @@ class JournalSmokeTest(unittest.TestCase):
                         workflow.mutate(db,actors['executor'],'measure-result',task,
                                         dict(measure=m2['id'],result='Исправлено',delay='Ожидание'))
                     step('production','check')
-                    step('engineer','inspection',**assignment)
+                    with server.database() as db:
+                        directory_id = db.execute("SELECT id FROM staff_directory WHERE directory='otk' AND name=?",
+                                                  (actors['inspector'][1],)).fetchone()[0]
+                        draft = dict(directory_assignee=directory_id,due=assignment['due'])
+                        workflow.mutate(db,actors['engineer'],'draft',task,
+                                        dict(version=len(get(task)['act']['route']['events']),**draft))
+                    self.assertEqual(get(task,'engineer')['act']['route']['draft']['directory_assignee'],directory_id)
+                    step('engineer','inspection',**draft)
+                    self.assertEqual(get(task)['act']['route']['rechecks'][-1]['assignee'],actors['inspector'][1])
                     tid = get(task)['act']['route']['rechecks'][-1]['task']
                     self.assertEqual(get(tid)['check_quantity'],1)
                     self.assertEqual(get(tid)['repeat']['issues'][0]['serial'],'2')

@@ -880,7 +880,10 @@ main:has(>.ae)>.page-heading,main:has(>.ae)>.act-log {display:none}
 .ae-grid,.ae-reading,.ae-files {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:7px;margin:8px 0}
 .ae-grid>div,.ae article,.ae-reading {background:#1d2333}
 .ae-grid small {font-size:10px;text-transform:uppercase;color:#e5b961}
+.ae article.ae-repeat {border-left:4px solid var(--gold,#ffc454);margin-top:12px}
 .ae-reading {border-left:4px solid #ff8175}
+.ae-reading.ae-pass {border-left-color:#61dfb0}
+.ae-reading.ae-pass>div:last-child {color:#61dfb0}
 .ae-reading>div:last-child {color:#ff837b}
 .ae article,.ae-note,.ae details {margin-top:8px;white-space:pre-wrap}
 .ae article b {display:block;margin:4px 0}

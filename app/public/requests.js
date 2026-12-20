@@ -194,19 +194,31 @@ function openRequestForm(request) {
   updateButtons();
 }
 
-function requestAssigneeSelect() {
+function inspectorChoices(selected='',repeat=false) {
   const inspectors = controlData.employees.filter(person=>person.role==='inspector');
   const nameKey = name=>normalize(name).replace(/\s+/g,' ');
   const existing = new Set(inspectors.map(person=>nameKey(person.name)));
   const directory = (data.staff_directory || []).find(group=>group.key==='otk')?.people || [];
   const staff = directory.filter(person=>!existing.has(nameKey(person.name)))
+    .filter(person=>!repeat || !person.position.trim() || /(^|\s)контрол[её]р(\s|$)/i.test(person.position))
     .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  function group(label,people,prefix='') {
+    if (!people.length) return '';
+    return '<optgroup label="'+label+'">'+people.map(person=>{
+      const value=prefix+person.id;
+      return '<option value="'+value+'"'+(String(selected)===value?' selected':'')+'>'+escape(person.name)+'</option>';
+    }).join('')+'</optgroup>';
+  }
+  return {
+    options:group('Контролёры с учётной записью',inspectors)+group('Справочник «Сотрудники ОТК»',staff,'staff:'),
+    hint:staff.length?'<small class="control-sub">Сотрудник увидит задания после создания учётной записи ОК.</small>':''
+  };
+}
+
+function requestAssigneeSelect() {
+  const {options,hint}=inspectorChoices();
   return '<label>Назначить контролёра<select name="assignee" required><option value="">Выберите сотрудника</option>'+
-    (inspectors.length?'<optgroup label="Контролёры с учётной записью">'+inspectors.map(person=>
-      '<option value="'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
-    (staff.length?'<optgroup label="Справочник «Сотрудники ОТК»">'+staff.map(person=>
-      '<option value="staff:'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
-    '</select>'+(staff.length?'<small class="control-sub">Сотрудник увидит задания после создания учётной записи ОК.</small>':'')+'</label>';
+    options+'</select>'+hint+'</label>';
 }
 
 function assignRequestTask(itemId) {

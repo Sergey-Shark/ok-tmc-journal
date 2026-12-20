@@ -197,22 +197,27 @@ document.addEventListener('change',e=>{
 
 function repeatAssignment(task) {
   const r=task.act.route;
-  const people=controlData.employees.filter(p=>p.role==='inspector');
+  const selected=r.draft?.directory_assignee?'staff:'+r.draft.directory_assignee:r.draft?.inspector;
+  const {options,hint}=inspectorChoices(selected,true);
   return '<div class="ae-note">Проверьте результаты всех мероприятий. Контролёр получит задание по оставшимся несоответствиям.</div>'+
     '<div class="ae-grid"><label>Контролёр ОТК *<select name="inspector" required><option value="">Выберите контролёра</option>'+
-    people.map(p=>'<option value="'+p.id+'" '+(r.draft?.inspector===p.id?'selected':'')+'>'+escape(p.name)+'</option>').join('')+
-    '</select></label>'+textField('Срок контроля *','due',{type:'date',required:true,value:r.draft?.due||''})+'</div>'+
-    (people.length?'':'<p>Для выдачи задания нужна учётная запись контролёра ОТК.</p>');
+    options+'</select>'+hint+'</label>'+textField('Срок контроля *','due',{type:'date',required:true,value:r.draft?.due||''})+'</div>'+
+    (options?'':'<p>Добавьте контролёра в справочник сотрудников ОТК.</p>');
 }
 
-function repeatResult(row) {
-  const link=row.findings?resultLink(row.task):taskLink(row.task);
-  return '<article><b>Повторный контроль · '+link+'</b> · '+escape(row.author||row.assignee)+' · '+
-    (row.findings?day(row.date):'Срок '+day(row.due))+
-    (row.findings?row.findings.map(x=>'<div class="ae-reading"><div>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
-      ' · '+escape(x.defect)+'<small>'+escape(x.description)+'</small></div><div>'+escape(x.fact)+
-      '<small>'+escape(x.tool)+'</small><b class="'+(x.ok?'green':'red')+'">'+(x.ok?'Соответствует':'Не соответствует')+'</b></div></div>').join(''):
-      '<p>Задание выдано. Ожидается карта контролёра.</p>')+'</article>';
+function repeatResult(row,event) {
+  const status=row.verdict || 'Задание выдано · ожидается карта контролёра';
+  const tone=row.findings?(row.findings.every(x=>x.ok)?'green':'red'):'gold';
+  return '<article class="ae-repeat"><b>Повторный контроль · задание '+taskLink(row.task)+'</b>'+
+    '<p class="'+tone+'"><b>'+escape(status)+'</b></p>'+
+    (event?actField('Выдал задание',event.actor+' · '+new Date(event.at).toLocaleString('ru-RU')):'')+
+    actField('Контролёр ОТК',row.assignee)+actField('Срок контроля',day(row.due))+
+    (event?.values.note?actField('Комментарий',event.values.note):'')+
+    (row.findings?actField('Результат внёс',row.author+' · '+day(row.date))+
+      '<p>Карта повторного контроля · '+resultLink(row.task)+'</p>'+
+      row.findings.map(x=>'<div class="ae-reading'+(x.ok?' ae-pass':'')+'"><div>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
+      ' · '+escape(x.defect)+'<small>'+escape(x.description)+'</small></div><div>Факт · '+escape(x.fact)+
+      '<small>'+escape(x.tool)+'</small><b class="'+(x.ok?'green':'red')+'">'+(x.ok?'Соответствует':'Не соответствует')+'</b></div></div>').join(''):'')+'</article>';
 }
 
 function actInputs(task) {
@@ -342,15 +347,16 @@ function actEditor(task,actions) {
   const block=(title,summary,body)=>'<details><summary><b>'+title+'</b> '+escape(summary)+'</summary>'+body+'</details>';
   const fact=(label,value)=>'<div><small>'+label+'</small><b>'+escape(value || '—')+'</b></div>';
   const rounds=r.rechecks||[];
+  const roundCard=row=>repeatResult(row,r.events.find(e=>e.stage==='check' && e.task===row.task));
   const decisions=r.events.filter(e=>e.values.decision).map(e=>actEvent(r,e)).join('');
   const info=done?fact('Утвердил',act.approver)+fact('Дата',last && new Date(last.at).toLocaleDateString('ru-RU')):
     fact('НП из проверенных',c.np+' из '+c.checked+' шт.')+fact('Подготовил',act.author);
   const blocks=block('Блок 1 · ТМЦ',f.product,'<div class="ae-grid">'+Object.entries(f).filter(([k,v])=>v).map(([k,v])=>fact(taskFields[k]||k,v)).join('')+'</div>')+
     block('Блок 2 · Несоответствия',r.issues?'Строк · '+r.issues.length:c.description,r.issues?issueSummary(r.issues):'<p>'+escape([...c.causes,...c.defects].map(code=>[code,data['Код дефекта НП']?.[code]||data['Код причины НП']?.[code]].filter(Boolean).join(' · ')).join(', '))+'</p>')+
     block('Блок 3 · Решения и меры',r.decision || 'Ожидает решения',decisions || 'Решений пока нет')+
-    block('Блок 4 · Результаты после доработки',rounds.length?'Проверок · '+rounds.length:act.recheck || 'Результаты повторного контроля',
+    block('Блок 4 · Результаты после доработки',rounds.length?'Проверок · '+rounds.length+' · '+(rounds.at(-1).verdict || 'Ожидается результат'):act.recheck || 'Результаты повторного контроля',
       r.events.filter(e=>e.stage!=='inspection' && (e.values.check || e.values.work)).map(e=>actEvent(r,e)).join('')+
-      rounds.map(repeatResult).join('')||'Нет записей')+
+      rounds.map(roundCard).join('')||'Нет записей')+
     block('Участники',act.author,[...new Set(r.events.map(e=>e.role+' · '+e.actor))].map(x=>'<p>'+escape(x)+'</p>').join('')||escape('Подготовил · '+act.author))+
     block('Реквизиты акта',r.direction+' · '+act.number,day(act.issued)+' · '+requestLink(task.request_id)+' '+(isMaster()?'':taskLink(task.id)));
   const prior=r.events.slice().reverse().find(e=>e.values.decision);
@@ -365,12 +371,13 @@ function actEditor(task,actions) {
     (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b> · ':'Ответственный · ')+escape(r.owners.join(', '))+'</p>')+
     '<div class="ae-grid">'+fact(done?'Решение':'Карта контроля',done?r.decision:'ОК-КРК-'+task.id)+info+'</div>'+
     (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
-    (rounds.length && ['inspection','review','tech','design','final'].includes(r.stage)?repeatResult(rounds.at(-1)):'')+
+    (rounds.length && ['tech','design','final'].includes(r.stage)?roundCard(rounds.at(-1)):'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (prior && !done && !review?actEvent(r,prior):'')+
     (last && last.stage!=='inspection' && last!==prior && !done && !(review && last.values.decision) && (Object.keys(last.values).length || last.deputy)?actEvent(r,last):'')+
     (review || (own && r.stage==='estimate' && r.issues?.length) || last?.estimates?'':measureTables(r,false)))+
     actMeasureRows(task)+
+    (rounds.length && ['inspection','review'].includes(r.stage)?roundCard(rounds.at(-1)):'')+
     actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task)+'</div></div>';
 }
 
@@ -417,7 +424,10 @@ document.addEventListener('click',async e=>{
   const fields=Object.fromEntries(new FormData(form));
   if (form.elements.inspector) {
     if (next==='inspection' && !form.reportValidity()) return;
-    fields.inspector=Number(fields.inspector)||null;
+    if (fields.inspector.startsWith('staff:')) {
+      fields.directory_assignee=Number(fields.inspector.slice(6));
+      delete fields.inspector;
+    } else fields.inspector=Number(fields.inspector)||null;
   }
   const specialist=form.querySelector('.ae-tech select');
   if (specialist) {

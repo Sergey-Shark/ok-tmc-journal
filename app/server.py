@@ -618,9 +618,14 @@ def create_review_users(connection, password):
         'engineer': ('Волков Павел Олегович','Инженер ОТК','ОТК'),
         'executor': ('Морозов Андрей Ильич','Мастер участка','Механический цех'),
     }
+    inspectors = [name for name,position in connection.execute(
+        "SELECT name,position FROM staff_directory WHERE directory='otk' ORDER BY id")
+        if workflow.inspector_position(position)]
     for role,label in workflow.ROLES.items():
         if role not in ('tech','techlead'):
             name = staff[role][0] if role in staff else 'Проверка — '+label
+            if role == 'inspector' and inspectors:
+                name = inspectors[0]
             workflow.create_user(connection,'review-'+role,name,role,password)
             logins.append('review-'+role)
     workflow.create_user(connection,'review-design-ko',staff['design-ko'][0],'design',password)
@@ -648,6 +653,10 @@ def create_review_users(connection, password):
                           position=position,department=department,
                           manager=ids['review-designlead'] if role=='design' else None))
     act_people.save(connection,dict(rows=links),workflow.WorkflowError)
+    for index,name in enumerate(inspectors[1:],2):
+        login = f'review-inspector-{index}'
+        workflow.create_user(connection,login,name,'inspector',password)
+        logins.append(login)
     return logins
 
 

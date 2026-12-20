@@ -592,8 +592,25 @@ def current_issues(route):
             if 'remaining' not in route or i in route['remaining']]
 
 
+def inspector_position(position):
+    return 'контролер' in position.casefold().replace('ё','е').split()
+
+
+def repeat_recipient(db,data):
+    if 'directory_assignee' not in data:
+        inspector,name,_ = employee(db,positive(data,'inspector'),('inspector',))
+        return dict(inspector=inspector),name
+    directory_id = positive(data,'directory_assignee')
+    row = db.execute("SELECT name,position FROM staff_directory WHERE directory='otk' AND id=?",
+                     (directory_id,)).fetchone()
+    if not row or (row[1].strip() and not inspector_position(row[1])):
+        raise WorkflowError('Выберите контролёра из справочника ОТК')
+    return dict(directory_assignee=directory_id),row[0]
+
+
 def assign_repeat(db,user,parent,number,route,event,data,source):
-    inspector,name,_ = employee(db,positive(data,'inspector'),('inspector',))
+    recipient,name = repeat_recipient(db,data)
+    inspector = recipient.get('inspector') or directory_inspector(db,recipient['directory_assignee'])
     due = iso_date(data,'due')
     issues = current_issues(route)
     if not issues:
@@ -867,8 +884,8 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
                 if route['stage']=='check':
-                    if data.get('inspector'):
-                        fields['inspector'] = employee(connection,positive(data,'inspector'),('inspector',))[0]
+                    if data.get('inspector') or data.get('directory_assignee'):
+                        fields.update(repeat_recipient(connection,data)[0])
                     if data.get('due'):
                         fields['due'] = iso_date(data,'due')
                 if route['stage'] in ACT_RECIPIENTS:
