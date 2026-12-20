@@ -264,6 +264,41 @@ function controlReport() {
     taskDetail(selected) : tabs + controlTaskRegistry(visible);
 }
 
+function assignmentCard(task,actions,desk=false) {
+  const {fields:f,repeat}=task;
+  const section=(title,body)=>body?'<div class="job-row"><h3>'+title+'</h3><div>'+body+'</div></div>':'';
+  const field=(title,value)=>value?'<div><strong>'+escape(title)+'</strong><span>'+escape(value)+'</span></div>':'';
+  const group=(body,cls='')=>body?'<div class="job-data '+cls+'">'+body+'</div>':'';
+  const extra=Object.keys(taskFields).filter(k=>!['product','operation','operation_no','mtp','standard','control_no','instructions'].includes(k))
+    .map(k=>field(taskFields[k],f[k])).join('');
+  const header='<div class="job-bar"><b>Задание № '+task.id+'</b>'+
+    (repeat?'<span>Повторный контроль</span>'+controlLink('controlActs/'+repeat.parent,'Акт '+repeat.number+' ›'):'')+
+    (desk?(task.started_at?'<small>В работе с '+escape(inspectorDateTime(task.started_at,true))+'</small>':'')+inspectorDueBadge(task.due):'')+'</div>';
+  const people=group(field('Контролёр ОТК',task.assignee_name)+field('Срок контроля',day(task.due))+
+    field('Проверить',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'),'job-people');
+  const operation='<b>'+escape(controlOperation(f))+'</b>'+group(field('Код МТП',f.mtp)+
+    field('Документ',f.standard)+field('Контрольная операция',f.control_no),'job-inline');
+  const issues=repeat?.issues || [];
+  const scope=issues.length?issues.map(x=>'<div class="job-issue">'+
+    escape(['Изделие № '+x.serial,x.defect,x.description].filter(Boolean).join(' · '))+'</div>').join('')+
+    '<div class="job-text">После доработки проверьте каждое указанное несоответствие и внесите результат в карту.</div>':
+    '<div class="job-text">'+escape(f.instructions || 'Нет дополнительных указаний')+'</div>';
+  const original=repeat && controlData.tasks.find(t=>t.id===repeat.parent);
+  const readings=(original?.card?.measurements || []).map(m=>{
+    const facts=['first','middle','last'].filter(k=>m[k+'_value']).map(k=>
+      [m[k],m[k+'_value']].filter(Boolean).join(' — ')).join('\n');
+    return section('Замер',group(field('Параметр по карте',m.parameter || '—')+
+      field('До доработки',facts || '—')+field('Средство контроля',m.tool || '—'),'job-readings'));
+  }).join('');
+  const role=controlData.employees.find(p=>p.id===task.creator_id)?.role;
+  const author=[task.creator,role==='engineer'?'Инженер ОТК':''].filter(Boolean).join(' · ');
+  return '<section class="job-sheet">'+header+
+    section('Задание',people)+section('ТМЦ','<b>'+escape(f.product)+'</b>'+group(extra,'job-inline'))+
+    section('Операция',operation)+section('Контроль',scope)+readings+section('Выдал',escape(author))+
+    '<div class="job-actions">'+(task.request_id?requestLink(task.request_id):'')+
+    '<div class="actions">'+actions+'</div></div></section>';
+}
+
 function taskDetail(task, view='task') {
   const actor = controlData.user;
   const master = isMaster();
@@ -296,7 +331,7 @@ function taskDetail(task, view='task') {
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl(task.repeat?'admin':'head') ? inspectionAction : '';
   const resultCard = reportCard('Карта результатов контроля',master ? escape(fields.product) : 'Результаты из задания ОТК',
-    (master ? values : '')+cardBlock,controls);
+    (master ? values : '')+cardBlock,view==='task' && !card?'':controls);
   if (view==='result') return resultCard;
   let actCard = '';
   if (card?.np && !act && !task.repeat) {
@@ -332,10 +367,8 @@ function taskDetail(task, view='task') {
       actions ? '<div class="actions">' + actions + '</div>' : '');
   }
   if (view==='act') return actCard;
-  return '<div id="task-detail" tabindex="-1">' + reportCard('Задание № ' + task.id,'Контролёр: ' + escape(task.assignee_name) +
-    ' · Срок: ' + day(task.due) + ' · В партии: ' + fmt(task.quantity) + ' · Проверить: ' + fmt(task.check_quantity),
-    values + operationRisk(fields,task.entry), task.request_id ?
-      '<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>' : '') +
+  return '<div id="task-detail" tabindex="-1">' +
+    assignmentCard(task,card?'':controls)+operationRisk(fields,task.entry)+
     '<div id="task-card" tabindex="-1">' + resultCard +
     '</div>' + (actCard ? '<div id="task-act" tabindex="-1">' + actCard + '</div>' : '') + '</div>';
 }
@@ -417,7 +450,7 @@ function focusControlRoute() {
   const [, ,step, measureId] = location.hash.slice(1).split('/');
   const measure = step==='measure' && /^[1-9]\d*$/.test(measureId)
     ? $('[data-control="measure-result"][data-id="'+controlId+'-'+measureId+'"]') : null;
-  const target = measure || (step==='card' ? $('#task-card') : step==='act' || step==='measure' ? $('#task-act') : null)
+  const target = measure || (step==='card' ? $('.job-actions [data-control]') || $('#task-card') : step==='act' || step==='measure' ? $('#task-act') : null)
     || $('#task-detail');
   if (target) {
     if (step) target.scrollIntoView({block:'start'});
