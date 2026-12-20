@@ -630,9 +630,10 @@ button.control-summary-line:hover { color: var(--control-mint); }
 .control-toolbar input,.control-column-filters select { width: 100%; min-width: 0; }
 .control-toolbar .actions { margin-inline-start: auto; }
 .control-table { overflow: auto; }
-.control-table table { width: 100%; min-width: 1020px; border-collapse: separate; border-spacing: 0 4px; }
+.control-table :is(th,td) {white-space:normal;overflow-wrap:anywhere}
+.control-table table { width: 100%; min-width: 900px; border-collapse: separate; border-spacing: 0 4px; }
 .control-table tbody td { background: var(--card); padding: 8px; }
-.control-table tbody td:first-child { border-inline-start: 3px solid var(--control-lilac); border-radius: 7px 0 0 7px; }
+.control-table tbody td:first-child { min-width: max(90px,7em); border-inline-start: 3px solid var(--control-lilac); border-radius: 7px 0 0 7px; }
 .control-table tbody td:last-child { border-radius: 0 7px 7px 0; }
 .control-table .control-column-filters td { padding: 2px 6px; }
 .control-sub { display: block; color: var(--muted); font-size: var(--ui-small); }
@@ -686,7 +687,7 @@ button.control-summary-line:hover { color: var(--control-mint); }
 .headdesk-heat { min-width:360px; width:100%; border-collapse:separate; border-spacing:2px; }
 .headdesk-heat :is(th,td) { padding:2px; border:0; }
 .headdesk-heat thead th { background:var(--card); color:var(--muted); font-size:10px; text-align:center; position:sticky; top:0; }
-.headdesk-heat tbody th { background:transparent; color:inherit; font-size:var(--ui-small); min-width:100px; text-align:left; overflow-wrap:anywhere; }
+.headdesk-heat tbody th { white-space: normal; background:transparent; color:inherit; font-size:var(--ui-small); min-width:100px; text-align:left; overflow-wrap:anywhere; }
 .headdesk-risk-cell { display:block; width:100%; min-width:12px; height:15px; border:0; border-radius:3px; background:var(--border); cursor:pointer; }
 .headdesk-risk-cell.good { background:color-mix(in srgb,var(--control-mint) 70%,var(--card)); }
 .headdesk-risk-cell.np { background:color-mix(in srgb,var(--control-red) var(--risk),#884754); }
@@ -710,7 +711,7 @@ button.control-summary-line:hover { color: var(--control-mint); }
 .headdesk-step.late { border-bottom-color:var(--control-red); }
 .headdesk-step b,.headdesk-step small { display:block; }
 .headdesk-step small { color:var(--muted); font-size:var(--ui-small); overflow-wrap:anywhere; }
-@media (max-width: 1180px) {
+@media (max-width: 1699px) {
   .department-desk-grid.headdesk-panels { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
 @media (max-width: 760px) {
@@ -907,8 +908,19 @@ main:has(>.ae)>.page-heading,main:has(>.ae)>.act-log {display:none}
 .ae-files a {color:#c6cef9}
 .ae-upload {width:fit-content}
 .ae-tabs button {min-height:28px;padding:5px 10px;gap:5px}
-@media(max-width:1300px){.ae-path{grid-template-columns:repeat(3,minmax(0,1fr))}}
-@media(max-width:920px){.ae-layout{grid-template-columns:1fr}.ae-path{grid-template-columns:repeat(2,1fr)}.ae fieldset .ae-grid{grid-template-columns:1fr}}
+@media(max-width:1599px){
+  .ae-path {grid-template-columns:repeat(5,minmax(0,1fr))}
+  .ae-path>div {padding:4px 8px}
+  .ae-layout {gap:10px}
+  .ae-panel {padding:10px}
+  .ae .button,.ae-upload,.ae-bar>a {padding:5px 8px}
+  .ae-bar h2 {font-size:16px}
+}
+@media(max-width:1140px){
+  .ae-layout {grid-template-columns:minmax(0,1fr)}
+  .ae-issue-head,.ae-issue {min-width:0}
+}
+@media(max-width:920px){.ae-path{grid-template-columns:repeat(2,1fr)}.ae fieldset .ae-grid{grid-template-columns:1fr}}
 body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 .ae .ae-choice {display:block}
 .ae .ae-choice small {color:#b4bfd8;margin-left:22px;text-transform:none;font-weight:500;font-size:11px}
@@ -1020,3 +1032,31 @@ body:has(.ae) #subnav a.active {background:#6dc4a2;color:#111927}
 #act-people .ap-links details select {margin:6px 0}
 #act-people .ap-line .ap-links input[type=date] {min-width:0;padding:4px}
 #act-people .ap-line:not(:has(input[value=techlead]:checked,input[value=designlead]:checked)) .ap-links details {display:none}
+
+
+/* Размер рабочей области уже учитывает масштаб Windows и рамку окна. */
+@media screen and (max-width: 1699px), screen and (max-height: 850px) {
+  .app-header .topbar {min-height:44px;padding-block:5px;gap:8px}
+  .app-header .section-nav {padding-block:5px;gap:5px}
+  .app-header .section-nav a {min-height:28px;padding:4px 9px}
+  .app-header .app-name {font-size:clamp(14px,1.3vw,20px);letter-spacing:.055em}
+  main {padding-top:12px}
+  .control-table :is(th,td) {padding:6px}
+  .control-table .control-column-filters select {width:0;min-width:100%;padding-inline:4px}
+  .control-table .control-column-filters td {min-width:85px}
+  .control-table .control-column-filters td:empty {min-width:60px}
+  .control-table .control-sub,.control-table .text-button {white-space:normal;overflow-wrap:anywhere}
+  .control-table .control-route {grid-template-columns:repeat(2,minmax(60px,1fr))}
+  .ae-bar {padding:6px 8px}
+  .ae-path {margin-top:5px}
+  .ae-line {margin-bottom:6px}
+  .ae-grid {grid-template-columns:repeat(auto-fit,minmax(min(126px,100%),1fr))}
+  .ae.analysis .ae-panel {padding:10px}
+  .ae h3 {font-size:13px}
+  .ae .ae-measure {row-gap:6px}
+  .dialog-heading,.dialog-foot {padding:9px 14px;flex-wrap:wrap}
+}
+@media screen and (min-width: 1000px) and (max-width: 1699px) {
+  .app-header .topbar {grid-template-columns:minmax(155px,1fr) auto minmax(330px,1fr)}
+  #review-user {width:clamp(205px,17vw,280px)}
+}
