@@ -75,10 +75,14 @@ function issueEditor(task) {
     '<p>Проверьте номера изделий. Для каждого несоответствия выберите код дефекта. «+ НП» добавляет строку для того же изделия. Причину укажете после согласования мер.</p></section>';
 }
 
+function actField(label,value,cls='') {
+  return '<div class="ae-field '+cls+'"><strong>'+escape(label)+'</strong><span>'+escape(value)+'</span></div>';
+}
+
 function issueSummary(rows) {
-  return rows.map(row=>'<article><b>'+escape([row.serial,row.description].filter(Boolean).join(' · '))+'</b>'+
+  return rows.map(row=>'<article class="ae-finding"><b>'+escape([row.serial && 'Изделие № '+row.serial,row.defect,row.description].filter(Boolean).join(' · '))+'</b>'+
     [['Код причины НП',row.cause],['Код дефекта НП',row.defect]].map(([label,code])=>
-      '<div>'+escape([label,code || 'Не указан',data[label]?.[code]].filter(Boolean).join(' · '))+'</div>').join('')+'</article>').join('');
+      actField(label,[code || 'Не указан',data[label]?.[code]].filter(Boolean).join(' · '))).join('')+'</article>').join('');
 }
 
 function groupedIssues(rows) {
@@ -153,8 +157,8 @@ function specialistPicker(r) {
     (people.length?'':'<p class="ae-note">Проверьте учётную запись, роль и направление в справочнике «Участники актов и роли».</p>');
 }
 
-function supervisorName(person) {
-  return escape(person.name)+(person.substituting?' · замещает '+escape(person.manager):'');
+function supervisorText(person) {
+  return person.name+(person.substituting?' · замещает '+person.manager:'');
 }
 
 function estimateTable(r,event=null) {
@@ -239,7 +243,7 @@ function actInputs(task) {
     (waiting?'<div class="ae-note">Для повторного предъявления завершите все назначенные мероприятия.</div>':'')+
     (['facts','techlead'].includes(r.stage)?specialistPicker(r):'')+
     (['tech','tech_again','design','design_again'].includes(r.stage)?'<div class="ae-note">Согласует · <b>'+
-      (r.supervisor?supervisorName(r.supervisor):'Проверьте руководителя и замещение в справочнике «Участники актов и роли»')+'</b></div>':'')+
+      (r.supervisor?escape(supervisorText(r.supervisor)):'Проверьте руководителя и замещение в справочнике «Участники актов и роли»')+'</b></div>':'')+
     '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
   return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
     textField('Основание изменения','correction',{type:'textarea',limit:3000})+button(amend)+'</form></details>':'');
@@ -255,13 +259,15 @@ document.addEventListener('change',e=>{
 });
 
 function actEvent(r,e,history=false) {
-  return '<article><small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small><b>'+escape(e.title)+' → '+escape(e.action)+'</b>'+
+  const actor='<small>'+escape(e.actor)+' · '+new Date(e.at).toLocaleString('ru-RU')+'</small>';
+  const title='<b>'+escape(e.title)+' → '+escape(e.action)+'</b>';
+  return '<article class="ae-event">'+(history?actor+title:'<div class="ae-pair">'+title+actor+'</div>')+
     (e.task?'<div>Задание ОТК '+taskLink(e.task)+'</div>':'')+
-    (e.deputy?'<div>Согласует меры · ЗНУ · '+escape(e.deputy.name)+'</div>':'')+
-    (e.designer?'<div>Конструктор · '+escape([e.designer.name,e.designer.department].filter(Boolean).join(' · '))+'</div>':'')+
-    (e.supervisor?'<div>Согласующий · '+supervisorName(e.supervisor)+'</div>':'')+
-    (e.technologist?'<div>Технолог · '+escape(e.technologist.name)+'</div>':'')+
-    Object.entries(e.values).map(([k,v])=>'<div>'+escape(r.fields[k])+' · '+escape(v)+'</div>').join('')+
+    (e.deputy?actField('Согласует меры','ЗНУ · '+e.deputy.name):'')+
+    (e.designer?actField('Конструктор',[e.designer.name,e.designer.department].filter(Boolean).join(' · ')):'')+
+    (e.supervisor?actField('Согласующий',supervisorText(e.supervisor)):'')+
+    (e.technologist?actField('Технолог',e.technologist.name):'')+
+    Object.entries(e.values).map(([k,v])=>actField(r.fields[k],v,k==='decision'?'ae-decision':'')).join('')+
     (e.estimates?estimateTable(r,e):'')+
     (history && e.issues?issueSummary(e.issues):'')+
     (history?(e.plan||[]).map(m=>'<div>'+escape([planKinds[m.category],m.description,m.name,day(m.due)].join(' · '))+'</div>').join(''):'')+'</article>';
@@ -311,13 +317,20 @@ function actMeasureRows(task) {
       const late=!m.completed && m.due<controlData.today;
       const extra=(m.transfers||[]).map(t=>'<small>'+escape(t.day+' · '+t.actor+' · '+t.before+' → '+t.after+' · '+t.reason)+'</small>').join('');
       const files=(task.act.route.files||[]).filter(f=>f.measure===m.id).map(f=>'<a href="/api/workflow/'+task.id+'/material/'+f.id+'" download="'+escape(f.name)+'">'+escape(f.name)+'</a>').join(' · ');
-      return '<div class="ae-measure" data-measure="'+m.id+'"><div><small>'+escape(planKinds[m.category] || 'Мера')+' · '+escape(m.author||task.act.author)+'</small><b>'+(i+1)+'. '+escape(m.description)+'</b><small>'+
-        escape(['Исполнитель · '+(m.executor_name||m.name),m.cause,m.defect].filter(Boolean).join(' · '))+'</small>'+extra+'<div class="ap-files">'+files+'</div></div><span class="'+(late?'red':'')+'">Срок · '+day(m.due)+'</span>'+
-        (m.completed?'<span class="green">✓ '+day(m.completed)+'</span>':canFinish?controlButton('measure-result','Внести результат',task.id+'-'+m.id):'В работе')+
-        (canFinish?controlButton('delegate','Передать',task.id+'-'+m.id)+'<label class="ae-upload">＋ Файл<input type="file" hidden></label>':'')+
-        (m.result?'<div class="ae-outcome"><b>Результат</b>'+escape(m.result)+
-          (!m.executor_name && m.completed_by?'<small>Внёс · '+escape(m.completed_by)+'</small>':'')+
-          (m.delay?'<div class="ae-delay"><b>Причина просрочки</b>'+escape(m.delay)+'</div>':'')+'</div>':'')+'</div>';
+      const id=task.id+'-'+m.id;
+      const status=m.completed?'<span class="green">✓ Выполнено '+day(m.completed)+'</span>':'<small>В работе</small>';
+      return '<div class="ae-measure" data-measure="'+m.id+'"><small>'+escape(planKinds[m.category] || 'Мера')+'</small>'+
+        '<div class="ae-pair"><b>'+(i+1)+'. '+escape(m.description)+'</b>'+status+'</div>'+
+        '<div class="ae-pair">'+actField('Исполнитель',m.executor_name||m.name)+
+          actField('Срок',day(m.due),late?'ae-due red':'ae-due')+'</div>'+
+        actField('Автор',m.author||task.act.author)+
+        (m.cause?actField('Причина',m.cause):'')+(m.defect?actField('Код дефекта',m.defect):'')+
+        extra+'<div class="ap-files">'+files+'</div>'+
+        (canFinish?'<div class="ae-tools">'+controlButton('measure-result','Внести результат',id)+
+          controlButton('delegate','Передать',id)+'<label class="ae-upload">＋ Файл<input type="file" hidden></label></div>':'')+
+        (m.result?actField('Результат',m.result,'ae-outcome')+
+          (!m.executor_name && m.completed_by?actField('Внёс',m.completed_by):'')+
+          (m.delay?actField('Причина просрочки',m.delay,'ae-delay'):''):'')+'</div>';
     }).join('');
 }
 
@@ -347,7 +360,7 @@ function actEditor(task,actions) {
     '<h2>Акт несоответствия ОК № '+escape(act.number)+' от '+day(act.issued)+'</h2><span class="ae-badge" style="background:'+color+'">'+escape(phase)+'</span><span>'+
     escape(f.product)+' · '+r.direction+'</span><div>'+(own?'<button class="button ae-go" data-save-act>Сохранить</button>':'')+actions+'</div></div>'+
     actRibbon(task)+'<div class="ae-line">Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b> · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
-    '<div class="ae-layout"><div><section class="ae-panel">'+
+    '<div class="ae-layout"><div class="ae-left"><section class="ae-panel">'+
     (analysis?analysisSummary(r,own)+(own?'':issueSummary(r.issues||[])):'<h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(r.label))+'</h3>'+
     (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b> · ':'Ответственный · ')+escape(r.owners.join(', '))+'</p>')+
     '<div class="ae-grid">'+fact(done?'Решение':'Карта контроля',done?r.decision:'ОК-КРК-'+task.id)+info+'</div>'+
