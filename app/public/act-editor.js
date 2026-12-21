@@ -17,6 +17,12 @@ function actPhaseIndex(route) {
   return actPhases.findIndex(([,keys])=>keys.includes(route.stage));
 }
 
+function actStageTitle(route) {
+  if (route.stage==='tech') return 'Определение мер технологом';
+  if (route.stage==='design') return 'Определение мер конструктором';
+  return route.label;
+}
+
 function actRibbon(task) {
   const {act}=task, r=act.route;
   const current=actPhaseIndex(r);
@@ -28,6 +34,7 @@ function actRibbon(task) {
     if (keys.includes('work') && ['check','inspection','await_actions'].includes(r.stage) && act.measures.some(m=>!m.completed))
       return '<div><b>Коррекция выполнена</b><small>Корректирующие действия в работе</small></div>';
     const state=skip?'skip':i<current || r.stage==='done'?'done':i===current?'now':'';
+    if (state==='now') title=escape(actStageTitle(r));
     if (keys.includes('head') && state==='done') title='Согласовано в ОТК';
     const info=skip?'Не требуется · '+r.decision:!i && state==='done' && !event?day(act.issued)+' · '+act.author:
       state==='now'?r.owners.join(', '):state==='done' && event?new Date(event.at).toLocaleDateString('ru-RU')+' · '+event.actor:
@@ -392,7 +399,9 @@ function failedMeasurements(task) {
 
 function actEditor(task,actions) {
   const {act,fields:f,card:c}=task, r=act.route, last=r.events.at(-1);
-  const [phase,,,color]=actPhases[actPhaseIndex(r)];
+  const [,,,color]=actPhases[actPhaseIndex(r)];
+  const cycle=actCycleNumber(act);
+  const phase=actStageTitle(r)+(cycle>1?' · Цикл № '+cycle:'');
   const own=r.options.some(o=>o.target!=='amend'), done=r.stage==='done';
   const tone=r.decision==='Брак'?'red':r.decision==='Допустить'?'green':'gold';
   const block=(title,summary,body)=>'<details><summary><b>'+title+'</b> '+escape(summary)+'</summary>'+body+'</details>';

@@ -109,7 +109,7 @@ function engineerRework(task) {
   const owners=production && pending.length ? pending.map(m=>m.name) :
     r.owners.flatMap(owner=>owner==='Инженер ОТК' && controlData.engineers?.length ? controlData.engineers : [owner]);
   const due=r.due || (production ? pending.map(m=>m.due).filter(Boolean).sort()[0] : '');
-  const cycle=Math.max(1,rounds.length+(repeatFailed?1:0),...act.measures.map(m=>(m.cycle ?? 0)+1));
+  const cycle=actCycleNumber(act);
   const roles=r.owner_roles || [];
   const names=[...new Set(owners)].filter(name=>name && !roles.includes(name));
   return {task,id:task.id,mine,status,verdict,cycle,due,rounds,roles,names,

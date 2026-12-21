@@ -313,6 +313,12 @@ function repeatTitle(task) {
   return 'Повторный контроль'+(number?' № '+number:'');
 }
 
+function actCycleNumber(act) {
+  const rounds=act.route.rechecks || [];
+  const failed=rounds.at(-1)?.verdict==='Не соответствует';
+  return Math.max(1,rounds.length+(failed?1:0),...act.measures.map(m=>(m.cycle ?? 0)+1));
+}
+
 function primaryReadings(card,serial) {
   const key=s=>normalize(s).replace(/^№\s*/,'');
   return (card?.measurements || []).flatMap(m=>['first','middle','last']
