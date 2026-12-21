@@ -131,9 +131,9 @@ function reworkReadings({task,rounds}) {
   }).join('') || '—';
 }
 
-function reworkOwner(row,controller='') {
+function reworkOwner(row) {
   const role=row.roles.join(' / ');
-  const names=row.names.filter(name=>name!==controller).join(', ');
+  const names=row.names.join(', ');
   return role ? escape(role)+controlSub(names) : escape(names || '—');
 }
 
@@ -168,16 +168,16 @@ function reworkPanel(rows,expanded) {
     nav+'<ul class="engineer-lane-list">'+visible.map(reworkCard).join('')+'</ul>'+(!visible.length?empty:'')+'</section>';
   return '<div class="rework-view"><div class="rework-heading"><a class="button secondary" href="#desk">← Вернуться на рабочий стол</a>'+
     '<h2>'+title+'</h2></div>'+nav+'<div class="control-table"><table><thead><tr>'+
-    ['Акт','Изделие и операция','Этап','История замеров','Меры','Ответственный','Контролёр','Срок','Действие']
+    ['Акт','Изделие и операция','Этап','История замеров','Меры','Ответственный','Срок','Действие']
     .map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
     visible.map(row=>{
       const {task,cycle,status,progress,rounds,due,mine}=row;
       const last=rounds.at(-1);
       return '<tr class="engineer-item-'+row.tone+'"><td><b>'+escape(task.act.number)+'</b>'+controlSub('Цикл '+cycle)+'</td><td>'+
         escape(task.fields.product)+controlSub(controlOperation(task.fields))+'</td><td class="rework-status">'+escape(status)+
-        controlSub(last?.verdict)+'</td><td>'+reworkReadings(row)+'</td><td>'+progress+'</td><td>'+
-        reworkOwner(row,last?.assignee)+'</td><td>'+escape(last?.assignee || '—')+
-        (last?.verdict?'<br>'+resultLink(last.task):'')+'</td><td>'+(engineerDeadline(due)||'—')+
+        controlSub(last?.verdict)+'</td><td>'+reworkReadings(row)+
+        rounds.filter(r=>r.verdict).map(r=>resultLink(r.task)).join(' · ')+
+        '</td><td>'+progress+'</td><td>'+reworkOwner(row)+'</td><td>'+(engineerDeadline(due)||'—')+
         '</td><td><a class="button '+(mine?'primary':'secondary')+'" href="#controlActs/'+task.id+'">Открыть акт</a></td></tr>';
     }).join('')+'</tbody></table></div>'+(!visible.length?empty:'')+'</div>';
 }

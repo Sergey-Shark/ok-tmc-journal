@@ -464,7 +464,7 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .rework-view .control-table table { min-width: 1120px; font-size: var(--ui-small); }
 .rework-view td:nth-child(4) { min-width: 160px; }
 .rework-view .control-table :is(th,td:nth-child(5),td:last-child) { white-space: nowrap; }
-.rework-view .control-table :is(th,td):is(:nth-child(5),:nth-child(8),:last-child) { width: 1%; text-align: center; }
+.rework-view .control-table :is(th,td):is(:nth-child(5),:nth-child(7),:last-child) { width: 1%; text-align: center; }
 .rework-view .queue-deadline { white-space: nowrap; }
 .rework-view .queue-deadline.red { white-space: normal; max-width: 9em; overflow-wrap: normal; }
 .engineer-summary > *, .engineer-queues > * { min-width: 0; }
