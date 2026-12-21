@@ -284,6 +284,32 @@ def stage_dates(route, issued):
         route['due'] = next_workday(start)
 
 
+def superseded_labels(routes):
+    """Retire a hold only when every failed issue on that card has passed in the same act."""
+    replaced = {}
+    for parent,route in routes.items():
+        if not route.get('rechecks'):
+            continue
+        initial = {(i,x['serial'].casefold(),x['defect'])
+                   for i,x in enumerate(route.get('issues',[]))}
+        pending = {parent:initial} if initial else {}
+        for row in route['rechecks']:
+            findings = row.get('findings')
+            if not findings:
+                continue
+            passed,failed = set(),set()
+            for item in findings:
+                key = (item['index'],item['serial'].casefold(),item['defect'])
+                (passed if item['ok'] else failed).add(key)
+            for task,issues in pending.items():
+                issues.difference_update(passed - failed)
+                if not failed and not issues:
+                    replaced.setdefault(task,row['task'])
+            if failed:
+                pending[row['task']] = failed
+    return replaced
+
+
 def list_tasks(connection, user, *, review_session=False):
     authorize(user, tuple(ROLES))
     sql = '''
@@ -346,6 +372,7 @@ def list_tasks(connection, user, *, review_session=False):
                 for row in routes[parent].get('rechecks', []):
                     if row['task'] == tid:
                         row['review_issuer'] = engineer
+    replaced = superseded_labels(routes)
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
@@ -362,6 +389,7 @@ def list_tasks(connection, user, *, review_session=False):
                           due=due, quantity=qty, fields=json.loads(detail), request_id=request_id, item_id=item_id,
                           started_at=started_at if not card else None,
                           check_quantity=check_quantity if check_quantity is not None else qty, label_printed_at=label_printed_at,
+                          label_replaced_by=replaced.get(id_) if card and card['np'] else None,
                           card=card, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(route=routes.get(id_), number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
@@ -415,6 +443,9 @@ def label_tasks(connection, user, data):
         if not task or not task['card']:
             raise WorkflowError('Карта контроля не найдена', 404)
         authorize(user, ('engineer', 'head'), task['inspector_id'])
+        if task.get('label_replaced_by'):
+            raise WorkflowError(f"Ярлык ОК-КРК-{id_} перенесён в историю после контроля "
+                                f"ОК-КРК-{task['label_replaced_by']}. Обновите очередь печати.",409)
         selected.append(task)
     return selected
 

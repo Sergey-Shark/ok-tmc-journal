@@ -1207,3 +1207,8 @@ aside.ae-panel .ae-field strong:after {content:" · "}
   .reading-step {grid-template-columns:1fr 1fr}
   .reading-step strong {grid-column:1/-1}
 }
+
+.label-history {margin-top:12px;font-size:var(--ui-small);color:var(--muted);overflow-wrap:anywhere}
+.label-history summary {cursor:pointer;color:var(--control-lilac)}
+.label-history div {padding:8px 0;border-bottom:1px solid var(--border)}
+.label-history[open] {max-height:240px;overflow:auto}

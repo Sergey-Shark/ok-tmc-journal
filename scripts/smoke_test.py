@@ -697,6 +697,11 @@ class JournalSmokeTest(unittest.TestCase):
                     send_card('inspector',[])
                 if task==4:
                     send_card('inspector',[passed,failed])
+                    failed_id = tid
+                    self.assertIsNone(get(task)['label_replaced_by'])
+                    self.assertIsNone(get(failed_id)['label_replaced_by'])
+                    with server.database() as db:
+                        workflow.mark_labels_printed(db,actors['engineer'],dict(tasks=[failed_id]))
                     self.assertEqual(get(task)['act']['route']['stage'],'tech')
                     self.assertEqual(get(tid)['card']['np'],1)
                     with self.assertRaises(workflow.WorkflowError), server.database() as db:
@@ -725,7 +730,23 @@ class JournalSmokeTest(unittest.TestCase):
                     tid = get(task)['act']['route']['rechecks'][-1]['task']
                     self.assertEqual(get(tid)['check_quantity'],1)
                     self.assertEqual(get(tid)['repeat']['issues'][0]['serial'],'2')
+                self.assertIsNone(get(task)['label_replaced_by'])
                 send_card('inspector',[passed])
+                self.assertEqual(get(task)['label_replaced_by'],tid)
+                self.assertIsNone(get(tid)['label_replaced_by'])
+                self.assertIsNone(get(10)['label_replaced_by'])
+                if task==4:
+                    self.assertEqual(get(failed_id)['label_replaced_by'],tid)
+                    self.assertTrue(get(failed_id)['label_printed_at'])
+                    self.assertEqual(get(failed_id)['card']['np'],1)
+                    with self.assertRaises(workflow.WorkflowError) as stale, server.database() as db:
+                        workflow.mark_labels_printed(db,actors['engineer'],dict(tasks=[tid,failed_id]))
+                    self.assertEqual(stale.exception.status,409)
+                    self.assertIsNone(get(tid)['label_printed_at'])
+                with server.database() as db:
+                    with self.assertRaisesRegex(workflow.WorkflowError,'перенесён в историю'):
+                        workflow.label_tasks(db,actors['engineer'],dict(tasks=[task]))
+                    self.assertEqual(workflow.label_tasks(db,actors['engineer'],dict(tasks=[tid]))[0]['id'],tid)
                 with self.assertRaises(workflow.WorkflowError):
                     send_card('inspector',[passed])
                 self.assertEqual(get(task)['act']['route']['stage'],'review')

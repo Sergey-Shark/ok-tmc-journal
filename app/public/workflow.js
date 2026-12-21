@@ -408,7 +408,8 @@ function taskDetail(task, view='task') {
     ? controlButton('start','Начать контроль',task.id,true)
     : controlButton('card','Оформить карту',task.id,true)+
       (ownsTask && actor.role==='inspector' ? controlButton('return-to-queue','Вернуть в очередь',task.id) : '');
-  const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
+  const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ?
+    (task.label_replaced_by?'Ярлык «НЕ БРАТЬ» снят после '+resultLink(task.label_replaced_by):print('label','Печать ярлыка 100 × 70 мм')) : '') +
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl(task.repeat?'admin':'head') ? inspectionAction : '';
   const resultCard = reportCard('Карта результатов контроля',master ? escape(fields.product) : 'Результаты из задания ОТК',
