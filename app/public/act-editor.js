@@ -380,9 +380,11 @@ function actEditor(task,actions) {
   const fact=(label,value)=>'<div><small>'+label+'</small><b>'+escape(value || '—')+'</b></div>';
   const rounds=r.rechecks||[];
   const returned=r.stage==='tech' && last?.stage==='inspection' && last.back;
-  const stepTitle=returned?'Повторное определение мер · цикл № '+(rounds.length+1):r.label;
+  const repeatApproval=r.stage==='techlead' && rounds.length>0;
+  const stepTitle=repeatApproval?'Повторное согласование мер · цикл № '+(rounds.length+1):returned?'Повторное определение мер · цикл № '+(rounds.length+1):r.label;
   const owners=r.owners.filter(name=>!own || name!==controlData.user.name);
   const roundCard=row=>repeatResult(row,r.events.find(e=>e.stage==='check' && e.task===row.task));
+  const cycleHistory=actCycles(task,rounds,roundCard);
   const decisions=r.events.filter(e=>e.values.decision).map(e=>actEvent(r,e)).join('');
   const info=done?fact('Утвердил',act.approver)+fact('Дата',last && new Date(last.at).toLocaleDateString('ru-RU')):
     fact('НП из проверенных',c.np+' из '+c.checked+' шт.')+fact('Подготовил',act.author);
@@ -410,10 +412,11 @@ function actEditor(task,actions) {
     (returned?
       '<div class="ae-note ae-return"><b>Повторный контроль не пройден.</b> Требуется повторно определить мероприятия и корректирующие действия.</div>':'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
+    (repeatApproval?cycleHistory+'<h4>На согласовании · цикл № '+(rounds.length+1)+'</h4>':'')+
     (prior && !review?actEvent(r,prior):'')+
     (last && last.stage!=='inspection' && last!==prior && !done && !(review && last.values.decision) && (Object.keys(last.values).length || last.deputy)?actEvent(r,last):'')+
     (review || (own && r.stage==='estimate' && r.issues?.length) || last?.estimates?'':measureTables(r,false)))+
-    actCycles(task,rounds,roundCard)+
+    (repeatApproval?'':cycleHistory)+
     (done?'<article class="ae-approval"><span class="ae-badge green">Акт утверждён</span>'+
       actField('Утвердил',act.approver || last?.actor || '—')+
       (last?.at?actField('Дата и время',new Date(last.at).toLocaleString('ru-RU')):'')+
