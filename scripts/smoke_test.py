@@ -296,6 +296,39 @@ class JournalSmokeTest(unittest.TestCase):
                     paper_size = (297,210) if kind == 'card' else (210,297)
                     self.assertEqual([(sheet['width'],sheet['height']) for sheet in printable], [paper_size] * pages)
 
+    def test_repeat_review_inspector_and_instrument(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'repeat.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                users = {login.removeprefix('review-'):(i,n,r) for login,i,n,r in
+                         db.execute('SELECT login,id,name,role FROM employees')}
+            server.seed_example_tasks()
+            engineer, inspector = users['engineer'], users['inspector-2']
+            def route(db):
+                return next(t['act']['route'] for t in workflow.list_tasks(db,engineer)['tasks'] if t['id']==11)
+            with server.database() as db:
+                workflow.mutate(db,engineer,'route',11,dict(target='inspection',inspector=inspector[0],
+                                due='2026-12-21',version=len(route(db)['events'])))
+                tid = route(db)['rechecks'][-1]['task']
+            def submit(db,tool,review):
+                workflow.mutate(db,users['admin'],'card',tid,dict(date='2026-12-20',
+                    findings=[dict(tool=tool,fact='0,32',ok=True)]),review_session=review)
+            expired = next(x['label'] for x in workflow.INSTRUMENTS.values() if x['due'] and x['due']<'2026-12-20')
+            with self.assertRaisesRegex(workflow.WorkflowError,'МК'), server.database() as db:
+                submit(db,expired,True)
+            with self.assertRaisesRegex(workflow.WorkflowError,'Учебный'), server.database() as db:
+                submit(db,workflow.TRAINING_TOOL,False)
+            with server.database() as db:
+                submit(db,workflow.TRAINING_TOOL,True)
+                label, = workflow.label_tasks(db,inspector,dict(tasks=[tid]))
+                self.assertEqual(label['inspector'],inspector[1])
+                self.assertEqual(label['card']['recorded_by_id'],users['admin'][0])
+                self.assertEqual(route(db)['rechecks'][-1]['author'],inspector[1])
+                self.assertIn('Повторный контроль завершён',route(db)['notices'][-1])
+                self.assertEqual(route(db)['stage'],'review')
+
     def test_act_v11(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'acts.sqlite3'
@@ -384,7 +417,14 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(len(annex._print_area.ranges),3)
             book.close()
             self.assertTrue(render_pdf(payload).startswith(b'%PDF'))
-            task = 11
+            ready = get(11,'engineer')['act']
+            self.assertEqual(ready['route']['stage'],'check')
+            self.assertFalse(ready['route'].get('rechecks'))
+            self.assertIn('inspection',[o['target'] for o in ready['route']['options']])
+            self.assertEqual(len(ready['measures']),2)
+            self.assertTrue(all(m['result'] for m in ready['measures']))
+            self.assertIn('Сменную режущую пластину',ready['measures'][0]['delay'])
+            task = 19
             work = get(task,'production')['act']
             self.assertEqual(len(work['measures']),2)
             transfer = next(o for o in work['route']['options'] if o['target']=='check')
@@ -595,7 +635,15 @@ class JournalSmokeTest(unittest.TestCase):
                         workflow.mutate(db,actors['executor'],'measure-result',task,
                                         dict(measure=m2['id'],result='Исправлено',delay='Ожидание'))
                     step('production','check')
-                    step('engineer','inspection',**assignment)
+                    with server.database() as db:
+                        directory_id = db.execute("SELECT id FROM staff_directory WHERE directory='otk' AND name=?",
+                                                  (actors['inspector'][1],)).fetchone()[0]
+                        draft = dict(directory_assignee=directory_id,due=assignment['due'])
+                        workflow.mutate(db,actors['engineer'],'draft',task,
+                                        dict(version=len(get(task)['act']['route']['events']),**draft))
+                    self.assertEqual(get(task,'engineer')['act']['route']['draft']['directory_assignee'],directory_id)
+                    step('engineer','inspection',**draft)
+                    self.assertEqual(get(task)['act']['route']['rechecks'][-1]['assignee'],actors['inspector'][1])
                     tid = get(task)['act']['route']['rechecks'][-1]['task']
                     self.assertEqual(get(tid)['check_quantity'],1)
                     self.assertEqual(get(tid)['repeat']['issues'][0]['serial'],'2')
@@ -689,7 +737,7 @@ class JournalSmokeTest(unittest.TestCase):
                     workflow.mutate(db,actor,operation,task,fields)
             with server.database() as db:
                 staff = next(p for i,p in server.act_people.directory(db).items() if i<0)
-                measure = db.execute('SELECT id FROM control_measures WHERE task=11').fetchone()[0]
+                measure = db.execute('SELECT id FROM control_measures WHERE task=19').fetchone()[0]
             assign(staff['id'],['production','executor'])
             with server.database() as db:
                 workflow.create_user(db,'linked',staff['name'],'production','Test-only-password')
@@ -706,30 +754,30 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError) as denied:
                 action(tech,'route',5,version=1,target='facts')
             self.assertEqual(denied.exception.status,403)
-            action(executor,'delegate',11,measure=measure,assignee=tech[0],reason='Замещение')
+            action(executor,'delegate',19,measure=measure,assignee=tech[0],reason='Замещение')
             with self.assertRaises(workflow.WorkflowError):
                 assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
-                action(executor,'measure-result',11,measure=measure,result='Готово',delay='Простой')
+                action(executor,'measure-result',19,measure=measure,result='Готово',delay='Простой')
             with server.database() as db:
-                workflow.mutate(db,actors['admin'],'measure-result',11,
+                workflow.mutate(db,actors['admin'],'measure-result',19,
                                 dict(measure=measure,result='Готово',delay='Простой',executor_name='Другой'),
                                 review_session=True)
             with server.database() as db:
-                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==19)
                 done = next(m for m in act['measures'] if m['id']==measure)
                 self.assertEqual((done['executor_id'],done['executor_name']),tech[:2])
                 self.assertEqual((done['recorded_by_id'],done['completed_by']),actors['admin'][:2])
                 self.assertEqual(done['delay'],'Простой')
                 other = next(m for m in act['measures'] if m['id']!=measure)
-                workflow.mutate(db,actors['admin'],'measure-result',11,
+                workflow.mutate(db,actors['admin'],'measure-result',19,
                                 dict(measure=other['id'],result='Готово',delay='Простой',review_session=True))
             with server.database() as db:
-                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==11)
+                act = next(t['act'] for t in workflow.list_tasks(db,actors['admin'])['tasks'] if t['id']==19)
                 self.assertNotIn('executor_name',next(m for m in act['measures'] if m['id']==other['id']))
             assign(tech[0],['tech'])
             with self.assertRaises(workflow.WorkflowError):
-                action(tech,'delegate',11,measure=measure,assignee=executor[0],reason='Поздно')
+                action(tech,'delegate',19,measure=measure,assignee=executor[0],reason='Поздно')
 
     def test_review_with_older_installation(self):
         import manage

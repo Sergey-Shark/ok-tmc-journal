@@ -209,6 +209,7 @@ def load(*, master=False, include_catalog=False):
             catalog = production_catalog(connection, payload['records'], additions)
             if not master:
                 payload['staff_directory'] = staff_directory.catalog(connection)
+                payload['instruments'] = list(workflow.INSTRUMENTS.values())
     if master:
         # Risk history needs only these journal fields. Hide full records and register metadata.
         history = [[index, *(value if col in RISK_COLUMNS else '' for col, value in enumerate(row))]
@@ -309,6 +310,7 @@ class Handler(BaseHTTPRequestHandler):
                         roles={k:workflow.ROLES[k] for k in act_people.HELP}, tips=act_people.HELP)
             self.json({**load(master=master, include_catalog=True), 'participants':participants, 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'review_users':getattr(self,'review_users',None),
+                       'training_tool':workflow.TRAINING_TOOL if getattr(self,'review_users',None) and not master else None,
                        'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
@@ -618,9 +620,14 @@ def create_review_users(connection, password):
         'engineer': ('Волков Павел Олегович','Инженер ОТК','ОТК'),
         'executor': ('Морозов Андрей Ильич','Мастер участка','Механический цех'),
     }
+    inspectors = [name for name,position in connection.execute(
+        "SELECT name,position FROM staff_directory WHERE directory='otk' ORDER BY id")
+        if workflow.inspector_position(position)]
     for role,label in workflow.ROLES.items():
         if role not in ('tech','techlead'):
             name = staff[role][0] if role in staff else 'Проверка — '+label
+            if role == 'inspector' and inspectors:
+                name = inspectors[0]
             workflow.create_user(connection,'review-'+role,name,role,password)
             logins.append('review-'+role)
     workflow.create_user(connection,'review-design-ko',staff['design-ko'][0],'design',password)
@@ -648,6 +655,10 @@ def create_review_users(connection, password):
                           position=position,department=department,
                           manager=ids['review-designlead'] if role=='design' else None))
     act_people.save(connection,dict(rows=links),workflow.WorkflowError)
+    for index,name in enumerate(inspectors[1:],2):
+        login = f'review-inspector-{index}'
+        workflow.create_user(connection,login,name,'inspector',password)
+        logins.append(login)
     return logins
 
 
@@ -779,9 +790,19 @@ def seed_example_tasks():
     tech_task = task('Пример · Определение мер','УЧ-10')
     card(tech_task,1)
     sample_route(tech_task,'КиГО',for_tech=True)
-    execution = task('Пример · Выполнение мер','УЧ-11')
+    execution = task('Пример · Выдача задания на повторный контроль','УЧ-11')
     card(execution,1)
     sample_route(execution,'КиГО',for_execution=True)
+    with database() as connection:
+        measures = next(t['act']['measures'] for t in workflow.list_tasks(connection,roles['engineer'])['tasks'] if t['id']==execution)
+    results = {
+        'correction': dict(result='Выполнена замена режущей пластины и повторная чистовая обработка поверхности изделия № 1 согласно требованиям КД.',
+                           delay=f'Сменную режущую пластину получили {today:%d.%m.%Y}.'),
+        'corrective': dict(result='Установлена проверка износа режущей пластины перед началом смены и после каждых 10 деталей. Порядок доведён до исполнителей.'),
+    }
+    for measure in measures:
+        action('executor','measure-result',execution,dict(measure=measure['id'],**results[measure['category']]))
+    action('production','route',execution,dict(target='check',version=10))
     issued = task('Пример · Крышка корпуса DN200','УЧ-12')
     card(issued,1)
     action('engineer','act',issued,dict(direction='КиГО'))
@@ -809,6 +830,9 @@ def seed_example_tasks():
         card(example,1)
         rows = issues if step=='techlead' else issues+[dict(serial='1',description='Превышение диаметра',defect='Д2Л')]
         sample_route(example,'КиГО',stop_at=step,rows=rows)
+    work = task('Пример · Выполнение мер','УЧ-19')
+    card(work,1)
+    sample_route(work,'КиГО',for_execution=True)
     action('inspector','start',current_task,{})
     with database() as connection:
         earlier = (today - dt.timedelta(days=2)).isoformat()

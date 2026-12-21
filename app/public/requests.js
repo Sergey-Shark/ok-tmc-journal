@@ -194,19 +194,31 @@ function openRequestForm(request) {
   updateButtons();
 }
 
-function requestAssigneeSelect() {
+function inspectorChoices(selected='',repeat=false) {
   const inspectors = controlData.employees.filter(person=>person.role==='inspector');
   const nameKey = name=>normalize(name).replace(/\s+/g,' ');
   const existing = new Set(inspectors.map(person=>nameKey(person.name)));
   const directory = (data.staff_directory || []).find(group=>group.key==='otk')?.people || [];
   const staff = directory.filter(person=>!existing.has(nameKey(person.name)))
+    .filter(person=>!repeat || !person.position.trim() || /(^|\s)контрол[её]р(\s|$)/i.test(person.position))
     .sort((a,b)=>a.name.localeCompare(b.name,'ru'));
+  function group(label,people,prefix='') {
+    if (!people.length) return '';
+    return '<optgroup label="'+label+'">'+people.map(person=>{
+      const value=prefix+person.id;
+      return '<option value="'+value+'"'+(String(selected)===value?' selected':'')+'>'+escape(person.name)+'</option>';
+    }).join('')+'</optgroup>';
+  }
+  return {
+    options:group('Контролёры с учётной записью',inspectors)+group('Справочник «Сотрудники ОТК»',staff,'staff:'),
+    hint:staff.length?'<small class="control-sub">Сотрудник увидит задания после создания учётной записи ОК.</small>':''
+  };
+}
+
+function requestAssigneeSelect() {
+  const {options,hint}=inspectorChoices();
   return '<label>Назначить контролёра<select name="assignee" required><option value="">Выберите сотрудника</option>'+
-    (inspectors.length?'<optgroup label="Контролёры с учётной записью">'+inspectors.map(person=>
-      '<option value="'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
-    (staff.length?'<optgroup label="Справочник «Сотрудники ОТК»">'+staff.map(person=>
-      '<option value="staff:'+person.id+'">'+escape(person.name)+'</option>').join('')+'</optgroup>':'')+
-    '</select>'+(staff.length?'<small class="control-sub">Сотрудник увидит задания после создания учётной записи ОК.</small>':'')+'</label>';
+    options+'</select>'+hint+'</label>';
 }
 
 function assignRequestTask(itemId) {
@@ -265,7 +277,36 @@ function matchesOperation({designation,product,operation,opNos},fields) {
     (!opNos.length || operationNumbers(fields.operation_no).some(number=>opNos.includes(number)));
 }
 
-function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=false}={}) {
+function issueHistory(records,task) {
+  const sources=new Map(controlData.tasks.filter(t=>t.entry && t.card).map(t=>[t.entry,t]));
+  const repeat=task.repeat;
+  const current=new Set(repeat?.issues.map(x=>x.index));
+  const sorted=[...records].sort(newestFirst);
+  const primary=sorted.filter(row=>sources.get(row.id)?.id===repeat?.parent && repeat);
+  const others=sorted.filter(row=>!primary.includes(row));
+  const render=row=>{
+    const source=sources.get(row.id);
+    const card=source?.card;
+    const items=card?.findings ? card.findings.filter(x=>!x.ok) : source?.act?.route?.issues;
+    const ref=source?resultLink(source.id):escape(row.values[16] || 'Запись № '+row.values[0]);
+    const line=(label,description,active=false)=>'<div class="risk-item'+(active?' risk-current':'')+'">'+
+      '<div><b>'+escape(label)+'</b>'+(active?'<small>'+(task.card?'Повторный контроль по этому заданию':'Сейчас на повторном контроле')+'</small>':'')+'</div>'+
+      '<div>'+escape(description)+'</div><div>'+ref+'<small>'+day(row.values[1])+'</small></div></div>';
+    if (items?.length) return items.map((x,i)=>line('Изделие № '+x.serial,
+      [x.defect,x.description,x.cause && 'Причина · '+x.cause,x.fact && 'Факт · '+x.fact].filter(Boolean).join(' · '),
+      source.id===repeat?.parent && current.has(i))).join('');
+    const parts=[...new Set((card?.measurements || []).map(m=>m.np_parts).filter(Boolean))];
+    const label=parts.length?'Негодные изделия · '+parts.join(', '):
+      row.values[5]?'Изделие / серия · '+row.values[5]:'Номер изделия не указан';
+    return line(label,row.values[45] || row.defects.join(', ') || 'Нет описания');
+  };
+  const count=Math.max(0,5-primary.length);
+  const rest=others.slice(count);
+  return '<h4>Несоответствия по изделиям</h4>'+primary.concat(others.slice(0,count)).map(render).join('')+
+    (rest.length?'<details><summary>Ещё записей · '+fmt(rest.length)+'</summary>'+rest.map(render).join('')+'</details>':'');
+}
+
+function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=false,assignment=null}={}) {
   const profile = operationProfile(fields);
   const {designation,product,operation,opNos} = profile;
   if (!(product || designation) || (!history && !operation && !opNos.length)) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
@@ -292,7 +333,7 @@ function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=f
         .map(([code,n])=>'<li><span><b>'+escape(code)+'</b>'+
           (data[key]?.[code]?' · '+escape(data[key][code]):'')+'</span><b>'+fmt(n)+'</b></li>').join('')+'</ul></div>';
     };
-    content = summary+(issues.length ? '<div class="operation-risk-types">'+
+    content = summary+(assignment && issues.length?issueHistory(issues,assignment):'')+(issues.length ? '<div class="operation-risk-types">'+
       kinds('defects','Код дефекта НП','Виды дефектов')+kinds('causes','Код причины НП','Причины')+
       '</div><p>Числа рядом с кодами показывают количество записей. В одной записи может быть несколько кодов.</p>' :
       '<p>В найденных записях несоответствий нет.</p>');

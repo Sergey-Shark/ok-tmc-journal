@@ -188,6 +188,8 @@ def view(route, user, roles, decisions, grants, people, today):
             notices.append('Оформлен Акт о несоответствии.')
         if ('decision' in event['values'] or (event['stage'] == 'tech_again' and not event['back'])) and grants.intersection((*OTK,'inspector')):
             notices.append('По Акту о несоответствии принято решение.')
+        if event['stage']=='inspection' and user[2]=='engineer':
+            notices.append('Повторный контроль завершён. '+event['action']+' · '+event['values'].get('check',''))
     options = actions(route) if allowed else []
     if route['decision'] and stage not in ('done','correct','head','facts','tech','inspection','check','review') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',

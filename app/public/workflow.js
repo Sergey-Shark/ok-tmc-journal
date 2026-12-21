@@ -264,6 +264,44 @@ function controlReport() {
     taskDetail(selected) : tabs + controlTaskRegistry(visible);
 }
 
+function assignmentCard(task,actions,desk=false) {
+  const {fields:f,repeat}=task;
+  const section=(title,body)=>body?'<div class="job-row"><h3>'+title+'</h3><div>'+body+'</div></div>':'';
+  const field=(title,value)=>value?'<div><strong>'+escape(title)+'</strong><span>'+escape(value)+'</span></div>':'';
+  const group=(body,cls='')=>body?'<div class="job-data '+cls+'">'+body+'</div>':'';
+  const extra=Object.keys(taskFields).filter(k=>!['product','operation','operation_no','mtp','standard','control_no','instructions'].includes(k))
+    .map(k=>field(taskFields[k],f[k])).join('');
+  const act=repeat || (task.act && {parent:task.id,number:task.act.number});
+  const links=(task.request_id?requestLink(task.request_id):'')+
+    (act?controlLink('controlActs/'+act.parent,'Акт '+act.number+' ›'):'');
+  const header='<div class="job-bar"><b>Задание № '+task.id+'</b>'+
+    (repeat?'<span>Повторный контроль</span>':'')+
+    (links?'<div class="job-links">'+links+'</div>':'')+
+    (desk?(task.started_at?'<small>В работе с '+escape(inspectorDateTime(task.started_at,true))+'</small>':'')+inspectorDueBadge(task.due):'')+'</div>';
+  const people=group(field('Контролёр ОТК',task.assignee_name)+field('Срок контроля',day(task.due))+
+    field('Проверить',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'),'job-people');
+  const operation='<b>'+escape(controlOperation(f))+'</b>'+group(field('Код МТП',f.mtp)+
+    field('Документ',f.standard)+field('Контрольная операция',f.control_no),'job-inline');
+  const issues=repeat?.issues || [];
+  const scope=issues.length?issues.map(x=>'<div class="job-issue">'+
+    escape(['Изделие № '+x.serial,x.defect,x.description].filter(Boolean).join(' · '))+'</div>').join('')+
+    '<div class="job-text">После доработки проверьте каждое указанное несоответствие и внесите результат в карту.</div>':
+    '<div class="job-text">'+escape(f.instructions || 'Нет дополнительных указаний')+'</div>';
+  const original=repeat && controlData.tasks.find(t=>t.id===repeat.parent);
+  const readings=(original?.card?.measurements || []).map(m=>{
+    const facts=['first','middle','last'].filter(k=>m[k+'_value']).map(k=>
+      [m[k],m[k+'_value']].filter(Boolean).join(' — ')).join('\n');
+    return section('Замер',group(field('Параметр по карте',m.parameter || '—')+
+      field('До доработки',facts || '—')+field('Средство контроля',m.tool || '—'),'job-readings'));
+  }).join('');
+  const role=controlData.employees.find(p=>p.id===task.creator_id)?.role;
+  const author=[task.creator,role==='engineer'?'Инженер ОТК':''].filter(Boolean).join(' · ');
+  return '<section class="job-sheet">'+header+
+    section('Задание',people)+section('ТМЦ','<b>'+escape(f.product)+'</b>'+group(extra,'job-inline'))+
+    section('Операция',operation)+section('Контроль',scope)+readings+section('Выдал',escape(author))+
+    (actions?'<div class="job-actions"><div class="actions">'+actions+'</div></div>':'')+'</section>';
+}
+
 function taskDetail(task, view='task') {
   const actor = controlData.user;
   const master = isMaster();
@@ -277,6 +315,7 @@ function taskDetail(task, view='task') {
   const cardBlock = card && view!=='act' ? '<div class="card-result"><span>Карта <b>ОК-КРК-' + task.id + '</b></span><span>Дата ' +
     day(card.date) + '</span><span>Проверено <b>' + fmt(card.checked) + '</b></span><span>НП <b>' + fmt(card.np) +
     '</b></span><span>' + escape(task.inspector) + '</span>' +
+    (card.recorded_by?'<span>Запись внёс · '+escape(card.recorded_by)+'</span>':'')+
     (master ? outcome(card.np ? 'Не соответствует' : 'Соответствует') : '') + '</div>' +
     (task.repeat?'<p>'+controlLink('controlActs/'+task.repeat.parent,'Исходный акт '+task.repeat.number)+'</p>':'')+
     (card.defects.length ? '<p class="card-note">Дефекты: ' + escape(card.defects.join(', ')) + '</p>' : '') +
@@ -296,7 +335,7 @@ function taskDetail(task, view='task') {
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl(task.repeat?'admin':'head') ? inspectionAction : '';
   const resultCard = reportCard('Карта результатов контроля',master ? escape(fields.product) : 'Результаты из задания ОТК',
-    (master ? values : '')+cardBlock,controls);
+    (master ? values : '')+cardBlock,view==='task' && !card?'':controls);
   if (view==='result') return resultCard;
   let actCard = '';
   if (card?.np && !act && !task.repeat) {
@@ -332,17 +371,87 @@ function taskDetail(task, view='task') {
       actions ? '<div class="actions">' + actions + '</div>' : '');
   }
   if (view==='act') return actCard;
-  return '<div id="task-detail" tabindex="-1">' + reportCard('Задание № ' + task.id,'Контролёр: ' + escape(task.assignee_name) +
-    ' · Срок: ' + day(task.due) + ' · В партии: ' + fmt(task.quantity) + ' · Проверить: ' + fmt(task.check_quantity),
-    values + operationRisk(fields,task.entry), task.request_id ?
-      '<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>' : '') +
+  return '<div id="task-detail" tabindex="-1">' +
+    assignmentCard(task,card?'':controls)+operationRisk(fields,task.entry,{assignment:task})+
     '<div id="task-card" tabindex="-1">' + resultCard +
     '</div>' + (actCard ? '<div id="task-act" tabindex="-1">' + actCard + '</div>' : '') + '</div>';
+}
+
+function instrumentField(name) {
+  return '<div class="si-field"><label>Инструмент<input type="hidden" name="'+name+'"></label>'+
+    '<details><summary>Выберите инструмент</summary><div class="si-picker">'+
+    '<input type="search" aria-label="Поиск инструмента" placeholder="Название или заводской №">'+
+    '<div class="si-options"></div></div></details><small aria-live="polite"></small></div>';
+}
+
+function bindInstruments(root) {
+  const form=root.closest('form');
+  const catalog=[...(data.instruments || [])];
+  if (data.training_tool) catalog.unshift({label:data.training_tool,training:true});
+  function state(item) {
+    if (item.training) return ['Только для проверки',true];
+    if (item.status!=='В эксплуатации') return [item.status,false];
+    if (item.due==='') return ['МК не требуется',true];
+    if (!item.due) return ['Нет даты МК',false];
+    const valid=item.due>=form.elements.date.value;
+    return [(valid?'МК до ':'МК просрочен · ')+day(item.due),valid];
+  }
+  function show(field) {
+    const query=normalize(field.querySelector('[type=search]').value).replace(/\s/g,'');
+    const used=new Set([...root.querySelectorAll('.si-field [type=hidden]')].map(el=>el.value));
+    const options=catalog.map((item,index)=>({item,index})).filter(({item})=>
+      normalize(item.label).replace(/\s/g,'').includes(query))
+      .sort((a,b)=>Number(used.has(b.item.label))-Number(used.has(a.item.label)));
+    field.querySelector('.si-options').innerHTML='<button type="button" data-si="">Убрать инструмент</button>'+
+      (options.map(({item,index})=>{
+        const [note,valid]=state(item);
+        return '<button type="button" data-si="'+index+'"'+(valid?'':' disabled')+'>'+escape(item.label)+
+          '<small>'+(used.has(item.label)?'Выбран в карте · ':'')+escape(note)+'</small></button>';
+      }).join('') || '<p>Нет совпадений</p>');
+  }
+  function update(field,item) {
+    field.querySelector('[type=hidden]').value=item?.label || '';
+    field.querySelector('summary').textContent=item?.label || 'Выберите инструмент';
+    const [note,ok]=item?state(item):['',true];
+    const status=field.querySelector(':scope > small');
+    status.textContent=note;
+    status.classList.toggle('red',!ok);
+  }
+  root.addEventListener('toggle',event=>{
+    const details=event.target;
+    if (!details.open || !details.matches('.si-field details')) return;
+    root.querySelectorAll('.si-field details[open]').forEach(other=>{if(other!==details) other.open=false;});
+    const search=details.querySelector('input');
+    search.value='';
+    show(details.closest('.si-field'));
+    search.focus();
+  },true);
+  root.addEventListener('input',event=>{
+    if (event.target.matches('.si-picker input')) show(event.target.closest('.si-field'));
+  });
+  root.addEventListener('keydown',event=>{
+    if (event.target.matches('.si-picker input') && event.key==='Enter') event.preventDefault();
+  });
+  root.addEventListener('click',event=>{
+    const choice=event.target.closest('[data-si]');
+    if (!choice) return;
+    const field=choice.closest('.si-field');
+    update(field,catalog[choice.dataset.si]);
+    field.querySelector('details').open=false;
+    field.querySelector('summary').focus();
+  });
+  form.elements.date.addEventListener('change',()=>{
+    for (const field of root.querySelectorAll('.si-field')) {
+      update(field,catalog.find(item=>item.label===field.querySelector('[type=hidden]').value));
+      if (field.querySelector('details').open) show(field);
+    }
+  });
 }
 
 function controlMeasurement(index,operation='') {
   return '<fieldset class="measurement-line"><legend>Параметр ' + (index+1) + '</legend><div class="form-grid">' +
     measurementFields.map(([key,label])=>{
+      if (key==='tool') return instrumentField('tool-'+index);
       const multiple = ['middle','middle_value'].includes(key);
       return textField(label + (multiple ? ' (по одному на строку)' : ''),key+'-'+index,{
         required:key==='parameter',type:multiple || ['np_parts','np_decisions','note'].includes(key) ? 'textarea' : 'text',
@@ -361,13 +470,14 @@ function repeatCard(task,today) {
     entrySection('Измерения по несоответствиям','control','<div class="entry-wide" id="repeat-findings">'+
       issues.map((x,i)=>'<fieldset class="measurement-line"><legend>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
         ' · '+escape(x.defect)+'</legend><p>'+escape(x.description)+'</p><div class="form-grid">'+
-        textField('Инструмент','tool'+i,{limit:1000})+textField('Фактический результат','fact'+i,{required:true,limit:1000})+
+        instrumentField('tool'+i)+textField('Фактический результат','fact'+i,{required:true,limit:1000})+
         '<label>Заключение<select required name="verdict'+i+'"><option value="">Выберите заключение</option>'+
         '<option value="yes">Соответствует</option><option value="no">Не соответствует</option></select></label></div></fieldset>').join('')+'</div>')+
     entrySection('Примечание','notes',textField('Примечание','notes',{type:'textarea',limit:3000}))+'</div>',
     form=>postJSON('workflow/'+task.id+'/card',{date:form.get('date'),notes:form.get('notes'),
       findings:issues.map((_,i)=>({fact:form.get('fact'+i),tool:form.get('tool'+i),ok:form.get('verdict'+i)==='yes'}))}));
   const root=$('#repeat-findings');
+  bindInstruments(root);
   root.onchange=()=>{
     const picks=[...root.querySelectorAll('select')];
     root.closest('form').elements.np.value=picks.every(el=>el.value)?
@@ -397,6 +507,7 @@ function createControlCard(task) {
         date:values.date,checked:Number(values.checked),np:Number(values.np),description:values.description,notes:values.notes,measurements
       });
     });
+  bindInstruments($('#measurement-lines'));
   $('#more-measurements').onclick=()=>{
     $('#measurement-lines').insertAdjacentHTML('beforeend',controlMeasurement(count,task.fields.operation_no));
     count++;
@@ -417,7 +528,7 @@ function focusControlRoute() {
   const [, ,step, measureId] = location.hash.slice(1).split('/');
   const measure = step==='measure' && /^[1-9]\d*$/.test(measureId)
     ? $('[data-control="measure-result"][data-id="'+controlId+'-'+measureId+'"]') : null;
-  const target = measure || (step==='card' ? $('#task-card') : step==='act' || step==='measure' ? $('#task-act') : null)
+  const target = measure || (step==='card' ? $('.job-actions [data-control]') || $('#task-card') : step==='act' || step==='measure' ? $('#task-act') : null)
     || $('#task-detail');
   if (target) {
     if (step) target.scrollIntoView({block:'start'});

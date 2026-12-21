@@ -40,34 +40,10 @@ function inspectorTaskCard(task) {
   if (!task) return reportCard('Текущее задание','',empty(personal ?
     'Нет задания в работе. Откройте задание из очереди и нажмите «Начать контроль».' :
     'В выбранном списке нет открытых заданий на контроль'));
-  const {fields} = task;
-  const request = ['Заявка и участок',[task.request_id && '№ '+task.request_id,fields.area].filter(Boolean).join(' · ')];
-  const quantity = ['Объём контроля',fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
-  const batch = ['Партия или серия',fields.lot || fields.serial];
-  const facts = personal ? [
-    request,quantity,['Производственная операция',controlOperation(fields)],
-    ['№ контрольной операции',fields.control_no],['НД на контроль',fields.standard],['Что проверить',fields.instructions]
-  ] : [request,batch,['Операция',controlOperation(fields)],quantity];
-  if (personal && batch[1]) facts.push(batch);
-  const status = (personal ? '<span class="inspector-started"><span class="queue-deadline mint">В работе</span> С '+
-    inspectorDateTime(task.started_at,true)+'</span>' : '')+
-    inspectorDueBadge(task.due);
-  const taskLabel = personal ? '<a class="queue-kind lilac" href="#workflow/'+task.id+'">Задание ОТК № '+task.id+'</a>' :
-    '<span class="queue-kind lilac">Задание ОТК № '+task.id+' · '+escape(task.assignee_name)+'</span>';
-  const claim = '<div class="inspector-task-head">'+(personal?'':taskLabel)+status+'</div>';
-  const brief = personal ? '' : '<dl class="inspector-facts scope">'+[
-    ['Что проверить',fields.instructions],['Требования',fields.standard]
-  ].map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+escape(value || 'Не указано в задании')+'</dd></div>').join('')+'</dl>';
   const history = '<button type="button" class="button secondary inspector-history-button" data-nomenclature-history="'+
     task.id+'">История</button>';
-  return '<section class="card chart-card inspector-task-card">'+claim+
-    '<div class="inspector-nomenclature"><h2>'+escape(fields.product)+'</h2>'+history+'</div>'+
-    (personal?'<div class="inspector-task-no">'+taskLabel+'</div>':'')+
-    '<dl class="inspector-facts">'+facts.map(([key,value])=>'<div><dt>'+key+'</dt><dd>'+escape(value || '—')+'</dd></div>').join('')+
-    '</dl>'+brief+'<div class="actions">'+controlButton('card','Внести результат',task.id,true)+
-    '<a class="button secondary" href="#workflow/'+task.id+'">Открыть задание</a>'+
-    (!personal && task.request_id?'<a class="button secondary" href="#requests/'+task.request_id+'">Заявка № '+task.request_id+'</a>':'')+
-    '</div></section>';
+  return assignmentCard(task,history+'<a class="button secondary" href="#workflow/'+task.id+'">Открыть задание</a>'+
+    controlButton('card','Внести результат',task.id,true),true);
 }
 
 function inspectorParameters(previous) {
@@ -243,7 +219,7 @@ function showNomenclatureHistory(task) {
     '<h2 id="inspector-history-title">История · '+escape(product || designation)+'</h2>'+
     (designation && product ? '<p class="muted">'+escape(designation)+'</p>' : '')+
     '</div><button class="icon-button" aria-label="Закрыть" autofocus>'+icon('close')+'</button></div>'+
-    '<div class="dialog-body">'+operationRisk({product,designation},task.entry,{history:true,fullHistory:true})+
+    '<div class="dialog-body">'+operationRisk({product,designation},task.entry,{history:true,fullHistory:true,assignment:task})+
     inspectorParameters(previous)+'</div></form>';
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   dialog.addEventListener('click',event=>{ if (event.target.closest('a[href^="#"]')) dialog.close(); });

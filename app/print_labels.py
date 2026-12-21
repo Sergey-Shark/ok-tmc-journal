@@ -89,7 +89,8 @@ def draw_label(pdf, task):
     counts('Кол-во изделий в партии, шт.', task['quantity'], 'Код КИС (НН)', fields.get('kis') or '—', 69)
     counts('Кол-во проверенных изделий, шт.', card['checked'],
            'Количество НП, шт.' if nonconforming else '', card['np'], 87)
-    field('№ изделия / серия', fields.get('serial'), 105, 16)
+    serials = dict.fromkeys(x['serial'] for x in card.get('findings',[]))
+    field('№ изделия / серия', ', '.join(serials) or fields.get('serial'), 105, 16)
 
     draw_label_text(pdf, 'Наименование производственной операции', margin, 121, left - margin, 24)
     draw_label_text(pdf, fields.get('operation') or '—', left, 121, split-left, 24, 7.6)

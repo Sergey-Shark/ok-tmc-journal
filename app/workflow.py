@@ -309,11 +309,14 @@ def list_tasks(connection, user):
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
          request_id, item_id, check_quantity, label_printed_at, started_at) in connection.execute(sql):
+        card = json.loads(card) if card else None
+        if card and 'review_inspector' in card:
+            author,inspector_id = card['review_inspector'],card['review_inspector_id']
         items.append(dict(id=id_, repeat=repeats.get(id_), created=created, creator=creator, creator_id=creator_id, assignee=assignee, assignee_name=name,
                           due=due, quantity=qty, fields=json.loads(detail), request_id=request_id, item_id=item_id,
                           started_at=started_at if not card else None,
                           check_quantity=check_quantity if check_quantity is not None else qty, label_printed_at=label_printed_at,
-                          card=json.loads(card) if card else None, entry=entry, inspector=author, inspector_id=inspector_id,
+                          card=card, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(route=routes.get(id_), number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
                                    history=act_history.get(number, [])) if number else None))
@@ -592,8 +595,25 @@ def current_issues(route):
             if 'remaining' not in route or i in route['remaining']]
 
 
+def inspector_position(position):
+    return 'контролер' in position.casefold().replace('ё','е').split()
+
+
+def repeat_recipient(db,data):
+    if 'directory_assignee' not in data:
+        inspector,name,_ = employee(db,positive(data,'inspector'),('inspector',))
+        return dict(inspector=inspector),name
+    directory_id = positive(data,'directory_assignee')
+    row = db.execute("SELECT name,position FROM staff_directory WHERE directory='otk' AND id=?",
+                     (directory_id,)).fetchone()
+    if not row or (row[1].strip() and not inspector_position(row[1])):
+        raise WorkflowError('Выберите контролёра из справочника ОТК')
+    return dict(directory_assignee=directory_id),row[0]
+
+
 def assign_repeat(db,user,parent,number,route,event,data,source):
-    inspector,name,_ = employee(db,positive(data,'inspector'),('inspector',))
+    recipient,name = repeat_recipient(db,data)
+    inspector = recipient.get('inspector') or directory_inspector(db,recipient['directory_assignee'])
     due = iso_date(data,'due')
     issues = current_issues(route)
     if not issues:
@@ -624,7 +644,7 @@ def repeat_findings(issues,data):
     return result
 
 
-def record_repeat(db,user,tid,parent,entry,findings,data):
+def record_repeat(db,user,tid,parent,entry,findings,data,inspector):
     raw,number = db.execute("""SELECT r.data,a.number FROM act_routes r JOIN control_acts a ON r.task=a.task
                              WHERE r.task=? AND a.status='open'""",(parent,)).fetchone()
     route = json.loads(raw)
@@ -634,7 +654,7 @@ def record_repeat(db,user,tid,parent,entry,findings,data):
     verdict = 'Не соответствует' if failed else 'Соответствует'
     summary = f'ОК-КРК-{tid} · {verdict} · '+ ' | '.join(
         f"№ {x['serial']} · {x['defect']} · {x['fact']} · "+('годен' if x['ok'] else 'НП') for x in findings)
-    route['rechecks'][-1].update(date=data['date'],author=user[1],findings=findings,verdict=verdict)
+    route['rechecks'][-1].update(date=data['date'],author=inspector,findings=findings,verdict=verdict)
     route['stage'] = 'tech' if failed else 'review'
     if failed:
         route['remaining'] = [x['index'] for x in failed]
@@ -653,7 +673,22 @@ def record_repeat(db,user,tid,parent,entry,findings,data):
     audit(db,user,'Внесён повторный контроль',number+' · '+summary[:180])
 
 
-def submit_card(connection, user, task_id, data, task, findings=None):
+# Snapshot of the incoming-control register. Empty due means MK is not required.
+INSTRUMENTS = {item['label']:item for item in json.loads(
+    Path(__file__).with_name('instruments.json').read_text(encoding='utf-8'))}
+TRAINING_TOOL = 'УЧ-01 — Профилометр (учебный)'
+
+
+def check_instrument(label, day, review_session):
+    if label == TRAINING_TOOL and not review_session:
+        raise WorkflowError('Учебный прибор доступен только в режиме проверки')
+    item = INSTRUMENTS.get(label)
+    if item and (item['status'] != 'В эксплуатации' or item['due'] is None or
+                 (item['due'] and item['due'] < day)):
+        raise WorkflowError('Выберите прибор с действующим МК на дату контроля')
+
+
+def submit_card(connection, user, task_id, data, task, findings=None, *, review_session=False):
     assignee, quantity, fields, check_quantity = task
     authorize(user, ('head',), assignee)
     if connection.execute('SELECT 1 FROM control_cards WHERE task=?',(task_id,)).fetchone():
@@ -682,9 +717,15 @@ def submit_card(connection, user, task_id, data, task, findings=None):
             raise WorkflowError('В форме предусмотрено до 15 промежуточных деталей на параметр')
         if not any(line[key] for key in ('first_value','middle_value','last_value','note')):
             raise WorkflowError('Укажите фактические результаты или примечание по каждому параметру')
+        check_instrument(line['tool'],control_day,review_session)
         parsed.append(line)
     card = dict(date=control_day, checked=checked, np=rejected, description=description,
                 defects=[], causes=[], measurements=parsed, notes=text(data,'notes',3000))
+    if review_session and user[2]=='admin':
+        inspector = connection.execute("SELECT id,name FROM employees WHERE id=? AND role='inspector'",(assignee,)).fetchone()
+        if inspector:
+            card.update(review_inspector=inspector[1],review_inspector_id=inspector[0],
+                        recorded_by=user[1],recorded_by_id=user[0])
     if findings:
         card['findings'] = findings
     serial = connection.execute("SELECT COALESCE(MAX(CAST(json_extract(data,'$[0]') AS INTEGER)),0)+1 FROM records").fetchone()[0]
@@ -697,13 +738,13 @@ def submit_card(connection, user, task_id, data, task, findings=None):
     row[16] = f'ОК-КРК-{task_id}'
     row[18:21] = [quantity,checked,rejected]
     row[43] = 'Несоответствует' if rejected else 'Соответствует'
-    row[45:47] = [description,user[1]]
+    row[45:47] = [description,card.get('review_inspector',user[1])]
     row[50] = card['notes']
     entry = connection.execute('INSERT INTO records(data) VALUES (?)',(json_text(row),)).lastrowid
     connection.execute('INSERT INTO control_cards VALUES (?,?,?,?)',(task_id,user[0],entry,json_text(card)))
     connection.execute('DELETE FROM control_work_in_progress WHERE task=?',(task_id,))
     audit(connection,user,'Оформлена карта результатов контроля',f'ОК-КРК-{task_id}')
-    return entry
+    return entry,card.get('review_inspector',user[1])
 
 
 def change_journal_act(connection, entry, number, decision, issues=None):
@@ -818,9 +859,9 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
             data['measurements'] = [dict(operation_no=task[2]['operation_no'],parameter=x['description'][:1000],
                 first=x['serial'],first_value=x['fact'],tool=x['tool'],note='Соответствует' if x['ok'] else 'Не соответствует')
                 for x in findings]
-        entry = submit_card(connection,user,task_id,data,task,findings if repeat else None)
+        entry,inspector = submit_card(connection,user,task_id,data,task,findings if repeat else None,review_session=review_session)
         if repeat:
-            record_repeat(connection,user,task_id,repeat[0],entry,findings,data)
+            record_repeat(connection,user,task_id,repeat[0],entry,findings,data,inspector)
         return {'entry':entry}
     if repeat:
         raise WorkflowError('Повторная карта уже связана с исходным актом',409)
@@ -867,8 +908,8 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
                 if route['stage']=='check':
-                    if data.get('inspector'):
-                        fields['inspector'] = employee(connection,positive(data,'inspector'),('inspector',))[0]
+                    if data.get('inspector') or data.get('directory_assignee'):
+                        fields.update(repeat_recipient(connection,data)[0])
                     if data.get('due'):
                         fields['due'] = iso_date(data,'due')
                 if route['stage'] in ACT_RECIPIENTS:
