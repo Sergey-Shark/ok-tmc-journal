@@ -59,7 +59,8 @@ function engineerRepeatBadge(task) {
 }
 
 function engineerRechecks(tasks) {
-  return JSON.stringify(tasks.filter(t=>t.repeat).map(t=>[t.id,t.assignee_name,t.due,t.card?.date,t.card?.np]));
+  return JSON.stringify(tasks.filter(t=>t.repeat || t.act?.status==='open').map(t=>
+    [t.id,t.assignee_name,t.due,t.card?.date,t.card?.np,t.act?.route?.stage]));
 }
 
 let checkingRechecks=false;
@@ -96,7 +97,10 @@ function engineerDesk() {
   const needsAct = task=>canAct('engineer') && Boolean(task.card.np && !task.repeat && !task.act);
   const results = tasks.filter(task=>task.card).sort((a,b)=>
     Number(needsAct(b))-Number(needsAct(a)) || b.card.date.localeCompare(a.card.date) || b.id-a.id);
-  const acts = tasks.filter(task=>task.act?.status==='open');
+  const needsEngineer = task=>task.act.route?.options.some(o=>['inspection','final'].includes(o.target) && !o.back);
+  const acts = tasks.filter(task=>task.act?.status==='open').sort((a,b)=>Number(needsEngineer(b))-Number(needsEngineer(a)));
+  const actLabels={check:'Коррекция выполнена · назначьте контроль',inspection:'Повторный контроль в работе',
+    await_actions:'Контроль пройден · ожидаются корректирующие действия',review:'Контроль пройден · требуется решение ОТК'};
   const measures = employeeQueue().filter(item=>item.kind==='measure');
   return deskHeader(false)+'<small id="engineer-sync" role="status"></small>'+
     engineerSummary(active,results)+'<div class="engineer-queues">'+
@@ -110,7 +114,7 @@ function engineerDesk() {
       foot:controlSub(day(task.card.date)),route:needsAct(task)?'workflow/'+task.id+'/act':'controlResults/'+task.id,
       action:needsAct(task)?'Оформить акт':'Открыть карту',tone:needsAct(task)?'red':task.card.np?'lilac':'mint'}),'Карт контроля пока нет')+
     engineerLane('Акты в работе',acts,task=>engineerCard({title:'Акт '+task.act.number,body:task.fields.product,
-      note:controlActStage(task).label,foot:task.act.route?.due?engineerDeadline(task.act.route.due):controlSub('От '+day(task.act.issued)),route:'controlActs/'+task.id,action:'Открыть акт',tone:'lilac'}),
+      note:actLabels[task.act.route?.stage] || controlActStage(task).label,foot:task.act.route?.due?engineerDeadline(task.act.route.due):controlSub('От '+day(task.act.issued)),route:'controlActs/'+task.id,action:'Открыть акт',tone:needsEngineer(task)?'amber':'lilac'}),
       'Актов в работе нет')+
     '<div class="engineer-labels">'+inspectorLabels(inspectorOwnerSelector(controlData.tasks,'Кто оформил карту'))+'</div></div>'+
     (measures.length?reportCard('Мои корректирующие меры',fmt(measures.length),employeeQueueTable(measures)):'');

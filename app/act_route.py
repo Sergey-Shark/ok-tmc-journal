@@ -32,6 +32,7 @@ STAGES = {
     'work': ('Выполнение доработки', ('production',), 3),
     'check': ('Проверка мер и назначение контроля', ('engineer',), 3),
     'inspection': ('Повторный контроль у контролёра', (), 3),
+    'await_actions': ('Контроль пройден · ожидается выполнение корректирующих действий', (), 3),
     'review': ('Анализ доработки в ОТК', OTK, 3),
     'tech_again': ('Решение ОГТ по доработке', ('tech',), 3),
     'lead_again': ('Согласование доработки главным технологом', ('techlead',), 3),
@@ -191,7 +192,7 @@ def view(route, user, roles, decisions, grants, people, today):
         if event['stage']=='inspection' and user[2]=='engineer':
             notices.append('Повторный контроль завершён. '+event['action']+' · '+event['values'].get('check',''))
     options = actions(route) if allowed else []
-    if route['decision'] and stage not in ('done','correct','head','facts','tech','inspection','check','review') and (grants.intersection(OTK) or user[2]=='admin'):
+    if route['decision'] and stage not in ('done','correct','head','facts','tech','inspection','check','review','await_actions') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
     return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names,

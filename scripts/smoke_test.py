@@ -364,7 +364,7 @@ class JournalSmokeTest(unittest.TestCase):
         for stage in workflow.act_route.STAGES:
             route = dict(stage=stage,events=[dict(at='2026-12-24T21:05:00+00:00')])
             workflow.stage_dates(route,'2026-12-01')
-            self.assertEqual(route.get('due'),None if stage in ('done','work','measures') else '2026-12-28')
+            self.assertEqual(route.get('due'),None if stage in ('done','work','measures','await_actions') else '2026-12-28')
         route = dict(stage='issued',events=[])
         workflow.stage_dates(route,'2026-12-21')
         self.assertEqual(route['due'],'2026-12-22')
@@ -470,18 +470,55 @@ class JournalSmokeTest(unittest.TestCase):
             transfer = next(o for o in work['route']['options'] if o['target']=='check')
             self.assertEqual(transfer['label'],'Передать на повторное предъявление')
             self.assertEqual(transfer['fields'],[])
-            for measure in work['measures']:
-                with self.assertRaisesRegex(workflow.WorkflowError,'Сначала завершите') as blocked:
-                    step('production','check')
-                self.assertEqual(blocked.exception.status,409)
-                self.assertEqual(get(task)['act']['route']['stage'],'work')
+            with self.assertRaisesRegex(workflow.WorkflowError,'Сначала завершите') as blocked:
+                step('production','check')
+            self.assertEqual(blocked.exception.status,409)
+            correction,action = work['measures']
+            def finish(measure):
                 with server.database() as db:
                     workflow.mutate(db,actors['executor'],'measure-result',task,
                                     dict(measure=measure['id'],result='Выполнено',delay='Замена инструмента'))
-            step('production','check')
-            submitted = get(task)['act']['route']
+            finish(correction)
+            submitted = get(task,'engineer')['act']['route']
             self.assertEqual(submitted['stage'],'check')
-            self.assertEqual(submitted['events'][-1]['values'],{})
+            self.assertIn('inspection',[o['target'] for o in submitted['options']])
+            # Existing 0.10 acts can still be at work after the correction was recorded.
+            with server.database() as db:
+                db.execute("DELETE FROM meta WHERE key='parallel_control_011'")
+                route = json.loads(db.execute("SELECT data FROM act_routes WHERE task=?",(task,)).fetchone()[0])
+                route['stage'] = 'work'
+                route['reworked'] = False
+                route['events'].pop()
+                db.execute('UPDATE act_routes SET data=? WHERE task=?',(json.dumps(route),task))
+            server.initialize()
+            server.initialize()
+            migrated = get(task,'engineer')['act']['route']
+            self.assertEqual(migrated['stage'],'check')
+            self.assertEqual(len(migrated['events']),len(submitted['events']))
+            for operation in ('measure-result','delegate','material'):
+                with self.assertRaises(workflow.WorkflowError) as denied, server.database() as db:
+                    workflow.mutate(db,actors['engineer'],operation,task,dict(measure=action['id'],
+                        result='Готово',assignee=actors['tech'][0],reason='Замещение',version=len(submitted['events'])))
+                self.assertEqual(denied.exception.status,403)
+            step('engineer','inspection',inspector=actors['inspector-2'][0])
+            repeat = get(task)['act']['route']['rechecks'][-1]['task']
+            with server.database() as db:
+                workflow.mutate(db,actors['inspector-2'],'card',repeat,
+                                dict(date='2027-01-12',findings=[dict(fact='0,32',ok=True)]))
+            waiting = get(task,'engineer')['act']['route']
+            self.assertEqual(waiting['stage'],'await_actions')
+            self.assertEqual(waiting['owners'],[actors['executor'][1]])
+            self.assertFalse(waiting['options'])
+            self.assertNotIn('due',waiting)
+            with self.assertRaises(workflow.WorkflowError):
+                step('engineer','final')
+            with self.assertRaises(workflow.WorkflowError):
+                step('head','done')
+            finish(action)
+            self.assertEqual(get(task)['act']['route']['stage'],'review')
+            step('engineer','final')
+            step('head','done')
+            self.assertEqual(get(task)['act']['status'],'approved')
             task = 14
             with self.assertRaises(workflow.WorkflowError):
                 step('engineer','redirect')
@@ -633,8 +670,7 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     workflow.mutate(db,actors['executor'],'measure-result',task,
                                     dict(measure=m['id'],result='Готово',delay='Ожидание инструмента'))
-                step('production','check',note='Готово к контролю')
-                self.assertEqual(get(task)['act']['route']['events'][-1]['values'],{'note':'Готово к контролю'})
+                self.assertEqual(get(task)['act']['route']['stage'],'check')
                 assignment = dict(inspector=actors['inspector'][0],due='2027-01-15')
                 with self.assertRaises(workflow.WorkflowError):
                     step('engineer','review',check='В допуске')
@@ -676,7 +712,7 @@ class JournalSmokeTest(unittest.TestCase):
                     with server.database() as db:
                         workflow.mutate(db,actors['executor'],'measure-result',task,
                                         dict(measure=m2['id'],result='Исправлено',delay='Ожидание'))
-                    step('production','check')
+                    self.assertEqual(get(task)['act']['route']['stage'],'check')
                     with server.database() as db:
                         directory_id = db.execute("SELECT id FROM staff_directory WHERE directory='otk' AND name=?",
                                                   (actors['inspector'][1],)).fetchone()[0]

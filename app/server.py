@@ -570,6 +570,11 @@ def initialize(source_path=None):
         ''')
         connection.executescript(workflow.SCHEMA)
         staff_directory.initialize(connection)
+        if not connection.execute("SELECT 1 FROM meta WHERE key='parallel_control_011'").fetchone():
+            for task,raw in connection.execute("""SELECT r.task,r.data FROM act_routes r
+                    JOIN control_acts a ON a.task=r.task WHERE a.status='open'""").fetchall():
+                workflow.advance_after_measures(connection,task,json.loads(raw))
+            connection.execute("INSERT INTO meta VALUES ('parallel_control_011','true')")
         initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
     if not initialized:
         if source_path:
@@ -805,7 +810,6 @@ def seed_example_tasks():
     }
     for measure in measures:
         action('executor','measure-result',execution,dict(measure=measure['id'],**results[measure['category']]))
-    action('production','route',execution,dict(target='check',version=10))
     issued = task('Пример · Крышка корпуса DN200','УЧ-12')
     card(issued,1)
     action('engineer','act',issued,dict(direction='КиГО'))
