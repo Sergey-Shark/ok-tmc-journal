@@ -524,6 +524,7 @@ class JournalSmokeTest(unittest.TestCase):
                                 dict(date='2027-01-12',findings=[dict(fact='0,32',ok=True)]))
             waiting = get(task,'engineer')['act']['route']
             self.assertEqual(waiting['stage'],'await_actions')
+            self.assertEqual(waiting['owner_roles'],['Исполнитель мер'])
             self.assertEqual(waiting['owners'],[actors['executor'][1]])
             self.assertFalse(waiting['options'])
             self.assertNotIn('due',waiting)
@@ -696,6 +697,7 @@ class JournalSmokeTest(unittest.TestCase):
                 step('engineer','inspection',**assignment)
                 tid = get(task)['act']['route']['rechecks'][-1]['task']
                 self.assertEqual(get(tid)['repeat']['parent'],task)
+                self.assertEqual(get(task)['act']['route']['owner_roles'],['Контролёр ОТК'])
                 self.assertEqual(get(tid)['due'],assignment['due'])
                 self.assertEqual(get(task)['act']['route']['due'],get(tid)['due'])
                 self.assertEqual(get(tid)['check_quantity'],len(rows))

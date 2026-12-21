@@ -379,6 +379,8 @@ def list_tasks(connection, user, *, review_session=False):
          request_id, item_id, check_quantity, label_printed_at, started_at) in connection.execute(sql):
         if id_ in routes and status=='open':
             stage_dates(routes[id_],issued)
+            if routes[id_]['stage']=='work' and any(not m['completed'] for m in measures.get(id_,[])):
+                routes[id_]['owner_roles'] = [ROLES['executor']]
             if routes[id_]['stage']=='await_actions':
                 routes[id_]['owners'] = list(dict.fromkeys(
                     m['name'] for m in measures.get(id_,[]) if not m['completed']))
