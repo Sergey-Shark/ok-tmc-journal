@@ -513,8 +513,12 @@ class JournalSmokeTest(unittest.TestCase):
                     workflow.mutate(db,actors['engineer'],operation,task,dict(measure=action['id'],
                         result='Готово',assignee=actors['tech'][0],reason='Замещение',version=len(submitted['events'])))
                 self.assertEqual(denied.exception.status,403)
+            for invalid in ('','2026-02-30'):
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','inspection',inspector=actors['inspector-2'][0],due=invalid)
             step('engineer','inspection',inspector=actors['inspector-2'][0])
             repeat = get(task)['act']['route']['rechecks'][-1]['task']
+            self.assertEqual(get(repeat)['due'],workflow.next_workday(workflow.local_day().isoformat()))
             with server.database() as db:
                 workflow.mutate(db,actors['inspector-2'],'card',repeat,
                                 dict(date='2027-01-12',findings=[dict(fact='0,32',ok=True)]))
@@ -692,7 +696,7 @@ class JournalSmokeTest(unittest.TestCase):
                 step('engineer','inspection',**assignment)
                 tid = get(task)['act']['route']['rechecks'][-1]['task']
                 self.assertEqual(get(tid)['repeat']['parent'],task)
-                self.assertEqual(get(tid)['due'],workflow.next_workday(workflow.local_day().isoformat()))
+                self.assertEqual(get(tid)['due'],assignment['due'])
                 self.assertEqual(get(task)['act']['route']['due'],get(tid)['due'])
                 self.assertEqual(get(tid)['check_quantity'],len(rows))
                 with self.assertRaises(workflow.WorkflowError):
@@ -738,6 +742,7 @@ class JournalSmokeTest(unittest.TestCase):
                         workflow.mutate(db,actors['engineer'],'draft',task,
                                         dict(version=len(get(task)['act']['route']['events']),**draft))
                     self.assertEqual(get(task,'engineer')['act']['route']['draft']['directory_assignee'],directory_id)
+                    self.assertEqual(get(task,'engineer')['act']['route']['draft']['due'],draft['due'])
                     step('engineer','inspection',**draft)
                     self.assertEqual(get(task)['act']['route']['rechecks'][-1]['assignee'],actors['inspector'][1])
                     tid = get(task)['act']['route']['rechecks'][-1]['task']

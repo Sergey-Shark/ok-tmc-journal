@@ -203,7 +203,7 @@ function repeatAssignment(task) {
   const {options,hint}=inspectorChoices(selected,true);
   return '<div class="ae-note">Проверьте результаты коррекции. Корректирующие действия можно завершить параллельно с контролем. Контролёр получит задание по оставшимся несоответствиям.</div>'+
     '<div class="ae-grid"><label>Контролёр ОТК *<select name="inspector" required><option value="">Выберите контролёра</option>'+
-    options+'</select>'+hint+'</label>'+textField('Срок контроля · 1 рабочий день','due',{type:'date',readOnly:true,value:controlData.next_workday})+'</div>'+
+    options+'</select>'+hint+'</label>'+textField('Срок контроля * · по умолчанию 1 рабочий день','due',{type:'date',required:true,value:r.draft?.due || controlData.next_workday})+'</div>'+
     (options?'':'<p>Добавьте контролёра в справочник сотрудников ОТК.</p>');
 }
 

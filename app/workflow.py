@@ -278,7 +278,7 @@ def stage_dates(route, issued):
     if route['stage'] in ('work','measures','await_actions'):
         return
     if route['stage']=='inspection' and route.get('rechecks'):
-        # Keep the deadline agreed for assignments issued before this version.
+        # The engineer can override the next working day when assigning a recheck.
         route['due'] = route['rechecks'][-1]['due']
     else:
         route['due'] = next_workday(start)
@@ -692,7 +692,7 @@ def repeat_recipient(db,data):
 def assign_repeat(db,user,parent,number,route,event,data,source):
     recipient,name = repeat_recipient(db,data)
     inspector = recipient.get('inspector') or directory_inspector(db,recipient['directory_assignee'])
-    due = next_workday(local_day().isoformat())
+    due = iso_date(data,'due') if 'due' in data else next_workday(local_day().isoformat())
     issues = current_issues(route)
     if not issues:
         raise WorkflowError('Верните акт на оформление несоответствий')
@@ -1024,6 +1024,8 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
                 if route['stage']=='check':
+                    if data.get('due'):
+                        fields['due'] = iso_date(data,'due')
                     if data.get('inspector') or data.get('directory_assignee'):
                         fields.update(repeat_recipient(connection,data)[0])
                 if route['stage'] in ACT_RECIPIENTS:
