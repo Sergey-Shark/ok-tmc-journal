@@ -48,13 +48,21 @@ def initialize(connection):
                 ON CONFLICT(directory,name_key) DO UPDATE SET position=excluded.position
             ''', (name,name.casefold()))
             connection.execute("INSERT INTO meta VALUES ('staff_project_012','true')")
+        if not connection.execute("SELECT 1 FROM meta WHERE key='staff_planner_012'").fetchone():
+            name = 'Малкина Оксана Викторовна'
+            connection.execute('''
+                INSERT INTO staff_directory(directory,name,name_key,position,department)
+                VALUES ('supply',?,?,?,'УМТСиК')
+                ON CONFLICT(directory,name_key) DO UPDATE SET position=excluded.position
+            ''', (name,name.casefold(),ROLES['planner']))
+            connection.execute("INSERT INTO meta VALUES ('staff_planner_012','true')")
         return
     source = json.loads(SEED.read_text(encoding='utf-8'))
     connection.executemany('''
         INSERT OR IGNORE INTO staff_directory(directory,name,name_key,position,department) VALUES (?,?,?,?,?)
     ''', [(directory,name,name.casefold(),position,department) for directory in DIRECTORIES
            for name,position,department in source[directory]])
-    connection.execute("INSERT INTO meta VALUES ('vk_staff_directory_seeded','true'),('staff_heads_011','true'),('staff_master_011','true'),('staff_project_012','true')")
+    connection.execute("INSERT INTO meta VALUES ('vk_staff_directory_seeded','true'),('staff_heads_011','true'),('staff_master_011','true'),('staff_project_012','true'),('staff_planner_012','true')")
 
 
 def catalog(connection):

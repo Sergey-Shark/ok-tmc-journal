@@ -21,7 +21,7 @@ from openpyxl.drawing.image import Image
 from openpyxl.utils import get_column_letter
 
 FORMS = Path(__file__).resolve().parent / 'forms'
-ROLES = {**act_route.ROLES, 'planner': 'Постановщик заявки', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
+ROLES = {**act_route.ROLES, 'planner': 'Главный специалист УМТСиК', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
          'executor': 'Исполнитель мер', 'head': 'Начальник ОТК', 'admin': 'Администратор'}
 TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наименование по КД', 'designation': 'Обозначение ТМЦ',
                'mtp': '№ МТП', 'operation': 'Производственная операция', 'operation_no': '№ производственной операции',

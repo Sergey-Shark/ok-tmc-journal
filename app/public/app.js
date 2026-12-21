@@ -372,7 +372,7 @@ function navigation(analytics) {
     '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
   const master = isMaster();
   const tabs = master ? [] : analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
-  $('#nav').innerHTML = master ? links([['desk','Рабочий стол мастера'],['controlResults','Результаты контроля'],
+  $('#nav').innerHTML = master ? links([['desk','Рабочий стол главного специалиста УМТСиК'],['controlResults','Результаты контроля'],
     ['controlActs','Акты несоответствий']],section==='requests'?'desk':section,'page') :
     links(primaryTabs,analytics?'overview':tabs.length?'requests':section,tabs.length?'location':'page');
   $('#nav').hidden = false;
@@ -458,7 +458,7 @@ function render() {
   const inspector = personalDesk && (controlData.user?.role==='inspector' || supervisoryView);
   const engineer = personalDesk && controlData.user?.role==='engineer';
   if (personalDesk) {
-    title = isMaster() ? 'Рабочий стол мастера' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
+    title = isMaster() ? 'Рабочий стол главного специалиста УМТСиК' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;

@@ -87,7 +87,7 @@ function requestDetail(request) {
     reportCard('Заявка № '+id,day(since),'<div class="request-overview">'+
       '<div><h3>'+escape(areas || 'Производственный участок')+'</h3>'+requestBadge(stage)+
         '<small class="control-sub">Следующий шаг</small><b>'+escape(requestNext(request))+'</b></div>'+
-      '<div><h3>Реквизиты заявки</h3><dl class="task-fields"><div><dt>Постановщик</dt><dd>'+escape(author)+
+      '<div><h3>Реквизиты заявки</h3><dl class="task-fields"><div><dt>Главный специалист УМТСиК</dt><dd>'+escape(author)+
         '</dd></div><div><dt>Срок контроля</dt><dd>'+day(due)+'</dd></div></dl></div>'+
       '<div><h3>Комментарий к проверке</h3><p>'+escape(note || '—')+'</p>'+
         (review_note && state==='returned'?'<p><b>Комментарий ОТК</b> '+escape(review_note)+'</p>':'')+'</div></div>',

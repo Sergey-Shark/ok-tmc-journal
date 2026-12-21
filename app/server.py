@@ -300,7 +300,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         master = bool(user and user[2]=='planner')
         if master and self.path.startswith('/api/') and self.path not in ('/api/data', '/api/workflow'):
-            self.json({'error':'Раздел недоступен мастеру'},403)
+            self.json({'error':'Раздел недоступен для этой роли'},403)
             return
         if self.path == '/api/data':
             participants = None
@@ -401,7 +401,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise workflow.WorkflowError('Войдите под своей учётной записью',401)
             if user and user[2]=='planner' and not (self.command=='POST' and re.fullmatch(
                     r'/api/workflow/request/(?:\d+/)?(?:save|submit)', self.path)):
-                raise workflow.WorkflowError('Мастер может оформлять только свои заявки',403)
+                raise workflow.WorkflowError('Можно оформлять только свои заявки',403)
             actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
             if self.command == 'POST' and self.path in ('/api/workflow/labels.pdf', '/api/workflow/labels.print', '/api/workflow/labels/printed'):
                 payload = json.loads(raw)
@@ -635,6 +635,8 @@ def create_review_users(connection, password):
     for role,label in workflow.ROLES.items():
         if role not in ('tech','techlead'):
             name = staff[role][0] if role in staff else 'Проверка — '+label
+            if role == 'planner':
+                name = 'Малкина Оксана Викторовна'
             if role == 'inspector' and inspectors:
                 name = inspectors[0]
             workflow.create_user(connection,'review-'+role,name,role,password)
