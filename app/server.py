@@ -622,6 +622,7 @@ def create_review_users(connection, password):
         'design-ko': ('Лебедев Антон Игоревич','Инженер-конструктор','КО'),
         'deputy': ('Кузнецов Сергей Юрьевич','Зам. начальника управления по производству','АУП МПГ'),
         'designlead': ('Гончаров Александр Александрович','Главный конструктор',''),
+        'project': ('Опекунов Александр Игоревич','Менеджер проекта ЗРА','ЗРА'),
         'production': ('Щукин Владимир Леонидович','Мастер участка',''),
         'shop': ('Соколов Илья Викторович','Начальник цеха','КиГО'),
         'head': ('Акулкин Сергей Михайлович','Начальник ОТК','ОТК'),
@@ -659,7 +660,7 @@ def create_review_users(connection, password):
                           manager=ids['review-techlead'+suffix]))
     for login,(_,position,department) in staff.items():
         role = 'design' if login=='design-ko' else login
-        links.append(dict(id=ids['review-'+login],roles=[role] if role in ('designlead','deputy','shop','head','production') else sorted({role,'executor'}),
+        links.append(dict(id=ids['review-'+login],roles=[role] if role in ('designlead','deputy','shop','head','production','project') else sorted({role,'executor'}),
                           position=position,department=department,
                           manager=ids['review-designlead'] if role=='design' else None))
     act_people.save(connection,dict(rows=links),workflow.WorkflowError)
