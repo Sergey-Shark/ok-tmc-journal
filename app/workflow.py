@@ -398,6 +398,7 @@ def list_tasks(connection, user, *, review_session=False):
     return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=list_requests(connection,user,items),
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
+                engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 

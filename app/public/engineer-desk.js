@@ -104,7 +104,8 @@ function engineerRework(task) {
     review:'Проверить результат', final:'На утверждении'
   };
   const status=failed?'Не соответствует · у технолога':labels[r.stage] || r.label;
-  const owners=production && pending.length ? pending.map(m=>m.name) : r.owners;
+  const owners=production && pending.length ? pending.map(m=>m.name) :
+    r.owners.flatMap(owner=>owner==='Инженер ОТК' && controlData.engineers?.length ? controlData.engineers : [owner]);
   const due=r.due || (production ? pending.map(m=>m.due).filter(Boolean).sort()[0] : '');
   const cycle=Math.max(1,rounds.length,...act.measures.map(m=>(m.cycle ?? 0)+1));
   return {task,id:task.id,mine,status,cycle,due,rounds,owners:[...new Set(owners)].join(', '),
@@ -146,7 +147,8 @@ function reworkPanel(rows,expanded) {
   const selected=!expanded && reworkFilter==='others'?'all':reworkFilter;
   const visible=rows.filter(row=>selected==='all' || row.mine===(selected==='mine'));
   const count=rows.filter(row=>row.mine).length;
-  const filters=expanded?['Все','Ваше решение','Остальные']:['Все','Ваше решение'];
+  const filters=['Все','Требуют моих действий'];
+  if (expanded) filters.push('Остальные');
   const counts=[rows.length,count,rows.length-count];
   const nav='<div class="rework-filters">'+filters.map((label,i)=>
     '<button type="button" class="button '+(keys[i]===selected?'primary':'secondary')+'" data-rework-filter="'+keys[i]+'" aria-pressed="'+(keys[i]===selected)+'">'+
@@ -158,7 +160,7 @@ function reworkPanel(rows,expanded) {
     nav+'<ul class="engineer-lane-list">'+visible.map(reworkCard).join('')+'</ul>'+(!visible.length?empty:'')+'</section>';
   return '<div class="rework-view"><div class="rework-heading"><a class="button secondary" href="#desk">← Вернуться на рабочий стол</a>'+
     '<h2>'+title+'</h2></div>'+nav+'<div class="control-table"><table><thead><tr>'+
-    ['Акт','Изделие и операция','Этап','Замеры по порядку','Меры','Ответственный','Контролёр','Срок','Действие']
+    ['Акт','Изделие и операция','Этап','История замеров','Меры','Ответственный','Контролёр','Срок','Действие']
     .map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
     visible.map(row=>{
       const {task,cycle,status,progress,owners,rounds,due,mine}=row;
