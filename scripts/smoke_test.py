@@ -339,14 +339,16 @@ class JournalSmokeTest(unittest.TestCase):
             server.DB = Path(temp) / 'roles.sqlite3'
             server.initialize()
             with server.database() as db:
-                db.execute("DELETE FROM meta WHERE key='staff_heads_011'")
+                db.execute("DELETE FROM meta WHERE key IN ('staff_heads_011','staff_master_011')")
+                db.execute("DELETE FROM staff_directory WHERE directory='acts' AND name='Щукин Владимир Леонидович'")
                 db.execute("UPDATE staff_directory SET position='Мастер участка' WHERE directory='acts' AND name='Соколов Илья Викторович'")
                 db.execute("UPDATE staff_directory SET position='Начальник отдела' WHERE directory='otk' AND name='Акулкин Сергей Михайлович'")
             server.initialize()
             with server.database() as db:
                 server.create_review_users(db,'Test-only-password')
                 people = workflow.act_people.directory(db)
-                for role,name,position in [('shop','Соколов Илья Викторович','Начальник цеха'),
+                for role,name,position in [('production','Щукин Владимир Леонидович','Мастер участка'),
+                                           ('shop','Соколов Илья Викторович','Начальник цеха'),
                                            ('head','Акулкин Сергей Михайлович','Начальник ОТК')]:
                     person, = [v for v in people.values() if v['name']==name]
                     self.assertEqual(person['roles'],[role])
