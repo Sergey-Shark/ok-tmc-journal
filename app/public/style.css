@@ -444,7 +444,26 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .employee-desk-grid, .department-desk-grid { display: grid; align-items: start; gap: 14px; }
 .engineer-summary, .engineer-queues { display: grid; gap: 10px; margin-bottom: 12px; }
 .engineer-summary { grid-template-columns: 2fr 1.2fr 1fr; }
-.engineer-queues { grid-template-columns: repeat(auto-fit,minmax(min(100%,218px),1fr)); }
+.engineer-queues { grid-template-columns: repeat(4,minmax(0,1fr)) minmax(0,1.35fr) minmax(0,1fr); }
+.engineer-labels { grid-column: 1 / -1; }
+.rework-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; margin: 12px 0; }
+.rework-heading h2 { margin: 0; }
+@media (max-width: 1250px) {
+  .engineer-queues { grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); }
+}
+.engineer-queues .rework-lane { border-color: var(--control-lilac); }
+.rework-lane h2 a { color: var(--control-lilac); }
+.rework-card { display: block; color: inherit; text-decoration: none; font-size: var(--ui-small); }
+.rework-card:hover, .rework-card:focus-visible { box-shadow: inset 0 0 0 1px var(--control-lilac); }
+.rework-status { color: var(--control-mint); font-weight: 700; }
+.engineer-item-amber .rework-status { color: var(--control-amber); }
+.engineer-item-red .rework-status { color: var(--control-red); }
+.engineer-item-lilac .rework-status { color: var(--control-lilac); }
+.rework-filters { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+.rework-filters .button, .rework-view td .button { font-size: var(--ui-small); padding: 5px 8px; min-height: 30px; height: auto; }
+.rework-view .control-table table { min-width: 1120px; font-size: var(--ui-small); }
+.rework-view td:nth-child(4) { min-width: 160px; }
+.rework-view .queue-deadline { white-space: nowrap; }
 .engineer-summary > *, .engineer-queues > * { min-width: 0; }
 .engineer-shift { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin: 0; }
 .engineer-shift > div { display: flex; flex-direction: column-reverse; gap: 2px; padding: 6px 8px; border-radius: 6px; background: var(--control-base); }
@@ -453,8 +472,8 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .engineer-lane { display: flex; flex-direction: column; min-height: 240px; padding: 9px; }
 .engineer-labels .chart-card { height: 100%; margin: 0; padding: 9px; }
 .engineer-labels .card-heading h2 { font-size: var(--ui-small); text-transform: uppercase; }
-.engineer-labels .inspector-owner { display: grid; width: 100%; gap: 4px; }
-.engineer-labels .inspector-label-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,93px),1fr)); }
+.engineer-labels .inspector-owner { display: grid; width: min(100%,360px); gap: 4px; }
+.engineer-labels .inspector-label-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,180px),1fr)); }
 .staff-catalog-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; margin-bottom: 12px; }
 .staff-catalog-controls > label { display: grid; gap: 4px; flex: 0 1 300px; min-width: 0; }
 .engineer-lane > header { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 0 1px 9px; }

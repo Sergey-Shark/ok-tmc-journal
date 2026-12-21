@@ -720,6 +720,12 @@ $('#main').addEventListener('click', event => {
     $('#search').focus();
     return;
   }
+  if (control.dataset.reworkFilter) {
+    reworkFilter=control.dataset.reworkFilter;
+    render();
+    $('[data-rework-filter="'+reworkFilter+'"]').focus({preventScroll:true});
+    return;
+  }
   if (control.dataset.deskFilter) {
     deskFilter = control.dataset.deskFilter;
     render();

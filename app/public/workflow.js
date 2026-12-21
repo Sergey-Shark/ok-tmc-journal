@@ -320,6 +320,14 @@ function primaryReadings(card,serial) {
     .map(k=>({parameter:m.parameter,tool:m.tool,fact:m[k+'_value']})));
 }
 
+function repeatFinding(round,issue,index) {
+  return round.findings?.find(x=>x.index===index && normalize(x.serial)===normalize(issue.serial) && x.defect===issue.defect);
+}
+
+function ambiguousReading(issues,issue,readings) {
+  return readings.length>1 || (readings.length && issues?.filter(x=>normalize(x.serial)===normalize(issue.serial)).length>1);
+}
+
 function readingHistory(task,issue,context,links=false) {
   const {parent,rounds}=context;
   const readings=primaryReadings(parent?.card,issue.serial);
@@ -329,14 +337,14 @@ function readingHistory(task,issue,context,links=false) {
     escape(label)+'</b><small>'+source+'</small></div><div><b>'+escape(fact || '—')+'</b><small>'+
     escape(tool || '')+'</small></div><strong>'+escape(verdict)+'</strong></div>';
   const primary=readings[0] || {};
-  const ambiguous=readings.length>1 || (readings.length && parent?.act?.route?.issues?.filter(x=>normalize(x.serial)===normalize(issue.serial)).length>1);
+  const ambiguous=ambiguousReading(parent?.act?.route?.issues,issue,readings);
   const initial=line('Первичный контроль',ref(task.repeat.parent,parent?.card?.date),
     ambiguous?'См. замеры изделия':primary.fact,ambiguous?'':[primary.parameter,primary.tool].filter(Boolean).join(' · '),
     'Не соответствует','failed');
   const details=ambiguous && readings.length?'<details><summary>Первичные замеры изделия по всем параметрам</summary>'+
     readings.map(m=>'<div>'+escape([m.parameter,m.fact,m.tool].filter(Boolean).join(' · '))+'</div>').join('')+'</details>':'';
   const checks=rounds.map((row,i)=>{
-    const finding=row.findings?.find(x=>x.index===issue.index && normalize(x.serial)===normalize(issue.serial) && x.defect===issue.defect);
+    const finding=repeatFinding(row,issue,issue.index);
     const label='После доработки № '+(i+1);
     if (!finding) return row.task===task.id && !task.card?
       line(label,'Задание № '+task.id,'','','Ожидается результат','pending'):'';
