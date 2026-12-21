@@ -1194,3 +1194,16 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .desk-priority.tech-return {border-inline-start-color:#ff8175;background:linear-gradient(110deg,#3b2633,var(--card) 75%)}
 .desk-priority.tech-return .desk-priority-label,.desk-priority.tech-return h2+p,.queue-kind.tech-return {color:#ff948b;font-weight:750}
 .queue-kind.tech-return {background:#482a35;border-radius:6px;padding:4px 7px;white-space:normal}
+
+.reading-history {container-type:inline-size;margin:8px 0 14px;min-width:0;overflow-wrap:anywhere}
+.reading-history>b {font-size:var(--ui-small);color:var(--control-lilac)}
+.reading-step {display:grid;grid-template-columns:1.2fr 1fr minmax(135px,.85fr);gap:6px 12px;align-items:center;padding:9px 10px;border-bottom:1px solid var(--border);font-size:var(--ui-small)}
+.reading-step small {display:block;color:var(--muted);font-size:inherit}
+.reading-step.failed strong {color:#ff948b}
+.reading-step.passed strong {color:var(--control-mint)}
+.reading-step.pending strong,.operation-risk summary {color:var(--control-amber)}
+.operation-risk summary {cursor:pointer}
+@container (max-width:510px) {
+  .reading-step {grid-template-columns:1fr 1fr}
+  .reading-step strong {grid-column:1/-1}
+}

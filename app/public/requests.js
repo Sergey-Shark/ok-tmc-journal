@@ -293,7 +293,7 @@ function issueHistory(records,task) {
       '<div><b>'+escape(label)+'</b>'+(active?'<small>'+(task.card?'Повторный контроль по этому заданию':'Сейчас на повторном контроле')+'</small>':'')+'</div>'+
       '<div>'+escape(description)+'</div><div>'+ref+'<small>'+day(row.values[1])+'</small></div></div>';
     if (items?.length) return items.map((x,i)=>line('Изделие № '+x.serial,
-      [x.defect,x.description,x.cause && 'Причина · '+x.cause,x.fact && 'Факт · '+x.fact].filter(Boolean).join(' · '),
+      [x.defect,x.description,x.cause && 'Причина · '+x.cause,x.fact?'Факт · '+x.fact:primaryReadings(card,x.serial).map(m=>[m.parameter,'Факт · '+m.fact].filter(Boolean).join(' · ')).join(' · ')].filter(Boolean).join(' · '),
       source.id===repeat?.parent && current.has(i))).join('');
     const parts=[...new Set((card?.measurements || []).map(m=>m.np_parts).filter(Boolean))];
     const label=parts.length?'Негодные изделия · '+parts.join(', '):
@@ -321,12 +321,18 @@ function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=f
     const issues = matches.filter(row=>number(row.values[20])>0);
     const checked = matches.reduce((sum,row)=>sum+number(row.values[19]),0);
     const np = issues.reduce((sum,row)=>sum+number(row.values[20]),0);
-    const summary = '<div class="operation-risk-metrics"><span>Проверено <b>'+fmt(checked)+' шт.</b></span>'+
-      '<span>Выявлено НП <b>'+fmt(np)+' шт.</b></span><span>Записей с НП <b>'+fmt(issues.length)+' из '+fmt(matches.length)+'</b></span></div>';
+    const summary = '<div class="operation-risk-metrics"><span>Проверок изделий <b>'+fmt(checked)+'</b></span>'+
+      '<span>Из них с НП <b>'+fmt(np)+'</b></span><span>Записей с НП <b>'+fmt(issues.length)+' из '+fmt(matches.length)+'</b></span></div>';
+    const cards=new Map(controlData.tasks.filter(t=>t.entry && t.card).map(t=>[t.entry,t]));
     const kinds = (field,key,title)=>{
       const counts = new Map();
       for (const row of issues) {
         const codes = row[field].filter(code=>code!=='-' && code!=='—');
+        if (!codes.length) {
+          const source=cards.get(row.id);
+          const items=source?.card.findings?.filter(x=>!x.ok) || source?.act?.route?.issues || [];
+          codes.push(...new Set(items.map(x=>x[field==='defects'?'defect':'cause']).filter(Boolean)));
+        }
         for (const code of codes.length ? codes : ['Без кода']) counts.set(code,(counts.get(code) || 0)+1);
       }
       return '<div><h4>'+title+'</h4><ul>'+[...counts].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0],'ru',{numeric:true}))
@@ -356,5 +362,7 @@ function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=f
         '<details class="request-risk-all"><summary>'+caption+'</summary>'+table+'</details>';
     }
   }
+  if (assignment?.repeat && !history) return '<details class="operation-risk"><summary>История несоответствий по операции</summary><p>'+caption+
+    '</p><p>Повторные проверки одного изделия учитываются отдельно.</p>'+content+'</details>';
   return '<section class="operation-risk"><h3>История несоответствий</h3><p>'+caption+'</p>'+content+'</section>';
 }

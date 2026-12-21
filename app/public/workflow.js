@@ -301,6 +301,51 @@ function controlReport() {
     taskDetail(selected) : tabs + controlTaskRegistry(visible);
 }
 
+function repeatContext(task) {
+  const parent=controlData.tasks.find(t=>t.id===task.repeat.parent);
+  const rounds=parent?.act?.route?.rechecks || [];
+  const index=rounds.findIndex(row=>row.task===task.id);
+  return {parent,rounds:index<0?[]:rounds.slice(0,index+1),number:index+1};
+}
+
+function repeatTitle(task) {
+  const {number}=repeatContext(task);
+  return 'Повторный контроль'+(number?' № '+number:'');
+}
+
+function primaryReadings(card,serial) {
+  const key=s=>normalize(s).replace(/^№\s*/,'');
+  return (card?.measurements || []).flatMap(m=>['first','middle','last']
+    .filter(k=>m[k+'_value'] && key(m[k])===key(serial))
+    .map(k=>({parameter:m.parameter,tool:m.tool,fact:m[k+'_value']})));
+}
+
+function readingHistory(task,issue,context,links=false) {
+  const {parent,rounds}=context;
+  const readings=primaryReadings(parent?.card,issue.serial);
+  const title='Изделие № '+issue.serial+' · НП № '+(issue.index+1)+' · '+issue.defect;
+  const ref=(id,date)=> (links?resultLink(id):'ОК-КРК-'+id)+(date?' · '+day(date):'');
+  const line=(label,source,fact,tool,verdict,tone)=>'<div class="reading-step '+tone+'"><div><b>'+
+    escape(label)+'</b><small>'+source+'</small></div><div><b>'+escape(fact || '—')+'</b><small>'+
+    escape(tool || '')+'</small></div><strong>'+escape(verdict)+'</strong></div>';
+  const primary=readings[0] || {};
+  const ambiguous=readings.length>1 || (readings.length && parent?.act?.route?.issues?.filter(x=>normalize(x.serial)===normalize(issue.serial)).length>1);
+  const initial=line('Первичный контроль',ref(task.repeat.parent,parent?.card?.date),
+    ambiguous?'См. замеры изделия':primary.fact,ambiguous?'':[primary.parameter,primary.tool].filter(Boolean).join(' · '),
+    'Не соответствует','failed');
+  const details=ambiguous && readings.length?'<details><summary>Первичные замеры изделия по всем параметрам</summary>'+
+    readings.map(m=>'<div>'+escape([m.parameter,m.fact,m.tool].filter(Boolean).join(' · '))+'</div>').join('')+'</details>':'';
+  const checks=rounds.map((row,i)=>{
+    const finding=row.findings?.find(x=>x.index===issue.index && normalize(x.serial)===normalize(issue.serial) && x.defect===issue.defect);
+    const label='После доработки № '+(i+1);
+    if (!finding) return row.task===task.id && !task.card?
+      line(label,'Задание № '+task.id,'','','Ожидается результат','pending'):'';
+    return line(label,ref(row.task,row.date),finding.fact,finding.tool,
+      finding.ok?'Соответствует':'Не соответствует',finding.ok?'passed':'failed');
+  }).join('');
+  return '<div class="reading-history"><b>'+escape(title)+'</b>'+initial+details+checks+'</div>';
+}
+
 function assignmentCard(task,actions,desk=false) {
   const {fields:f,repeat}=task;
   const section=(title,body)=>body?'<div class="job-row"><h3>'+title+'</h3><div>'+body+'</div></div>':'';
@@ -312,7 +357,7 @@ function assignmentCard(task,actions,desk=false) {
   const links=(task.request_id?requestLink(task.request_id):'')+
     (act?controlLink('controlActs/'+act.parent,'Акт '+act.number+' ›'):'');
   const header='<div class="job-bar"><b>Задание № '+task.id+'</b>'+
-    (repeat?'<span>Повторный контроль</span>':'')+
+    (repeat?'<span>'+repeatTitle(task)+'</span>':'')+
     (links?'<div class="job-links">'+links+'</div>':'')+
     (desk?(task.started_at?'<small>В работе с '+escape(inspectorDateTime(task.started_at,true))+'</small>':'')+inspectorDueBadge(task.due):'')+'</div>';
   const people=group(field('Контролёр ОТК',task.assignee_name)+field('Срок контроля',day(task.due))+
@@ -324,13 +369,8 @@ function assignmentCard(task,actions,desk=false) {
     escape(['Изделие № '+x.serial,x.defect,x.description].filter(Boolean).join(' · '))+'</div>').join('')+
     '<div class="job-text">После доработки проверьте каждое указанное несоответствие и внесите результат в карту.</div>':
     '<div class="job-text">'+escape(f.instructions || 'Нет дополнительных указаний')+'</div>';
-  const original=repeat && controlData.tasks.find(t=>t.id===repeat.parent);
-  const readings=(original?.card?.measurements || []).map(m=>{
-    const facts=['first','middle','last'].filter(k=>m[k+'_value']).map(k=>
-      [m[k],m[k+'_value']].filter(Boolean).join(' — ')).join('\n');
-    return section('Замер',group(field('Параметр по карте',m.parameter || '—')+
-      field('До доработки',facts || '—')+field('Средство контроля',m.tool || '—'),'job-readings'));
-  }).join('');
+  const context=repeat && repeatContext(task);
+  const readings=section('История замеров',issues.map(x=>readingHistory(task,x,context,true)).join(''));
   const role=controlData.employees.find(p=>p.id===task.creator_id)?.role;
   const author=repeat?.review_issuer ? repeat.review_issuer+' · Инженер ОТК (пример)' : [task.creator,role==='engineer'?'Инженер ОТК':''].filter(Boolean).join(' · ');
   return '<section class="job-sheet">'+header+
@@ -498,6 +538,7 @@ function controlMeasurement(index,operation='') {
 
 function repeatCard(task,today) {
   const {number,issues}=task.repeat;
+  const context=repeatContext(task);
   auxiliaryDialog('Карта результатов контроля по заданию № '+task.id,
     '<div class="entry-form"><p class="entry-task">Повторный контроль · '+escape(number)+' · '+escape(task.fields.product)+'</p>'+
     entrySection('Объём и результаты контроля','quantity',
@@ -506,7 +547,7 @@ function repeatCard(task,today) {
       textField('Количество НП, шт.','np',{readOnly:true,value:'—'}))+
     entrySection('Измерения по несоответствиям','control','<div class="entry-wide" id="repeat-findings">'+
       issues.map((x,i)=>'<fieldset class="measurement-line"><legend>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
-        ' · '+escape(x.defect)+'</legend><p>'+escape(x.description)+'</p><div class="form-grid">'+
+        ' · '+escape(x.defect)+'</legend><p>'+escape(x.description)+'</p>'+readingHistory(task,x,context)+'<div class="form-grid">'+
         instrumentField('tool'+i)+textField('Фактический результат','fact'+i,{required:true,limit:1000})+
         '<label>Заключение<select required name="verdict'+i+'"><option value="">Выберите заключение</option>'+
         '<option value="yes">Соответствует</option><option value="no">Не соответствует</option></select></label></div></fieldset>').join('')+'</div>')+

@@ -28,6 +28,11 @@ function inspectorDueBadge(due) {
 
 function inspectorLatestCard(task,tasks,today) {
   if (!task) return null;
+  if (task.repeat) {
+    const {parent,rounds}=repeatContext(task);
+    const prior=rounds.at(-2);
+    return prior ? tasks.find(t=>t.id===prior.task && t.card) || parent : parent;
+  }
   const profile = operationProfile(task.fields);
   if (!(profile.designation || profile.product) || !(profile.operation || profile.opNos.length)) return null;
   return tasks.filter(candidate=>candidate.id!==task.id && candidate.card?.date && candidate.card.date<=today &&
@@ -84,7 +89,7 @@ function inspectorQueue(inspections,task) {
 function inspectorWaitingQueue(inspections,current) {
   const waiting = inspections.filter(({task})=>task!==current);
   const items = waiting.map(({task,due},index)=>{
-    const description = ['№ '+task.id,controlOperation(task.fields),fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
+    const description = [task.repeat && repeatTitle(task),'№ '+task.id,controlOperation(task.fields),fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
     return '<li class="inspector-waiting-row"><span class="inspector-position">'+(index+1)+'</span><span class="inspector-waiting-info">'+
       '<strong>'+escape(task.fields.product)+'</strong><small>'+escape(description.filter(Boolean).join(' · '))+'</small></span>'+
       '<span class="inspector-created"><small>Создано</small>'+inspectorDateTime(task.created)+'</span>'+
