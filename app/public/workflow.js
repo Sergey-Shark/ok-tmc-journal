@@ -295,7 +295,7 @@ function assignmentCard(task,actions,desk=false) {
       field('До доработки',facts || '—')+field('Средство контроля',m.tool || '—'),'job-readings'));
   }).join('');
   const role=controlData.employees.find(p=>p.id===task.creator_id)?.role;
-  const author=[task.creator,role==='engineer'?'Инженер ОТК':''].filter(Boolean).join(' · ');
+  const author=repeat?.review_issuer ? repeat.review_issuer+' · Инженер ОТК (пример)' : [task.creator,role==='engineer'?'Инженер ОТК':''].filter(Boolean).join(' · ');
   return '<section class="job-sheet">'+header+
     section('Задание',people)+section('ТМЦ','<b>'+escape(f.product)+'</b>'+group(extra,'job-inline'))+
     section('Операция',operation)+section('Контроль',scope)+readings+section('Выдал',escape(author))+

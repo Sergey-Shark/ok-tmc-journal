@@ -1187,3 +1187,6 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .engineer-item:has(.repeat-badge) {border-block-start-color:var(--repeat-color,#ffca5b)}
 .engineer-item:has(.repeat-badge)>strong {color:var(--repeat-color,#ffca5b)}
 .repeat-badge span {text-decoration:underline;text-underline-offset:2px}
+
+.ae-note.ae-return {border-left-color:#ff8175;background:#452c39;color:#ffe1dc}
+.ae-return b {color:#ff948b}

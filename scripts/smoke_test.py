@@ -309,9 +309,14 @@ class JournalSmokeTest(unittest.TestCase):
             def route(db):
                 return next(t['act']['route'] for t in workflow.list_tasks(db,engineer)['tasks'] if t['id']==11)
             with server.database() as db:
-                workflow.mutate(db,engineer,'route',11,dict(target='inspection',inspector=inspector[0],
-                                due='2026-12-21',version=len(route(db)['events'])))
+                workflow.mutate(db,users['admin'],'route',11,dict(target='inspection',inspector=inspector[0],
+                                due='2026-12-21',version=len(route(db)['events'])),review_session=True)
                 tid = route(db)['rechecks'][-1]['task']
+                demo = {t['id']:t for t in workflow.list_tasks(db,engineer,review_session=True)['tasks']}
+                self.assertEqual(demo[tid]['repeat']['review_issuer'],engineer[1])
+                self.assertEqual(demo[11]['act']['route']['rechecks'][-1]['review_issuer'],engineer[1])
+                self.assertEqual(demo[tid]['creator_id'],users['admin'][0])
+                self.assertNotIn('review_issuer',route(db)['rechecks'][-1])
             def submit(db,tool,review):
                 workflow.mutate(db,users['admin'],'card',tid,dict(date='2026-12-20',
                     findings=[dict(tool=tool,fact='0,32',ok=True)]),review_session=review)

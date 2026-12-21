@@ -255,7 +255,7 @@ ACT_REVIEWED = 'Начато определение мер по акту ОК'
 ACT_SUBMITTED = 'Акт ОК передан на утверждение'
 
 
-def list_tasks(connection, user):
+def list_tasks(connection, user, *, review_session=False):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
@@ -305,6 +305,18 @@ def list_tasks(connection, user):
     repeats = {tid:dict(parent=parent,number=num,issues=json.loads(rows))
                for tid,parent,num,rows in connection.execute(
                    'SELECT r.task,r.parent,a.number,r.issues FROM act_rechecks r JOIN control_acts a ON a.task=r.parent')}
+    # Resolve the simulated issuer only for demo admin assignments. Keep audit and ownership intact.
+    if review_session:
+        for tid, parent, engineer in connection.execute("""
+            SELECT r.task,r.parent,author.name FROM act_rechecks r
+            JOIN control_tasks t ON t.id=r.task JOIN employees issuer ON issuer.id=t.created_by
+            JOIN control_acts a ON a.task=r.parent JOIN employees author ON author.id=a.author
+            WHERE issuer.role='admin' AND author.role='engineer'"""):
+            repeats[tid]['review_issuer'] = engineer
+            if parent in routes:
+                for row in routes[parent].get('rechecks', []):
+                    if row['task'] == tid:
+                        row['review_issuer'] = engineer
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,

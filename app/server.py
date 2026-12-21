@@ -324,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise workflow.WorkflowError('Файл не найден',404)
                         self.send(row[0],row[1],filename=None if row[1].startswith('image/') else quote(row[2],safe=''))
                         return
-                    data = workflow.list_tasks(connection,user)
+                    data = workflow.list_tasks(connection,user,review_session=bool(getattr(self,'review_users',None)))
                     if self.path == '/api/workflow':
                         if master:
                             data = workflow.master_workspace(data)
