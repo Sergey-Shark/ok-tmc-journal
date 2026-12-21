@@ -96,7 +96,8 @@ class JournalSmokeTest(unittest.TestCase):
                     self.assertEqual(payload['production_catalog']['operation_no'], ['005','035','040','055','099','100','101'])
                     staff = {group['key']:group['people'] for group in payload['staff_directory']}
                     self.assertEqual(len(staff['otk']), 8)
-                    self.assertFalse(staff['supply'])
+                    self.assertEqual([(v['name'],v['position'],v['department']) for v in staff['supply']],
+                                     [('Малкина Оксана Викторовна','Главный специалист УМТСиК','УМТСиК')])
                     entry = staff['otk'][0]
                     saved = Request(base + '/api/staff-directory', data=json.dumps({
                         'directory':'otk', 'id':entry['id'], 'name':entry['name'], 'position':'Проверочная должность',
@@ -339,7 +340,13 @@ class JournalSmokeTest(unittest.TestCase):
             server.DB = Path(temp) / 'roles.sqlite3'
             server.initialize()
             with server.database() as db:
-                db.execute("DELETE FROM meta WHERE key IN ('staff_heads_011','staff_master_011')")
+                planner = 'Малкина Оксана Викторовна'
+                title = 'Главный специалист УМТСиК'
+                lookup = "SELECT position FROM staff_directory WHERE directory='supply' AND name=?"
+                self.assertEqual(db.execute(lookup,(planner,)).fetchall(),[(title,)])
+                db.execute("DELETE FROM staff_directory WHERE directory='supply' AND name=?",(planner,))
+                db.execute("DELETE FROM meta WHERE key IN ('staff_heads_011','staff_master_011','staff_project_012','staff_planner_012')")
+                db.execute("DELETE FROM staff_directory WHERE directory='acts' AND name='Опекунов Александр Игоревич'")
                 db.execute("DELETE FROM staff_directory WHERE directory='acts' AND name='Щукин Владимир Леонидович'")
                 db.execute("UPDATE staff_directory SET position='Мастер участка' WHERE directory='acts' AND name='Соколов Илья Викторович'")
                 db.execute("UPDATE staff_directory SET position='Начальник отдела' WHERE directory='otk' AND name='Акулкин Сергей Михайлович'")
@@ -347,7 +354,13 @@ class JournalSmokeTest(unittest.TestCase):
             with server.database() as db:
                 server.create_review_users(db,'Test-only-password')
                 people = workflow.act_people.directory(db)
-                for role,name,position in [('production','Щукин Владимир Леонидович','Мастер участка'),
+                self.assertEqual(db.execute(lookup,(planner,)).fetchall(),[(title,)])
+                self.assertEqual(workflow.ROLES['planner'],title)
+                self.assertEqual(db.execute("SELECT name,role FROM employees WHERE login='review-planner'").fetchone(),
+                                 (planner,'planner'))
+                self.assertFalse(any(person['name']==planner for person in people.values()))
+                for role,name,position in [('project','Опекунов Александр Игоревич','Менеджер проекта ЗРА'),
+                                           ('production','Щукин Владимир Леонидович','Мастер участка'),
                                            ('shop','Соколов Илья Викторович','Начальник цеха'),
                                            ('head','Акулкин Сергей Михайлович','Начальник ОТК')]:
                     person, = [v for v in people.values() if v['name']==name]
@@ -500,13 +513,18 @@ class JournalSmokeTest(unittest.TestCase):
                     workflow.mutate(db,actors['engineer'],operation,task,dict(measure=action['id'],
                         result='Готово',assignee=actors['tech'][0],reason='Замещение',version=len(submitted['events'])))
                 self.assertEqual(denied.exception.status,403)
+            for invalid in ('','2026-02-30'):
+                with self.assertRaises(workflow.WorkflowError):
+                    step('engineer','inspection',inspector=actors['inspector-2'][0],due=invalid)
             step('engineer','inspection',inspector=actors['inspector-2'][0])
             repeat = get(task)['act']['route']['rechecks'][-1]['task']
+            self.assertEqual(get(repeat)['due'],workflow.next_workday(workflow.local_day().isoformat()))
             with server.database() as db:
                 workflow.mutate(db,actors['inspector-2'],'card',repeat,
                                 dict(date='2027-01-12',findings=[dict(fact='0,32',ok=True)]))
             waiting = get(task,'engineer')['act']['route']
             self.assertEqual(waiting['stage'],'await_actions')
+            self.assertEqual(waiting['owner_roles'],['Исполнитель мер'])
             self.assertEqual(waiting['owners'],[actors['executor'][1]])
             self.assertFalse(waiting['options'])
             self.assertNotIn('due',waiting)
@@ -679,7 +697,8 @@ class JournalSmokeTest(unittest.TestCase):
                 step('engineer','inspection',**assignment)
                 tid = get(task)['act']['route']['rechecks'][-1]['task']
                 self.assertEqual(get(tid)['repeat']['parent'],task)
-                self.assertEqual(get(tid)['due'],workflow.next_workday(workflow.local_day().isoformat()))
+                self.assertEqual(get(task)['act']['route']['owner_roles'],['Контролёр ОТК'])
+                self.assertEqual(get(tid)['due'],assignment['due'])
                 self.assertEqual(get(task)['act']['route']['due'],get(tid)['due'])
                 self.assertEqual(get(tid)['check_quantity'],len(rows))
                 with self.assertRaises(workflow.WorkflowError):
@@ -725,6 +744,7 @@ class JournalSmokeTest(unittest.TestCase):
                         workflow.mutate(db,actors['engineer'],'draft',task,
                                         dict(version=len(get(task)['act']['route']['events']),**draft))
                     self.assertEqual(get(task,'engineer')['act']['route']['draft']['directory_assignee'],directory_id)
+                    self.assertEqual(get(task,'engineer')['act']['route']['draft']['due'],draft['due'])
                     step('engineer','inspection',**draft)
                     self.assertEqual(get(task)['act']['route']['rechecks'][-1]['assignee'],actors['inspector'][1])
                     tid = get(task)['act']['route']['rechecks'][-1]['task']

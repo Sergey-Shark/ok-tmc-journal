@@ -140,7 +140,7 @@ function controlRequestRegistry(requests) {
     controlSummary('Участки',controlCounts(records,record=>record.area,'area')),
     controlSummary('Заявки по дням',controlDaily(records,record=>record.date))
   ],[registryColumn('Заявка','date',day),registryColumn('Участок','area'),registryColumn('Продукция'),registryColumn('Маршрут'),
-    registryColumn('Следующий шаг','next'),...(master?[]:[registryColumn('Постановщик')]),registryColumn('Срок'),registryColumn('Статус','stage')],
+    registryColumn('Следующий шаг','next'),...(master?[]:[registryColumn('Главный специалист УМТСиК')]),registryColumn('Срок'),registryColumn('Статус','stage')],
     records,master ? '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' :
       canControl('planner') ? requestButton('new','Создать заявку','',true) : '');
 }

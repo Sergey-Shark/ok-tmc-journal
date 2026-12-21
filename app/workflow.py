@@ -21,7 +21,7 @@ from openpyxl.drawing.image import Image
 from openpyxl.utils import get_column_letter
 
 FORMS = Path(__file__).resolve().parent / 'forms'
-ROLES = {**act_route.ROLES, 'planner': 'Постановщик заявки', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
+ROLES = {**act_route.ROLES, 'planner': 'Главный специалист УМТСиК', 'inspector': 'Контролёр ОТК', 'engineer': 'Инженер ОТК',
          'executor': 'Исполнитель мер', 'head': 'Начальник ОТК', 'admin': 'Администратор'}
 TASK_FIELDS = {'product': 'Наименование ТМЦ', 'drawing': 'Наименование по КД', 'designation': 'Обозначение ТМЦ',
                'mtp': '№ МТП', 'operation': 'Производственная операция', 'operation_no': '№ производственной операции',
@@ -278,7 +278,7 @@ def stage_dates(route, issued):
     if route['stage'] in ('work','measures','await_actions'):
         return
     if route['stage']=='inspection' and route.get('rechecks'):
-        # Keep the deadline agreed for assignments issued before this version.
+        # The engineer can override the next working day when assigning a recheck.
         route['due'] = route['rechecks'][-1]['due']
     else:
         route['due'] = next_workday(start)
@@ -379,6 +379,8 @@ def list_tasks(connection, user, *, review_session=False):
          request_id, item_id, check_quantity, label_printed_at, started_at) in connection.execute(sql):
         if id_ in routes and status=='open':
             stage_dates(routes[id_],issued)
+            if routes[id_]['stage']=='work' and any(not m['completed'] for m in measures.get(id_,[])):
+                routes[id_]['owner_roles'] = [ROLES['executor']]
             if routes[id_]['stage']=='await_actions':
                 routes[id_]['owners'] = list(dict.fromkeys(
                     m['name'] for m in measures.get(id_,[]) if not m['completed']))
@@ -398,6 +400,7 @@ def list_tasks(connection, user, *, review_session=False):
     return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=list_requests(connection,user,items),
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
+                engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
 
@@ -691,7 +694,7 @@ def repeat_recipient(db,data):
 def assign_repeat(db,user,parent,number,route,event,data,source):
     recipient,name = repeat_recipient(db,data)
     inspector = recipient.get('inspector') or directory_inspector(db,recipient['directory_assignee'])
-    due = next_workday(local_day().isoformat())
+    due = iso_date(data,'due') if 'due' in data else next_workday(local_day().isoformat())
     issues = current_issues(route)
     if not issues:
         raise WorkflowError('Верните акт на оформление несоответствий')
@@ -1023,6 +1026,8 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
             if operation == 'draft':
                 fields = {key:text(data,key,3000) for key in act_route.FIELDS if key in data}
                 if route['stage']=='check':
+                    if data.get('due'):
+                        fields['due'] = iso_date(data,'due')
                     if data.get('inspector') or data.get('directory_assignee'):
                         fields.update(repeat_recipient(connection,data)[0])
                 if route['stage'] in ACT_RECIPIENTS:

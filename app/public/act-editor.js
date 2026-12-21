@@ -17,6 +17,12 @@ function actPhaseIndex(route) {
   return actPhases.findIndex(([,keys])=>keys.includes(route.stage));
 }
 
+function actStageTitle(route) {
+  if (route.stage==='tech') return 'Определение мер технологом';
+  if (route.stage==='design') return 'Определение мер конструктором';
+  return route.label;
+}
+
 function actRibbon(task) {
   const {act}=task, r=act.route;
   const current=actPhaseIndex(r);
@@ -28,6 +34,7 @@ function actRibbon(task) {
     if (keys.includes('work') && ['check','inspection','await_actions'].includes(r.stage) && act.measures.some(m=>!m.completed))
       return '<div><b>Коррекция выполнена</b><small>Корректирующие действия в работе</small></div>';
     const state=skip?'skip':i<current || r.stage==='done'?'done':i===current?'now':'';
+    if (state==='now') title=escape(actStageTitle(r));
     if (keys.includes('head') && state==='done') title='Согласовано в ОТК';
     const info=skip?'Не требуется · '+r.decision:!i && state==='done' && !event?day(act.issued)+' · '+act.author:
       state==='now'?r.owners.join(', '):state==='done' && event?new Date(event.at).toLocaleDateString('ru-RU')+' · '+event.actor:
@@ -203,7 +210,7 @@ function repeatAssignment(task) {
   const {options,hint}=inspectorChoices(selected,true);
   return '<div class="ae-note">Проверьте результаты коррекции. Корректирующие действия можно завершить параллельно с контролем. Контролёр получит задание по оставшимся несоответствиям.</div>'+
     '<div class="ae-grid"><label>Контролёр ОТК *<select name="inspector" required><option value="">Выберите контролёра</option>'+
-    options+'</select>'+hint+'</label>'+textField('Срок контроля · 1 рабочий день','due',{type:'date',readOnly:true,value:controlData.next_workday})+'</div>'+
+    options+'</select>'+hint+'</label>'+textField('Срок контроля * · по умолчанию 1 рабочий день','due',{type:'date',required:true,value:r.draft?.due || controlData.next_workday})+'</div>'+
     (options?'':'<p>Добавьте контролёра в справочник сотрудников ОТК.</p>');
 }
 
@@ -256,6 +263,7 @@ function actInputs(task) {
     (r.stage==='deputy' && r.direction==='КиГО' && r.decision==='Доработать'?
       '<div class="ae-note">Цех подтвердил возможность доработки. Оцените её целесообразность и согласуйте меры или верните их в цех на пересмотр.</div>':'')+
     (r.stage==='analysis' && primary.length?classification(r):'')+
+    (planning && r.rechecks?.length?'<h4>Мероприятия · Цикл № '+(r.rechecks.length+1)+'</h4>':'')+
     (planning?'<fieldset class="ap-editor" aria-label="Мероприятия" '+(locked?'disabled':'')+'>'+
       '<div class="ae-note">Чтобы добавить мероприятия, сначала выберите решение по акту.</div>'+
       measureTables(r,true)+'</fieldset>':'')+
@@ -373,15 +381,36 @@ function actMeasureRows(task,measures,title) {
     }).join('');
 }
 
+function failedMeasurements(task) {
+  const {issues=[],rechecks=[]}=task.act.route;
+  return issues.map((issue,index)=>{
+    const latest=repeatFinding(rechecks.at(-1),issue,index);
+    if (!latest || latest.ok) return '';
+    const readings=primaryReadings(task.card,issue.serial);
+    const primary=ambiguousReading(issues,issue,readings)?null:readings[0];
+    const series=[primary?.fact,...rechecks.map(row=>repeatFinding(row,issue,index)?.fact)].filter(Boolean);
+    const label='Изделие № '+issue.serial+' · НП № '+(index+1)+' · '+issue.defect;
+    const requirement=primary?.parameter?.replace(/не более\s+/i,'≤ ');
+    return '<div>'+escape(label)+' · <b>'+escape(series.join(' → '))+'</b>'+
+      (requirement?' · Норма '+escape(requirement):'')+
+      (primary?'':' · Первичные замеры в карте '+resultLink(task.id))+'</div>';
+  }).join('');
+}
+
 function actEditor(task,actions) {
   const {act,fields:f,card:c}=task, r=act.route, last=r.events.at(-1);
-  const [phase,,,color]=actPhases[actPhaseIndex(r)];
+  const [,,,color]=actPhases[actPhaseIndex(r)];
+  const cycle=actCycleNumber(act);
+  const phase=actStageTitle(r)+(cycle>1?' · Цикл № '+cycle:'');
   const own=r.options.some(o=>o.target!=='amend'), done=r.stage==='done';
   const tone=r.decision==='Брак'?'red':r.decision==='Допустить'?'green':'gold';
   const block=(title,summary,body)=>'<details><summary><b>'+title+'</b> '+escape(summary)+'</summary>'+body+'</details>';
   const fact=(label,value)=>'<div><small>'+label+'</small><b>'+escape(value || '—')+'</b></div>';
   const rounds=r.rechecks||[];
   const returned=r.stage==='tech' && last?.stage==='inspection' && last.back;
+  const pendingCycle=!r.decision && rounds.at(-1)?.verdict==='Не соответствует';
+  const decisionLine=pendingCycle?'Решение по циклу № '+(rounds.length+1)+' — <b class="gold">Ожидается</b>':
+    'Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b>';
   const repeatApproval=['techlead','designlead'].includes(r.stage) && rounds.length>0;
   const designRepeat=r.stage==='design' && rounds.length>0;
   const stepTitle=designRepeat?'Повторное определение мер · цикл № '+(rounds.length+1):repeatApproval?'Повторное согласование мер · цикл № '+(rounds.length+1):returned?'Повторное определение мер · цикл № '+(rounds.length+1):r.label;
@@ -405,7 +434,7 @@ function actEditor(task,actions) {
   return '<div class="ae'+(analysis?' analysis':'')+'" data-act="'+task.id+'"><div class="ae-bar">'+controlLink('controlActs','← Все акты')+
     '<h2>Акт несоответствия ОК № '+escape(act.number)+' от '+day(act.issued)+'</h2><span class="ae-badge" style="background:'+color+'">'+escape(phase)+'</span><span>'+
     escape(f.product)+' · '+r.direction+'</span><div>'+(own?'<button class="button ae-go" data-save-act>Сохранить</button>':'')+actions+'</div></div>'+
-    actRibbon(task)+'<div class="ae-line">Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b> · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
+    actRibbon(task)+'<div class="ae-line">'+decisionLine+' · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
     '<div class="ae-layout"><div class="ae-left"><section class="ae-panel">'+
     (r.due?'<p class="ae-stage-date">На этапе с '+day(r.received)+' · <b class="'+(r.due<controlData.today?'red':'')+'">Срок этапа '+day(r.due)+'</b></p>':'')+
     (analysis?analysisSummary(r,own)+(own?'':issueSummary(r.issues||[])):'<h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(stepTitle))+'</h3>'+
@@ -413,7 +442,7 @@ function actEditor(task,actions) {
     '<div class="ae-grid">'+fact(done?'Решение':'Карта контроля',done?r.decision:'ОК-КРК-'+task.id)+info+'</div>'+
     (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
     (returned?
-      '<div class="ae-note ae-return"><b>Повторный контроль не пройден.</b> Требуется повторно определить мероприятия и корректирующие действия.</div>':'')+
+      '<div class="ae-note ae-return"><b>Повторный контроль не пройден.</b> Требуется повторно определить мероприятия и корректирующие действия.'+failedMeasurements(task)+'</div>':'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (repeatApproval || designRepeat?cycleHistory+'<h4>'+(designRepeat?'Решение конструктора':'На согласовании')+' · цикл № '+(rounds.length+1)+'</h4>':'')+
     (prior && !review?actEvent(r,prior):'')+
@@ -600,11 +629,20 @@ function executorOptions(id,exclude) {
       '<optgroup label="'+escape(name)+'">'+options.join('')+'</optgroup>').join('');
 }
 
+document.addEventListener('input',e=>{
+  if (e.target.matches('.ap-description textarea')) e.target.parentElement.dataset.text=e.target.value;
+  if (e.target.matches('.ap-owner select')) e.target.previousElementSibling.textContent=e.target.selectedOptions[0].text;
+});
+
 function planRow(row,edit) {
   const description=escape(row.description);
   if (!edit) return '<div class="ap-plan"><div>'+description+'</div><div>'+escape(row.name)+'</div><div>'+day(row.due)+'</div><div>'+escape(row.author)+'</div></div>';
-  return '<div class="ap-plan" data-plan-row="'+row.category+'"><textarea aria-label="Мероприятие" maxlength="3000" placeholder="Что сделать">'+description+
-    '</textarea><select aria-label="Исполнитель">'+executorOptions(row.owner)+'</select><input aria-label="Срок" type="date" value="'+escape(row.due)+'"><small>'+
+  const name=controlData.executors.find(p=>p.id===row.owner)?.name ||
+    (controlData.executors.length?'Выберите исполнителя':'Нет доступных исполнителей');
+  return '<div class="ap-plan" data-plan-row="'+row.category+'">'+
+    '<div class="ap-description" data-text="'+description+'"><textarea aria-label="Мероприятие" maxlength="3000" placeholder="Что сделать">'+description+'</textarea></div>'+
+    '<div class="ap-owner"><span aria-hidden="true">'+escape(name)+'</span><select aria-label="Исполнитель">'+executorOptions(row.owner)+'</select></div>'+
+    '<input aria-label="Срок" type="date" value="'+escape(row.due)+'"><small>'+
     escape(controlData.user.name)+'</small><button type="button" class="button secondary" data-remove-plan aria-label="Удалить строку">×</button></div>';
 }
 

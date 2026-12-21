@@ -158,6 +158,11 @@ def view(route, user, roles, decisions, grants, people, today):
         owners = ('engineer',)
     if stage in ('estimate', 'agree'):
         owners = ('project',) if route['direction'] == 'ЗРА' else ('shop',)
+    owner_roles = [roles[r] for r in owners]
+    if stage=='inspection':
+        owner_roles = [roles['inspector']]
+    elif stage=='await_actions':
+        owner_roles = [roles['executor']]
     owner_names = [roles[r] for r in owners]
     allowed = bool(grants.intersection(owners))
     if stage=='deputy' and route.get('deputy'):
@@ -195,7 +200,7 @@ def view(route, user, roles, decisions, grants, people, today):
     if route['decision'] and stage not in ('done','correct','head','facts','tech','inspection','check','review','await_actions') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
-    return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names,
+    return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names, owner_roles=owner_roles,
                 supervisor=supervisor,
                 fields=FIELDS, decisions=decisions, options=options, notices=notices)
 
