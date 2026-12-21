@@ -998,12 +998,20 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 @media(max-width:540px){.ae-estimate fieldset{grid-template-columns:1fr}}
 .ap-plans {border-left:4px solid #b5aefa;border-radius:10px;background:#202638;padding:10px;margin:10px 0}
 .ap-plan {display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.35fr) minmax(135px,1fr) minmax(0,1fr) 32px;align-items:center;gap:7px;padding:8px;margin:4px 0;border-radius:8px;background:#151b29}
-.ap-plan select {width:100%;font-size:12px}
+/* The hidden copy sizes the row on input, draft load and window resize. */
+.ap-description {display:grid;min-width:0;margin-top:4px}
+.ap-description::after,.ae .ap-description textarea {grid-area:1/1;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;padding:8px;margin:0}
+.ap-description::after {content:attr(data-text) " ";visibility:hidden;border:1px solid transparent}
+.ae .ap-description textarea {overflow:hidden;resize:none}
+.ap-owner {position:relative;min-width:0;min-height:35px;padding:7px 24px 7px 8px;white-space:normal;overflow-wrap:anywhere;border:1px solid var(--border);border-radius:7px;background:var(--control-surface)}
+.ap-owner::after {content:"";position:absolute;right:9px;top:calc(50% - 5px);width:6px;height:6px;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);pointer-events:none}
+.ap-owner select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.ap-owner:focus-within {outline:2px solid var(--control-lilac);outline-offset:2px}
 .ap-label {text-transform:uppercase;font-size:10px;background:#293145}
 .ap-label b,.ap-files a {color:#ffd16b}
 .ap-lines:empty::after {content:"Мероприятия не указаны";display:block;padding:18px;text-align:center;color:#99aac5}
 .ae-measure .ae-upload {margin:0}
-@media(max-width:1150px){.ap-plan{grid-template-columns:1fr 1fr}.ap-label{display:none}.ap-plan textarea{grid-column:1/-1}}
+@media(max-width:1150px){.ap-plan{grid-template-columns:1fr 1fr}.ap-label{display:none}.ap-plan .ap-description{grid-column:1/-1}}
 .ap-stages {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:12px;color:#a6b6d2}
 .ap-stages span {background:#262f43;color:#c5d3eb;padding:5px 9px;border-radius:14px}
 .ae-issues {overflow-x:auto;counter-reset:issue}

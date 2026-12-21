@@ -620,11 +620,20 @@ function executorOptions(id,exclude) {
       '<optgroup label="'+escape(name)+'">'+options.join('')+'</optgroup>').join('');
 }
 
+document.addEventListener('input',e=>{
+  if (e.target.matches('.ap-description textarea')) e.target.parentElement.dataset.text=e.target.value;
+  if (e.target.matches('.ap-owner select')) e.target.previousElementSibling.textContent=e.target.selectedOptions[0].text;
+});
+
 function planRow(row,edit) {
   const description=escape(row.description);
   if (!edit) return '<div class="ap-plan"><div>'+description+'</div><div>'+escape(row.name)+'</div><div>'+day(row.due)+'</div><div>'+escape(row.author)+'</div></div>';
-  return '<div class="ap-plan" data-plan-row="'+row.category+'"><textarea aria-label="Мероприятие" maxlength="3000" placeholder="Что сделать">'+description+
-    '</textarea><select aria-label="Исполнитель">'+executorOptions(row.owner)+'</select><input aria-label="Срок" type="date" value="'+escape(row.due)+'"><small>'+
+  const name=controlData.executors.find(p=>p.id===row.owner)?.name ||
+    (controlData.executors.length?'Выберите исполнителя':'Нет доступных исполнителей');
+  return '<div class="ap-plan" data-plan-row="'+row.category+'">'+
+    '<div class="ap-description" data-text="'+description+'"><textarea aria-label="Мероприятие" maxlength="3000" placeholder="Что сделать">'+description+'</textarea></div>'+
+    '<div class="ap-owner"><span aria-hidden="true">'+escape(name)+'</span><select aria-label="Исполнитель">'+executorOptions(row.owner)+'</select></div>'+
+    '<input aria-label="Срок" type="date" value="'+escape(row.due)+'"><small>'+
     escape(controlData.user.name)+'</small><button type="button" class="button secondary" data-remove-plan aria-label="Удалить строку">×</button></div>';
 }
 
