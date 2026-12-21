@@ -391,11 +391,16 @@ function actEditor(task,actions) {
     (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
     (rounds.length && ['tech','design','final'].includes(r.stage)?roundCard(rounds.at(-1)):'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
-    (prior && !done && !review?actEvent(r,prior):'')+
+    (prior && !review?actEvent(r,prior):'')+
     (last && last.stage!=='inspection' && last!==prior && !done && !(review && last.values.decision) && (Object.keys(last.values).length || last.deputy)?actEvent(r,last):'')+
     (review || (own && r.stage==='estimate' && r.issues?.length) || last?.estimates?'':measureTables(r,false)))+
     actMeasureRows(task)+
     (rounds.length && ['inspection','review'].includes(r.stage)?roundCard(rounds.at(-1)):'')+
+    (done && rounds.length?'<h4>Результаты после доработки</h4>'+rounds.map(roundCard).join(''):'')+
+    (done?'<article class="ae-approval"><span class="ae-badge green">Акт утверждён</span>'+
+      actField('Утвердил',act.approver || last?.actor || '—')+
+      (last?.at?actField('Дата и время',new Date(last.at).toLocaleString('ru-RU')):'')+
+      (last?.values.note?actField('Комментарий',last.values.note):'')+'</article>':'')+
     actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task)+'</div></div>';
 }
 
