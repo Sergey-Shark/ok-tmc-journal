@@ -8,8 +8,8 @@ function engineerDeadline(due) {
   return '<span class="queue-deadline '+tone+'">'+(tone==='red' ? label+' · ' : '')+day(due)+'</span>';
 }
 
-function engineerCard({title,body,note,foot,route,action,tone='mint'}) {
-  return '<li class="engineer-item engineer-item-'+tone+'"><strong>'+escape(title)+'</strong>'+
+function engineerCard({title,body,note,foot,route,action,task,tone='mint'}) {
+  return '<li class="engineer-item engineer-item-'+tone+'"><strong>'+escape(title)+'</strong>'+engineerRepeatBadge(task)+
     '<p>'+escape(body)+'</p>'+controlSub(note)+'<div class="engineer-item-foot">'+foot+
     '<a class="button '+(tone==='amber' || tone==='red' ? 'primary' : 'secondary')+'" href="#'+route+'">'+action+'</a></div></li>';
 }
@@ -50,33 +50,30 @@ function engineerSummary(active,results) {
       '<div><dt>'+label+'</dt><dd>'+fmt(count)+'</dd></div>').join('')+'</dl></section></div>';
 }
 
+function engineerRepeatBadge(task) {
+  if (!task?.repeat) return '';
+  const state=!task.card?'pending':task.card.np?'failed':'passed';
+  const label={pending:'↻ Повторный контроль',failed:'! После доработки · Не соответствует',passed:'✓ После доработки · Соответствует'};
+  return '<a class="repeat-badge '+state+'" href="#controlActs/'+task.repeat.parent+'">'+label[state]+
+    '<span>Акт '+escape(task.repeat.number)+' ›</span></a>';
+}
+
 function engineerRechecks(tasks) {
-  const active=tasks.filter(t=>t.act?.status==='open' && t.act.route?.rechecks?.length &&
-    ['inspection','review','tech'].includes(t.act.route.stage));
-  active.sort((a,b)=>Number(b.act.route.stage==='review')-Number(a.act.route.stage==='review') ||
-    b.act.route.rechecks.at(-1).task-a.act.route.rechecks.at(-1).task);
-  return active.map(t=>{
-    const route=t.act.route, row=route.rechecks.at(-1);
-    const ready=route.stage==='review', waiting=route.stage==='inspection';
-    const status=waiting?'Ожидается результат':ready?'Соответствует · проверьте результат':'Не соответствует · возвращено технологу';
-    return '<article class="recheck-line '+(waiting?'pending':ready?'passed':'failed')+'"><div><b>'+
-      escape(status)+'</b>'+controlSub(t.fields.product)+'</div><div>'+escape(row.author || row.assignee)+
-      controlSub(waiting?'Срок · '+day(row.due):'Контроль завершён · '+day(row.date))+'</div>'+
-      (waiting?controlLink('workflow/'+row.task,'Задание № '+row.task):resultLink(row.task))+
-      '<a class="button secondary" href="#controlActs/'+t.id+'">Открыть акт '+escape(t.act.number)+'</a></article>';
-  }).join('');
+  return JSON.stringify(tasks.filter(t=>t.repeat || t.act?.status==='open').map(t=>
+    [t.id,t.assignee_name,t.due,t.card?.date,t.card?.np,t.act?.route?.stage,t.act?.route?.decision,t.act?.route?.owners,t.act?.route?.due,t.act?.route?.rechecks,
+      t.act?.measures.map(m=>[m.completed,m.name,m.due,m.cycle])]));
 }
 
 let checkingRechecks=false;
 async function watchRechecks() {
-  const panel=$('#engineer-rechecks');
+  const panel=$('#engineer-sync');
   if (!panel || checkingRechecks || document.hidden || document.querySelector('dialog[open]')) return;
   checkingRechecks=true;
   const before=controlData;
   try {
     const next=await (await request('workflow')).json();
     if (before!==controlData || !panel.isConnected || next.user.id!==before.user.id || document.querySelector('dialog[open]')) return;
-    panel.querySelector('small').textContent='';
+    panel.textContent='';
     if (engineerRechecks(before.tasks)!==engineerRechecks(next.tasks)) {
       const completed=next.tasks.find(t=>t.repeat && t.card && !before.tasks.some(prev=>prev.id===t.id && prev.card));
       controlData=next;
@@ -86,11 +83,94 @@ async function watchRechecks() {
         (completed.card.np?'Не соответствует':'Соответствует'),Boolean(completed.card.np));
     }
   } catch (error) {
-    if (panel.isConnected) panel.querySelector('small').textContent='Не удалось обновить статусы. Повторим автоматически.';
+    if (panel.isConnected) panel.textContent='Не удалось обновить статусы. Повторим автоматически.';
   } finally { checkingRechecks=false; }
 }
 setInterval(watchRechecks,15000);
 document.addEventListener('visibilitychange',watchRechecks);
+
+function engineerRework(task) {
+  const {act}=task, r=act.route;
+  if (!r || act.status!=='open' || r.stage==='done') return null;
+  const rounds=r.rechecks || [], last=rounds.at(-1);
+  if (r.decision!=='Доработать' && !rounds.length && !r.reworked) return null;
+  const pending=act.measures.filter(m=>!m.completed);
+  const production=['work','await_actions'].includes(r.stage);
+  const mine=r.options.some(o=>o.target!=='amend' && !o.back);
+  const failed=r.stage==='tech' && last?.verdict==='Не соответствует';
+  const labels={
+    check:'Назначить повторный контроль', inspection:'У контролёра',
+    await_actions:'Контроль пройден · ожидаются корректирующие действия',
+    review:'Проверить результат', final:'На утверждении'
+  };
+  const status=failed?'Не соответствует · у технолога':labels[r.stage] || r.label;
+  const owners=production && pending.length ? pending.map(m=>m.name) : r.owners;
+  const due=r.due || (production ? pending.map(m=>m.due).filter(Boolean).sort()[0] : '');
+  const cycle=Math.max(1,rounds.length,...act.measures.map(m=>(m.cycle ?? 0)+1));
+  return {task,id:task.id,mine,status,cycle,due,rounds,owners:[...new Set(owners)].join(', '),
+    progress:act.measures.length?(act.measures.length-pending.length)+' из '+act.measures.length:'—',
+    tone:failed?'red':r.stage==='review' && last?.verdict==='Соответствует'?'mint':mine?'amber':'lilac'};
+}
+
+function reworkReadings({task,rounds}) {
+  const issues=task.act.route.issues || [];
+  return issues.map((issue,index)=>{
+    const readings=primaryReadings(task.card,issue.serial);
+    const ambiguous=ambiguousReading(issues,issue,readings);
+    const series=[readings[0]?.fact || '—'];
+    for (const row of rounds) {
+      const match=repeatFinding(row,issue,index);
+      if (match) series.push(match.fact || '—');
+    }
+    const label=['№ '+issue.serial,issue.defect,!ambiguous && readings[0]?.parameter].filter(Boolean).join(' · ');
+    return '<div>'+controlSub(label)+(ambiguous?resultLink(task.id):'')+
+      escape(ambiguous?series.slice(1).map(value=>' → '+value).join(''):series.join(' → '))+'</div>';
+  }).join('') || '—';
+}
+
+function reworkCard(row) {
+  const {task,rounds,mine,cycle,tone,status,owners,due}=row;
+  const last=rounds.at(-1);
+  return '<li><a class="engineer-item engineer-item-'+tone+' rework-card" href="#controlActs/'+task.id+'">'+
+    '<strong>Акт '+escape(task.act.number)+'</strong> · Цикл '+cycle+
+    '<p class="rework-status">'+escape(status)+'</p><b>'+escape(task.fields.product)+'</b>'+
+    (last?controlSub((last.verdict?'ОК-КРК-':'Задание № ')+last.task+(last.verdict?' · '+last.verdict:'')):'')+
+    controlSub(owners)+'<div class="engineer-item-foot">'+(engineerDeadline(due)||'Без срока')+
+    '<span class="button '+(mine?'primary':'secondary')+'">Открыть акт →</span></div></a></li>';
+}
+
+let reworkFilter='all';
+
+function reworkPanel(rows,expanded) {
+  const keys=['all','mine','others'];
+  const selected=!expanded && reworkFilter==='others'?'all':reworkFilter;
+  const visible=rows.filter(row=>selected==='all' || row.mine===(selected==='mine'));
+  const count=rows.filter(row=>row.mine).length;
+  const filters=expanded?['Все','Ваше решение','Остальные']:['Все','Ваше решение'];
+  const counts=[rows.length,count,rows.length-count];
+  const nav='<div class="rework-filters">'+filters.map((label,i)=>
+    '<button type="button" class="button '+(keys[i]===selected?'primary':'secondary')+'" data-rework-filter="'+keys[i]+'" aria-pressed="'+(keys[i]===selected)+'">'+
+    label+' · '+counts[i]+'</button>').join('')+'</div>';
+  const empty='<p class="engineer-lane-empty">Нет актов по выбранному фильтру</p>';
+  const title='Доработки и контроль';
+  if (!expanded) return '<section class="card engineer-lane rework-lane"><header><h2>'+
+    '<a href="#desk/rework" title="Развернуть таблицу">'+title+' →</a></h2><span>'+rows.length+'</span></header>'+
+    nav+'<ul class="engineer-lane-list">'+visible.map(reworkCard).join('')+'</ul>'+(!visible.length?empty:'')+'</section>';
+  return '<div class="rework-view"><div class="rework-heading"><a class="button secondary" href="#desk">← Вернуться на рабочий стол</a>'+
+    '<h2>'+title+'</h2></div>'+nav+'<div class="control-table"><table><thead><tr>'+
+    ['Акт','Изделие и операция','Этап','Замеры по порядку','Меры','Ответственный','Контролёр','Срок','Действие']
+    .map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
+    visible.map(row=>{
+      const {task,cycle,status,progress,owners,rounds,due,mine}=row;
+      const last=rounds.at(-1);
+      return '<tr class="engineer-item-'+row.tone+'"><td><b>'+escape(task.act.number)+'</b>'+controlSub('Цикл '+cycle)+'</td><td>'+
+        escape(task.fields.product)+controlSub(controlOperation(task.fields))+'</td><td class="rework-status">'+escape(status)+
+        controlSub(last?.verdict)+'</td><td>'+reworkReadings(row)+'</td><td>'+progress+'</td><td>'+
+        escape(owners || '—')+'</td><td>'+escape(last?.assignee || '—')+
+        (last?.verdict?'<br>'+resultLink(last.task):'')+'</td><td>'+(engineerDeadline(due)||'—')+
+        '</td><td><a class="button '+(mine?'primary':'secondary')+'" href="#controlActs/'+task.id+'">Открыть акт</a></td></tr>';
+    }).join('')+'</tbody></table></div>'+(!visible.length?empty:'')+'</div>';
+}
 
 function engineerDesk() {
   const requests = [...controlData.requests].sort(engineerByDue);
@@ -101,23 +181,27 @@ function engineerDesk() {
   const needsAct = task=>canAct('engineer') && Boolean(task.card.np && !task.repeat && !task.act);
   const results = tasks.filter(task=>task.card).sort((a,b)=>
     Number(needsAct(b))-Number(needsAct(a)) || b.card.date.localeCompare(a.card.date) || b.id-a.id);
-  const acts = tasks.filter(task=>task.act?.status==='open');
+  const acts=tasks.filter(t=>t.act?.status==='open' && t.act.route?.stage!=='done');
+  const rework=acts.map(engineerRework).filter(Boolean).sort((a,b)=>Number(b.mine)-Number(a.mine) || engineerByDue(a,b));
+  const reworkIds=new Set(rework.map(row=>row.id));
+  const sync='<small id="engineer-sync" role="status"></small>';
+  if (location.hash==='#desk/rework') return sync+reworkPanel(rework,true);
   const measures = employeeQueue().filter(item=>item.kind==='measure');
-  const repeats=engineerRechecks(tasks);
-  return deskHeader(false)+'<section id="engineer-rechecks" aria-live="polite"><small></small>'+
-    (repeats?'<h2>Повторный контроль после доработки</h2>'+repeats:'')+'</section>'+engineerSummary(active,results)+'<div class="engineer-queues">'+
+  return deskHeader(false)+sync+
+    engineerSummary(active,results)+'<div class="engineer-queues">'+
     engineerLane('На рассмотрении ОТК',submitted,request=>engineerRequestCard(request,false),'Новых заявок нет')+
     engineerLane('Требуется назначить задания',unassigned,request=>engineerRequestCard(request,true),'Все позиции распределены')+
-    engineerLane('Задания у контролёров',active,task=>engineerCard({title:'Задание № '+task.id,body:task.fields.product,
+    engineerLane('Задания у контролёров',active,task=>engineerCard({task,title:'Задание № '+task.id,body:task.fields.product,
       note:[task.assignee_name,controlOperation(task.fields),fmt(task.check_quantity)+' шт.'].join(' · '),
       foot:engineerDeadline(task.due),route:'workflow/'+task.id,action:'Открыть задание'}),'Открытых заданий нет')+
-    engineerLane('Результаты контроля',results,task=>engineerCard({title:'ОК-КРК-'+task.id,body:task.fields.product,
+    engineerLane('Результаты контроля',results,task=>engineerCard({task,title:'ОК-КРК-'+task.id,body:task.fields.product,
       note:fmt(task.card.checked)+' шт. проверено · '+(task.card.np?'НП '+fmt(task.card.np)+' шт.':'Соответствует'),
       foot:controlSub(day(task.card.date)),route:needsAct(task)?'workflow/'+task.id+'/act':'controlResults/'+task.id,
       action:needsAct(task)?'Оформить акт':'Открыть карту',tone:needsAct(task)?'red':task.card.np?'lilac':'mint'}),'Карт контроля пока нет')+
-    engineerLane('Акты в работе',acts,task=>engineerCard({title:'Акт '+task.act.number,body:task.fields.product,
-      note:controlActStage(task).label,foot:controlSub(day(task.act.issued)),route:'controlActs/'+task.id,action:'Открыть акт',tone:'lilac'}),
-      'Актов в работе нет')+
+    reworkPanel(rework,false)+
+    engineerLane('Другие акты',acts.filter(t=>!reworkIds.has(t.id)),task=>engineerCard({title:'Акт '+task.act.number,body:task.fields.product,
+      note:controlActStage(task).label,foot:task.act.route?.due?engineerDeadline(task.act.route.due):controlSub('От '+day(task.act.issued)),route:'controlActs/'+task.id,action:'Открыть акт',tone:controlActStage(task).assigned?'amber':'lilac'}),
+      'Других актов нет')+
     '<div class="engineer-labels">'+inspectorLabels(inspectorOwnerSelector(controlData.tasks,'Кто оформил карту'))+'</div></div>'+
     (measures.length?reportCard('Мои корректирующие меры',fmt(measures.length),employeeQueueTable(measures)):'');
 }

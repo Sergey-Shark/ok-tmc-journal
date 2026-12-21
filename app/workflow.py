@@ -255,7 +255,62 @@ ACT_REVIEWED = 'Начато определение мер по акту ОК'
 ACT_SUBMITTED = 'Акт ОК передан на утверждение'
 
 
-def list_tasks(connection, user):
+def next_workday(start):
+    """Russian five-day week, fixed holidays and 2026 days off in lieu."""
+    day = dt.date.fromisoformat(start)
+    holidays = {(1,i) for i in range(1,9)} | {(2,23),(3,8),(5,1),(5,9),(6,12),(11,4)}
+    transfers = {'2026-01-09','2026-03-09','2026-05-11','2026-12-31'}
+    while True:
+        day += dt.timedelta(days=1)
+        if day.weekday()<5 and (day.month,day.day) not in holidays and day.isoformat() not in transfers:
+            return day.isoformat()
+
+
+def stage_dates(route, issued):
+    if route['stage']=='done':
+        return
+    start = issued
+    if route['events']:
+        stamp = dt.datetime.fromisoformat(route['events'][-1]['at'].replace('Z','+00:00'))
+        moscow = dt.timezone(dt.timedelta(hours=3))
+        start = (stamp.astimezone(moscow) if stamp.tzinfo else stamp).date().isoformat()
+    route['received'] = start
+    if route['stage'] in ('work','measures','await_actions'):
+        return
+    if route['stage']=='inspection' and route.get('rechecks'):
+        # Keep the deadline agreed for assignments issued before this version.
+        route['due'] = route['rechecks'][-1]['due']
+    else:
+        route['due'] = next_workday(start)
+
+
+def superseded_labels(routes):
+    """Retire a hold only when every failed issue on that card has passed in the same act."""
+    replaced = {}
+    for parent,route in routes.items():
+        if not route.get('rechecks'):
+            continue
+        initial = {(i,x['serial'].casefold(),x['defect'])
+                   for i,x in enumerate(route.get('issues',[]))}
+        pending = {parent:initial} if initial else {}
+        for row in route['rechecks']:
+            findings = row.get('findings')
+            if not findings:
+                continue
+            passed,failed = set(),set()
+            for item in findings:
+                key = (item['index'],item['serial'].casefold(),item['defect'])
+                (passed if item['ok'] else failed).add(key)
+            for task,issues in pending.items():
+                issues.difference_update(passed - failed)
+                if not failed and not issues:
+                    replaced.setdefault(task,row['task'])
+            if failed:
+                pending[row['task']] = failed
+    return replaced
+
+
+def list_tasks(connection, user, *, review_session=False):
     authorize(user, tuple(ROLES))
     sql = '''
         SELECT t.id,t.created_at,e.name,t.assignee,assigned.name,t.due,t.quantity,t.data,
@@ -305,10 +360,28 @@ def list_tasks(connection, user):
     repeats = {tid:dict(parent=parent,number=num,issues=json.loads(rows))
                for tid,parent,num,rows in connection.execute(
                    'SELECT r.task,r.parent,a.number,r.issues FROM act_rechecks r JOIN control_acts a ON a.task=r.parent')}
+    # Resolve the simulated issuer only for demo admin assignments. Keep audit and ownership intact.
+    if review_session:
+        for tid, parent, engineer in connection.execute("""
+            SELECT r.task,r.parent,author.name FROM act_rechecks r
+            JOIN control_tasks t ON t.id=r.task JOIN employees issuer ON issuer.id=t.created_by
+            JOIN control_acts a ON a.task=r.parent JOIN employees author ON author.id=a.author
+            WHERE issuer.role='admin' AND author.role='engineer'"""):
+            repeats[tid]['review_issuer'] = engineer
+            if parent in routes:
+                for row in routes[parent].get('rechecks', []):
+                    if row['task'] == tid:
+                        row['review_issuer'] = engineer
+    replaced = superseded_labels(routes)
     items = []
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
          request_id, item_id, check_quantity, label_printed_at, started_at) in connection.execute(sql):
+        if id_ in routes and status=='open':
+            stage_dates(routes[id_],issued)
+            if routes[id_]['stage']=='await_actions':
+                routes[id_]['owners'] = list(dict.fromkeys(
+                    m['name'] for m in measures.get(id_,[]) if not m['completed']))
         card = json.loads(card) if card else None
         if card and 'review_inspector' in card:
             author,inspector_id = card['review_inspector'],card['review_inspector_id']
@@ -316,12 +389,13 @@ def list_tasks(connection, user):
                           due=due, quantity=qty, fields=json.loads(detail), request_id=request_id, item_id=item_id,
                           started_at=started_at if not card else None,
                           check_quantity=check_quantity if check_quantity is not None else qty, label_printed_at=label_printed_at,
+                          label_replaced_by=replaced.get(id_) if card and card['np'] else None,
                           card=card, entry=entry, inspector=author, inspector_id=inspector_id,
                           act=dict(route=routes.get(id_), number=number, issued=issued, status=status, decision=decision, recheck=recheck,
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
                                    history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
-    return dict(tasks=items, requests=list_requests(connection,user,items),
+    return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=list_requests(connection,user,items),
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
@@ -369,6 +443,9 @@ def label_tasks(connection, user, data):
         if not task or not task['card']:
             raise WorkflowError('Карта контроля не найдена', 404)
         authorize(user, ('engineer', 'head'), task['inspector_id'])
+        if task.get('label_replaced_by'):
+            raise WorkflowError(f"Ярлык ОК-КРК-{id_} перенесён в историю после контроля "
+                                f"ОК-КРК-{task['label_replaced_by']}. Обновите очередь печати.",409)
         selected.append(task)
     return selected
 
@@ -614,7 +691,7 @@ def repeat_recipient(db,data):
 def assign_repeat(db,user,parent,number,route,event,data,source):
     recipient,name = repeat_recipient(db,data)
     inspector = recipient.get('inspector') or directory_inspector(db,recipient['directory_assignee'])
-    due = iso_date(data,'due')
+    due = next_workday(local_day().isoformat())
     issues = current_issues(route)
     if not issues:
         raise WorkflowError('Верните акт на оформление несоответствий')
@@ -656,6 +733,8 @@ def record_repeat(db,user,tid,parent,entry,findings,data,inspector):
         f"№ {x['serial']} · {x['defect']} · {x['fact']} · "+('годен' if x['ok'] else 'НП') for x in findings)
     route['rechecks'][-1].update(date=data['date'],author=inspector,findings=findings,verdict=verdict)
     route['stage'] = 'tech' if failed else 'review'
+    if not failed and pending_measures(db,parent):
+        route['stage'] = 'await_actions'
     if failed:
         route['remaining'] = [x['index'] for x in failed]
         route['decision'] = ''
@@ -665,7 +744,9 @@ def record_repeat(db,user,tid,parent,entry,findings,data,inspector):
         route.pop('remaining',None)
     route['events'].append(dict(stage='inspection',title='Повторный контроль',actor=user[1],
         role=ROLES[user[2]],at=dt.datetime.now(dt.timezone.utc).isoformat(),values=dict(check=summary),
-        action='Вернуть технологу на определение мер' if failed else 'Передать инженеру ОТК',back=bool(failed)))
+        action='Вернуть технологу на определение мер' if failed else (
+            'Ожидать выполнения корректирующих действий' if route['stage']=='await_actions' else 'Передать инженеру ОТК'),
+        back=bool(failed)))
     db.execute('UPDATE act_routes SET data=? WHERE task=?',(json_text(route),parent))
     db.execute('UPDATE control_acts SET recheck=?,decision=? WHERE task=?',(summary,route['decision'],parent))
     db.execute('DELETE FROM act_drafts WHERE task=?',(parent,))
@@ -818,6 +899,40 @@ def measure_plan(rows, people, user, stage, draft=False):
     return result
 
 
+def pending_measures(db, task, *, for_control=False):
+    # Only explicitly classified corrective actions may run alongside inspection.
+    rows = db.execute("""SELECT i.info FROM control_measures m
+        LEFT JOIN act_measure_info i ON i.measure=m.id WHERE m.task=? AND m.completed IS NULL""", (task,))
+    return any(not for_control or not raw or json.loads(raw).get('category')!='corrective'
+               for raw, in rows)
+
+
+def advance_after_measures(db, task, route):
+    stage = route['stage']
+    if stage=='work' and route['decision']=='Доработать':
+        if pending_measures(db,task,for_control=True):
+            return
+        completed = db.execute("""SELECT i.info FROM control_measures m
+            JOIN act_measure_info i ON i.measure=m.id WHERE m.task=? AND m.completed IS NOT NULL""",(task,))
+        cycle = len(route.get('rechecks',[]))
+        if not any(info.get('category')=='correction' and info.get('cycle',0)==cycle
+                   for info in (json.loads(raw) for raw, in completed)):
+            return
+        route['reworked'] = True
+        route['stage'] = 'check'
+        action = 'Коррекция выполнена. Передано на повторное предъявление'
+    elif stage=='await_actions' and not pending_measures(db,task):
+        route['stage'] = 'review'
+        action = 'Все мероприятия выполнены. Передано инженеру ОТК'
+    else:
+        return
+    route['events'].append(dict(stage=stage,title=act_route.STAGES[stage][0],action=action,
+        actor='Система',role='Автоматический переход',at=dt.datetime.now(dt.timezone.utc).isoformat(),
+        values={},back=False))
+    db.execute('UPDATE act_routes SET data=? WHERE task=?',(json_text(route),task))
+    db.execute('DELETE FROM act_drafts WHERE task=?',(task,))
+
+
 def issue_measures(db,task_id,route,people):
     rows = route.pop('plan',[])
     count = db.execute('SELECT COUNT(*) FROM control_measures WHERE task=?',(task_id,)).fetchone()[0]
@@ -899,7 +1014,7 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
             if attachment is not None:
                 owner = connection.execute('SELECT assignee FROM control_measures WHERE task=? AND id=? AND completed IS NULL',
                                            (task_id,positive(data,'measure'))).fetchone()
-                if not owner or (owner[0]!=user[0] and not grants.intersection(act_route.OTK) and user[2]!='admin'):
+                if not owner or (owner[0]!=user[0] and 'head' not in grants and user[2]!='admin'):
                     raise WorkflowError('Недоступная мера',403)
             elif not state['options']:
                 raise WorkflowError('Нет прав на изменение этого этапа',403)
@@ -910,8 +1025,6 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
                 if route['stage']=='check':
                     if data.get('inspector') or data.get('directory_assignee'):
                         fields.update(repeat_recipient(connection,data)[0])
-                    if data.get('due'):
-                        fields['due'] = iso_date(data,'due')
                 if route['stage'] in ACT_RECIPIENTS:
                     key,role = ACT_RECIPIENTS[route['stage']]
                     if data.get(key) is not None:
@@ -986,8 +1099,9 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
             route['issues'] = event['issues'] = issues
             change_journal_act(connection,entry,number,'На согласовании',issues)
             issue_measures(connection,task_id,route,people)
-        if route['stage'] in ('check', 'inspection', 'final', 'done') and connection.execute(
-                'SELECT 1 FROM control_measures WHERE task=? AND completed IS NULL', (task_id,)).fetchone():
+        if route['stage'] in ('check','inspection') and pending_measures(connection,task_id,for_control=True):
+            raise WorkflowError('Сначала завершите коррекцию по всем несоответствиям',409)
+        if route['stage'] in ('final','done') and pending_measures(connection,task_id):
             raise WorkflowError('Сначала завершите назначенные меры', 409)
         connection.execute('DELETE FROM act_drafts WHERE task=?',(task_id,))
         connection.execute('UPDATE act_routes SET data=? WHERE task=?', (json_text(route), task_id))
@@ -1039,7 +1153,7 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
         if not assigned:
             raise WorkflowError('Мера не найдена',404)
         if saved_route:
-            if not grants.intersection(act_route.OTK):
+            if 'head' not in grants:
                 authorize(user,(),assigned[0])
         else:
             authorize(user,('head',),assigned[0])
@@ -1073,6 +1187,8 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
         connection.execute('UPDATE control_measures SET result=?,completed=? WHERE id=?',
                            (text(data,'result',6000,True),local_day().isoformat(),measure))
         audit(connection,user,'Выполнена корректирующая мера',f'{number} · мера {measure}')
+        if saved_route:
+            advance_after_measures(connection,task_id,json.loads(saved_route[0]))
     elif operation=='recheck':
         authorize(user,('engineer','head'),task[0])
         result = text(data,'result',6000,True)

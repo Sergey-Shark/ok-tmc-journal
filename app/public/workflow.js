@@ -86,6 +86,20 @@ function queueDeadline(due,today=controlData.today) {
   return due===today ? 'today' : 'later';
 }
 
+const specialistRoles=['tech','techlead','design','designlead'];
+
+function techAssignment(route) {
+  const last=route.events.at(-1);
+  const lead=['techlead','designlead','lead_again'].includes(route.stage);
+  const returned=lead ? route.stage==='lead_again' || Boolean(route.rechecks?.length) ||
+    route.events.some(e=>e.stage===route.stage) : route.stage==='design'?Boolean(route.rechecks?.length):route.stage==='tech' && last?.stage==='inspection' && last.back;
+  const label=lead ? (returned?'↻ Повторное согласование мер':'Согласование мер') :
+    (returned?'↻ Повторное определение мер':route.label);
+  const received=route.received || '';
+  const elapsed=received?Math.max(0,(Date.parse(controlData.today)-Date.parse(received))/86400000):0;
+  return {returned,received,elapsed,label,lead};
+}
+
 function employeeQueue() {
   const {user,tasks} = controlData;
   if (!user) return [];
@@ -102,10 +116,14 @@ function employeeQueue() {
     for (const measure of task.act.measures) {
       if (measure.owner===user.id && !measure.completed) items.push({task,kind:'measure',due:measure.due,measure});
     }
-    if (task.act.route?.options.some(o=>o.target!=='amend')) items.push({task,kind:'route',due:''});
+    if (task.act.route?.options.some(o=>o.target!=='amend')) {
+      const tech=specialistRoles.includes(user.role)?techAssignment(task.act.route):null;
+      items.push({task,kind:'route',due:task.act.route.due || '',tech});
+    }
     if (!task.act.route && isLead && task.act.measures.every(measure=>measure.completed)) items.push({task,kind:'approve',due:''});
   }
-  return items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') || b.task.id-a.task.id);
+  return items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') ||
+    Number(!!b.tech?.returned)-Number(!!a.tech?.returned) || b.task.id-a.task.id);
 }
 
 function queueLink({task,kind,measure}) {
@@ -121,7 +139,9 @@ function employeeQueueTable(items, department = false) {
     ['Поручение','ТМЦ и операция','Документ','Срок','Отметка','Действие'];
   return reportTable(headers,items.map(item=>{
     const {task,kind,due,measure} = item;
-    const [label,action,glyph,tone] = queueTypes[kind];
+    const [defaultLabel,action,glyph,tone] = queueTypes[kind];
+    const label=item.tech?.label || defaultLabel;
+    const received=item.tech?.received?'<small class="queue-detail">Поступил '+day(item.tech.received)+' · Дней в работе: '+item.tech.elapsed+'</small>':'';
     const [deadline,color] = deadlineTypes[queueDeadline(due)];
     const details = [task.fields.mtp && 'МТП '+task.fields.mtp,task.fields.operation].filter(Boolean).join(' · ');
     if (department) {
@@ -137,7 +157,7 @@ function employeeQueueTable(items, department = false) {
       ];
     }
     return [
-      '<span class="queue-kind ' + tone + '">' + icon(glyph) + escape(label) + '</span>',
+      '<span class="queue-kind ' + (item.tech?.returned?'tech-return':tone) + '">' + (item.tech?.returned?'':icon(glyph)) + escape(label) + '</span>'+received,
       '<span class="queue-product">' + escape(task.fields.product) + '</span>' +
         (measure ? '<small class="queue-detail" title="' + escape(measure.description) + '">' + escape(measure.description) + '</small>'
           : details ? '<small class="queue-detail">' + escape(details) + '</small>' : ''),
@@ -187,15 +207,19 @@ function deskKpis(tiles) {
 function deskPriority(item) {
   if (!item) return reportCard('Следующее задание','',empty('Активных поручений пока нет'));
   const {task,kind,measure,due} = item;
-  const [label,action] = queueTypes[kind];
+  const [defaultLabel,action] = queueTypes[kind];
+  const label=item.tech?.label || defaultLabel;
   const [deadline,color] = deadlineTypes[queueDeadline(due)];
   const fields = task.fields;
-  const facts = [['Задание','№ '+task.id],['Операция',fields.operation],['Участок',fields.area],
+  const facts = [item.tech?['Акт',task.act.number]:['Задание','№ '+task.id],['Операция',fields.operation],['Участок',fields.area],
     ['В партии',fmt(task.quantity)+' шт.'],['Срок',due && day(due)]];
-  const instructions = measure?.description || (kind==='inspect' ? fields.instructions : '');
-  return '<article class="card chart-card desk-priority"><div class="desk-priority-label">' + icon('scan') +
+  if (item.tech?.received) facts.push(['Поступил',day(item.tech.received)],['Дней в работе',String(item.tech.elapsed)]);
+  const instructions = item.tech?.returned && item.tech.lead?'Проверьте решение, мероприятия и сроки перед согласованием.':
+    item.tech?.returned && task.act.route.stage==='design'?'Проверьте повторный замер и меры технолога. При необходимости дополните план.':
+    item.tech?.returned?'Повторный контроль не пройден. Определите новые мероприятия и корректирующие действия.':measure?.description || (kind==='inspect' ? fields.instructions : '');
+  return '<article class="card chart-card desk-priority'+(item.tech?.returned?' tech-return':'')+'"><div class="desk-priority-label">' + icon('scan') +
     'Следующее задание <span class="queue-deadline '+color+'">'+deadline+'</span></div><h2>'+escape(fields.product)+'</h2>' +
-    '<p>'+label+'</p><dl class="desk-facts">'+facts.filter(([,value])=>value).map(([name,value])=>
+    '<p>'+escape(label)+'</p><dl class="desk-facts">'+facts.filter(([,value])=>value).map(([name,value])=>
       '<div><dt>'+name+'</dt><dd>'+escape(value)+'</dd></div>').join('')+'</dl>' +
     (instructions ? '<p class="desk-instructions">' + escape(instructions) + '</p>' : '') +
     '<div class="actions"><a class="button primary" href="'+queueLink(item)+'">'+action+' '+icon('arrow')+'</a></div></article>';
@@ -217,11 +241,24 @@ function employeeDesk() {
   const completed = tasks.filter(task=>task.inspector_id===user.id && task.card?.date===today);
   const open = items.filter(item=>item.kind==='inspect').length;
   const measures = tasks.flatMap(task=>task.act?.measures || []).filter(measure=>measure.owner===user.id && measure.completed===today).length;
-  const workload = [['Карт оформлено',completed.length],['Проверено, шт.',completed.reduce((sum,task)=>sum+task.card.checked,0)],
+  const assigned=items.filter(i=>i.tech);
+  const workload = ['techlead','designlead'].includes(user.role) ? [
+    ['Ждут согласования',assigned.length],
+    ['Из них повторно',assigned.filter(i=>i.tech.returned).length],
+    ['Поступило сегодня',assigned.filter(i=>i.tech.received===today).length],
+    ['Срок сегодня',assigned.filter(i=>i.due===today).length],
+    ['Просрочено',assigned.filter(i=>queueDeadline(i.due)==='late').length]
+  ] : ['tech','design'].includes(user.role) ? [
+    ['На определении мер без возврата с контроля',assigned.filter(i=>i.task.act.route.stage===user.role && !i.tech.returned).length],
+    ['После повторного контроля',assigned.filter(i=>i.tech.returned).length],
+    ['Поступило сегодня в работу',assigned.filter(i=>i.tech.received===today).length],
+    ['Мои мероприятия в работе',items.filter(i=>i.kind==='measure').length],
+    ['Мер выполнено сегодня',measures]
+  ] : [['Карт оформлено',completed.length],['Проверено, шт.',completed.reduce((sum,task)=>sum+task.card.checked,0)],
     ['Выявлено НП, шт.',completed.reduce((sum,task)=>sum+task.card.np,0)],['Мер выполнено',measures]];
   const daySummary = '<dl class="desk-totals">'+workload.map(([name,count])=>
     '<div><dt>'+name+'</dt><dd>'+fmt(count)+'</dd></div>').join('')+'</dl>' +
-    (completed.length || open ? categoricalChart([['Карты оформлены сегодня',completed.length],
+    (!specialistRoles.includes(user.role) && (completed.length || open) ? categoricalChart([['Карты оформлены сегодня',completed.length],
       ['Задания без карты',open]],['#63c7a6','#a69bfb'],'заданий') : '');
   return deskHeader(false) + deskKpis(tiles) + '<div class="employee-desk-grid"><div>' +
     deskPriority(items.find(item=>item.kind!=='issued') || items[0]) +
@@ -264,6 +301,59 @@ function controlReport() {
     taskDetail(selected) : tabs + controlTaskRegistry(visible);
 }
 
+function repeatContext(task) {
+  const parent=controlData.tasks.find(t=>t.id===task.repeat.parent);
+  const rounds=parent?.act?.route?.rechecks || [];
+  const index=rounds.findIndex(row=>row.task===task.id);
+  return {parent,rounds:index<0?[]:rounds.slice(0,index+1),number:index+1};
+}
+
+function repeatTitle(task) {
+  const {number}=repeatContext(task);
+  return 'Повторный контроль'+(number?' № '+number:'');
+}
+
+function primaryReadings(card,serial) {
+  const key=s=>normalize(s).replace(/^№\s*/,'');
+  return (card?.measurements || []).flatMap(m=>['first','middle','last']
+    .filter(k=>m[k+'_value'] && key(m[k])===key(serial))
+    .map(k=>({parameter:m.parameter,tool:m.tool,fact:m[k+'_value']})));
+}
+
+function repeatFinding(round,issue,index) {
+  return round.findings?.find(x=>x.index===index && normalize(x.serial)===normalize(issue.serial) && x.defect===issue.defect);
+}
+
+function ambiguousReading(issues,issue,readings) {
+  return readings.length>1 || (readings.length && issues?.filter(x=>normalize(x.serial)===normalize(issue.serial)).length>1);
+}
+
+function readingHistory(task,issue,context,links=false) {
+  const {parent,rounds}=context;
+  const readings=primaryReadings(parent?.card,issue.serial);
+  const title='Изделие № '+issue.serial+' · НП № '+(issue.index+1)+' · '+issue.defect;
+  const ref=(id,date)=> (links?resultLink(id):'ОК-КРК-'+id)+(date?' · '+day(date):'');
+  const line=(label,source,fact,tool,verdict,tone)=>'<div class="reading-step '+tone+'"><div><b>'+
+    escape(label)+'</b><small>'+source+'</small></div><div><b>'+escape(fact || '—')+'</b><small>'+
+    escape(tool || '')+'</small></div><strong>'+escape(verdict)+'</strong></div>';
+  const primary=readings[0] || {};
+  const ambiguous=ambiguousReading(parent?.act?.route?.issues,issue,readings);
+  const initial=line('Первичный контроль',ref(task.repeat.parent,parent?.card?.date),
+    ambiguous?'См. замеры изделия':primary.fact,ambiguous?'':[primary.parameter,primary.tool].filter(Boolean).join(' · '),
+    'Не соответствует','failed');
+  const details=ambiguous && readings.length?'<details><summary>Первичные замеры изделия по всем параметрам</summary>'+
+    readings.map(m=>'<div>'+escape([m.parameter,m.fact,m.tool].filter(Boolean).join(' · '))+'</div>').join('')+'</details>':'';
+  const checks=rounds.map((row,i)=>{
+    const finding=repeatFinding(row,issue,issue.index);
+    const label='После доработки № '+(i+1);
+    if (!finding) return row.task===task.id && !task.card?
+      line(label,'Задание № '+task.id,'','','Ожидается результат','pending'):'';
+    return line(label,ref(row.task,row.date),finding.fact,finding.tool,
+      finding.ok?'Соответствует':'Не соответствует',finding.ok?'passed':'failed');
+  }).join('');
+  return '<div class="reading-history"><b>'+escape(title)+'</b>'+initial+details+checks+'</div>';
+}
+
 function assignmentCard(task,actions,desk=false) {
   const {fields:f,repeat}=task;
   const section=(title,body)=>body?'<div class="job-row"><h3>'+title+'</h3><div>'+body+'</div></div>':'';
@@ -275,7 +365,7 @@ function assignmentCard(task,actions,desk=false) {
   const links=(task.request_id?requestLink(task.request_id):'')+
     (act?controlLink('controlActs/'+act.parent,'Акт '+act.number+' ›'):'');
   const header='<div class="job-bar"><b>Задание № '+task.id+'</b>'+
-    (repeat?'<span>Повторный контроль</span>':'')+
+    (repeat?'<span>'+repeatTitle(task)+'</span>':'')+
     (links?'<div class="job-links">'+links+'</div>':'')+
     (desk?(task.started_at?'<small>В работе с '+escape(inspectorDateTime(task.started_at,true))+'</small>':'')+inspectorDueBadge(task.due):'')+'</div>';
   const people=group(field('Контролёр ОТК',task.assignee_name)+field('Срок контроля',day(task.due))+
@@ -287,15 +377,10 @@ function assignmentCard(task,actions,desk=false) {
     escape(['Изделие № '+x.serial,x.defect,x.description].filter(Boolean).join(' · '))+'</div>').join('')+
     '<div class="job-text">После доработки проверьте каждое указанное несоответствие и внесите результат в карту.</div>':
     '<div class="job-text">'+escape(f.instructions || 'Нет дополнительных указаний')+'</div>';
-  const original=repeat && controlData.tasks.find(t=>t.id===repeat.parent);
-  const readings=(original?.card?.measurements || []).map(m=>{
-    const facts=['first','middle','last'].filter(k=>m[k+'_value']).map(k=>
-      [m[k],m[k+'_value']].filter(Boolean).join(' — ')).join('\n');
-    return section('Замер',group(field('Параметр по карте',m.parameter || '—')+
-      field('До доработки',facts || '—')+field('Средство контроля',m.tool || '—'),'job-readings'));
-  }).join('');
+  const context=repeat && repeatContext(task);
+  const readings=section('История замеров',issues.map(x=>readingHistory(task,x,context,true)).join(''));
   const role=controlData.employees.find(p=>p.id===task.creator_id)?.role;
-  const author=[task.creator,role==='engineer'?'Инженер ОТК':''].filter(Boolean).join(' · ');
+  const author=repeat?.review_issuer ? repeat.review_issuer+' · Инженер ОТК (пример)' : [task.creator,role==='engineer'?'Инженер ОТК':''].filter(Boolean).join(' · ');
   return '<section class="job-sheet">'+header+
     section('Задание',people)+section('ТМЦ','<b>'+escape(f.product)+'</b>'+group(extra,'job-inline'))+
     section('Операция',operation)+section('Контроль',scope)+readings+section('Выдал',escape(author))+
@@ -331,7 +416,8 @@ function taskDetail(task, view='task') {
     ? controlButton('start','Начать контроль',task.id,true)
     : controlButton('card','Оформить карту',task.id,true)+
       (ownsTask && actor.role==='inspector' ? controlButton('return-to-queue','Вернуть в очередь',task.id) : '');
-  const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ? print('label','Печать ярлыка 100 × 70 мм') : '') +
+  const controls = master ? '' : card ? '<div class="actions">' + (canPrintLabel ?
+    (task.label_replaced_by?'Ярлык «НЕ БРАТЬ» снят после '+resultLink(task.label_replaced_by):print('label','Печать ярлыка 100 × 70 мм')) : '') +
     print('card','Печать карты') + download('card','Карта Excel') + '</div>' :
     ownsTask || canControl(task.repeat?'admin':'head') ? inspectionAction : '';
   const resultCard = reportCard('Карта результатов контроля',master ? escape(fields.product) : 'Результаты из задания ОТК',
@@ -461,6 +547,7 @@ function controlMeasurement(index,operation='') {
 
 function repeatCard(task,today) {
   const {number,issues}=task.repeat;
+  const context=repeatContext(task);
   auxiliaryDialog('Карта результатов контроля по заданию № '+task.id,
     '<div class="entry-form"><p class="entry-task">Повторный контроль · '+escape(number)+' · '+escape(task.fields.product)+'</p>'+
     entrySection('Объём и результаты контроля','quantity',
@@ -469,7 +556,7 @@ function repeatCard(task,today) {
       textField('Количество НП, шт.','np',{readOnly:true,value:'—'}))+
     entrySection('Измерения по несоответствиям','control','<div class="entry-wide" id="repeat-findings">'+
       issues.map((x,i)=>'<fieldset class="measurement-line"><legend>Изделие № '+escape(x.serial)+' · НП № '+(x.index+1)+
-        ' · '+escape(x.defect)+'</legend><p>'+escape(x.description)+'</p><div class="form-grid">'+
+        ' · '+escape(x.defect)+'</legend><p>'+escape(x.description)+'</p>'+readingHistory(task,x,context)+'<div class="form-grid">'+
         instrumentField('tool'+i)+textField('Фактический результат','fact'+i,{required:true,limit:1000})+
         '<label>Заключение<select required name="verdict'+i+'"><option value="">Выберите заключение</option>'+
         '<option value="yes">Соответствует</option><option value="no">Не соответствует</option></select></label></div></fieldset>').join('')+'</div>')+

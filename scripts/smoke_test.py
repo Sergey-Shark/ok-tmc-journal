@@ -309,9 +309,14 @@ class JournalSmokeTest(unittest.TestCase):
             def route(db):
                 return next(t['act']['route'] for t in workflow.list_tasks(db,engineer)['tasks'] if t['id']==11)
             with server.database() as db:
-                workflow.mutate(db,engineer,'route',11,dict(target='inspection',inspector=inspector[0],
-                                due='2026-12-21',version=len(route(db)['events'])))
+                workflow.mutate(db,users['admin'],'route',11,dict(target='inspection',inspector=inspector[0],
+                                due='2026-12-21',version=len(route(db)['events'])),review_session=True)
                 tid = route(db)['rechecks'][-1]['task']
+                demo = {t['id']:t for t in workflow.list_tasks(db,engineer,review_session=True)['tasks']}
+                self.assertEqual(demo[tid]['repeat']['review_issuer'],engineer[1])
+                self.assertEqual(demo[11]['act']['route']['rechecks'][-1]['review_issuer'],engineer[1])
+                self.assertEqual(demo[tid]['creator_id'],users['admin'][0])
+                self.assertNotIn('review_issuer',route(db)['rechecks'][-1])
             def submit(db,tool,review):
                 workflow.mutate(db,users['admin'],'card',tid,dict(date='2026-12-20',
                     findings=[dict(tool=tool,fact='0,32',ok=True)]),review_session=review)
@@ -328,6 +333,41 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual(route(db)['rechecks'][-1]['author'],inspector[1])
                 self.assertIn('Повторный контроль завершён',route(db)['notices'][-1])
                 self.assertEqual(route(db)['stage'],'review')
+
+    def test_staff_heads(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'roles.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                db.execute("DELETE FROM meta WHERE key IN ('staff_heads_011','staff_master_011')")
+                db.execute("DELETE FROM staff_directory WHERE directory='acts' AND name='Щукин Владимир Леонидович'")
+                db.execute("UPDATE staff_directory SET position='Мастер участка' WHERE directory='acts' AND name='Соколов Илья Викторович'")
+                db.execute("UPDATE staff_directory SET position='Начальник отдела' WHERE directory='otk' AND name='Акулкин Сергей Михайлович'")
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                people = workflow.act_people.directory(db)
+                for role,name,position in [('production','Щукин Владимир Леонидович','Мастер участка'),
+                                           ('shop','Соколов Илья Викторович','Начальник цеха'),
+                                           ('head','Акулкин Сергей Михайлович','Начальник ОТК')]:
+                    person, = [v for v in people.values() if v['name']==name]
+                    self.assertEqual(person['roles'],[role])
+                    self.assertEqual(person['account'],role)
+                    for group in (['acts','otk'] if role=='head' else ['acts']):
+                        self.assertEqual(db.execute('SELECT position FROM staff_directory WHERE directory=? AND name=?',
+                                                    (group,name)).fetchall(),[(position,)])
+
+    def test_stage_deadlines(self):
+        for start,end in [('2026-12-21','2026-12-22'),('2026-12-25','2026-12-28'),
+                          ('2026-05-08','2026-05-12'),('2026-12-30','2027-01-11')]:
+            self.assertEqual(workflow.next_workday(start),end)
+        for stage in workflow.act_route.STAGES:
+            route = dict(stage=stage,events=[dict(at='2026-12-24T21:05:00+00:00')])
+            workflow.stage_dates(route,'2026-12-01')
+            self.assertEqual(route.get('due'),None if stage in ('done','work','measures','await_actions') else '2026-12-28')
+        route = dict(stage='issued',events=[])
+        workflow.stage_dates(route,'2026-12-21')
+        self.assertEqual(route['due'],'2026-12-22')
 
     def test_act_v11(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -430,18 +470,55 @@ class JournalSmokeTest(unittest.TestCase):
             transfer = next(o for o in work['route']['options'] if o['target']=='check')
             self.assertEqual(transfer['label'],'Передать на повторное предъявление')
             self.assertEqual(transfer['fields'],[])
-            for measure in work['measures']:
-                with self.assertRaisesRegex(workflow.WorkflowError,'Сначала завершите') as blocked:
-                    step('production','check')
-                self.assertEqual(blocked.exception.status,409)
-                self.assertEqual(get(task)['act']['route']['stage'],'work')
+            with self.assertRaisesRegex(workflow.WorkflowError,'Сначала завершите') as blocked:
+                step('production','check')
+            self.assertEqual(blocked.exception.status,409)
+            correction,action = work['measures']
+            def finish(measure):
                 with server.database() as db:
                     workflow.mutate(db,actors['executor'],'measure-result',task,
                                     dict(measure=measure['id'],result='Выполнено',delay='Замена инструмента'))
-            step('production','check')
-            submitted = get(task)['act']['route']
+            finish(correction)
+            submitted = get(task,'engineer')['act']['route']
             self.assertEqual(submitted['stage'],'check')
-            self.assertEqual(submitted['events'][-1]['values'],{})
+            self.assertIn('inspection',[o['target'] for o in submitted['options']])
+            # Existing 0.10 acts can still be at work after the correction was recorded.
+            with server.database() as db:
+                db.execute("DELETE FROM meta WHERE key='parallel_control_011'")
+                route = json.loads(db.execute("SELECT data FROM act_routes WHERE task=?",(task,)).fetchone()[0])
+                route['stage'] = 'work'
+                route['reworked'] = False
+                route['events'].pop()
+                db.execute('UPDATE act_routes SET data=? WHERE task=?',(json.dumps(route),task))
+            server.initialize()
+            server.initialize()
+            migrated = get(task,'engineer')['act']['route']
+            self.assertEqual(migrated['stage'],'check')
+            self.assertEqual(len(migrated['events']),len(submitted['events']))
+            for operation in ('measure-result','delegate','material'):
+                with self.assertRaises(workflow.WorkflowError) as denied, server.database() as db:
+                    workflow.mutate(db,actors['engineer'],operation,task,dict(measure=action['id'],
+                        result='Готово',assignee=actors['tech'][0],reason='Замещение',version=len(submitted['events'])))
+                self.assertEqual(denied.exception.status,403)
+            step('engineer','inspection',inspector=actors['inspector-2'][0])
+            repeat = get(task)['act']['route']['rechecks'][-1]['task']
+            with server.database() as db:
+                workflow.mutate(db,actors['inspector-2'],'card',repeat,
+                                dict(date='2027-01-12',findings=[dict(fact='0,32',ok=True)]))
+            waiting = get(task,'engineer')['act']['route']
+            self.assertEqual(waiting['stage'],'await_actions')
+            self.assertEqual(waiting['owners'],[actors['executor'][1]])
+            self.assertFalse(waiting['options'])
+            self.assertNotIn('due',waiting)
+            with self.assertRaises(workflow.WorkflowError):
+                step('engineer','final')
+            with self.assertRaises(workflow.WorkflowError):
+                step('head','done')
+            finish(action)
+            self.assertEqual(get(task)['act']['route']['stage'],'review')
+            step('engineer','final')
+            step('head','done')
+            self.assertEqual(get(task)['act']['status'],'approved')
             task = 14
             with self.assertRaises(workflow.WorkflowError):
                 step('engineer','redirect')
@@ -593,8 +670,7 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     workflow.mutate(db,actors['executor'],'measure-result',task,
                                     dict(measure=m['id'],result='Готово',delay='Ожидание инструмента'))
-                step('production','check',note='Готово к контролю')
-                self.assertEqual(get(task)['act']['route']['events'][-1]['values'],{'note':'Готово к контролю'})
+                self.assertEqual(get(task)['act']['route']['stage'],'check')
                 assignment = dict(inspector=actors['inspector'][0],due='2027-01-15')
                 with self.assertRaises(workflow.WorkflowError):
                     step('engineer','review',check='В допуске')
@@ -603,6 +679,8 @@ class JournalSmokeTest(unittest.TestCase):
                 step('engineer','inspection',**assignment)
                 tid = get(task)['act']['route']['rechecks'][-1]['task']
                 self.assertEqual(get(tid)['repeat']['parent'],task)
+                self.assertEqual(get(tid)['due'],workflow.next_workday(workflow.local_day().isoformat()))
+                self.assertEqual(get(task)['act']['route']['due'],get(tid)['due'])
                 self.assertEqual(get(tid)['check_quantity'],len(rows))
                 with self.assertRaises(workflow.WorkflowError):
                     step('engineer','inspection',**assignment)
@@ -619,6 +697,11 @@ class JournalSmokeTest(unittest.TestCase):
                     send_card('inspector',[])
                 if task==4:
                     send_card('inspector',[passed,failed])
+                    failed_id = tid
+                    self.assertIsNone(get(task)['label_replaced_by'])
+                    self.assertIsNone(get(failed_id)['label_replaced_by'])
+                    with server.database() as db:
+                        workflow.mark_labels_printed(db,actors['engineer'],dict(tasks=[failed_id]))
                     self.assertEqual(get(task)['act']['route']['stage'],'tech')
                     self.assertEqual(get(tid)['card']['np'],1)
                     with self.assertRaises(workflow.WorkflowError), server.database() as db:
@@ -634,7 +717,7 @@ class JournalSmokeTest(unittest.TestCase):
                     with server.database() as db:
                         workflow.mutate(db,actors['executor'],'measure-result',task,
                                         dict(measure=m2['id'],result='Исправлено',delay='Ожидание'))
-                    step('production','check')
+                    self.assertEqual(get(task)['act']['route']['stage'],'check')
                     with server.database() as db:
                         directory_id = db.execute("SELECT id FROM staff_directory WHERE directory='otk' AND name=?",
                                                   (actors['inspector'][1],)).fetchone()[0]
@@ -647,7 +730,23 @@ class JournalSmokeTest(unittest.TestCase):
                     tid = get(task)['act']['route']['rechecks'][-1]['task']
                     self.assertEqual(get(tid)['check_quantity'],1)
                     self.assertEqual(get(tid)['repeat']['issues'][0]['serial'],'2')
+                self.assertIsNone(get(task)['label_replaced_by'])
                 send_card('inspector',[passed])
+                self.assertEqual(get(task)['label_replaced_by'],tid)
+                self.assertIsNone(get(tid)['label_replaced_by'])
+                self.assertIsNone(get(10)['label_replaced_by'])
+                if task==4:
+                    self.assertEqual(get(failed_id)['label_replaced_by'],tid)
+                    self.assertTrue(get(failed_id)['label_printed_at'])
+                    self.assertEqual(get(failed_id)['card']['np'],1)
+                    with self.assertRaises(workflow.WorkflowError) as stale, server.database() as db:
+                        workflow.mark_labels_printed(db,actors['engineer'],dict(tasks=[tid,failed_id]))
+                    self.assertEqual(stale.exception.status,409)
+                    self.assertIsNone(get(tid)['label_printed_at'])
+                with server.database() as db:
+                    with self.assertRaisesRegex(workflow.WorkflowError,'перенесён в историю'):
+                        workflow.label_tasks(db,actors['engineer'],dict(tasks=[task]))
+                    self.assertEqual(workflow.label_tasks(db,actors['engineer'],dict(tasks=[tid]))[0]['id'],tid)
                 with self.assertRaises(workflow.WorkflowError):
                     send_card('inspector',[passed])
                 self.assertEqual(get(task)['act']['route']['stage'],'review')

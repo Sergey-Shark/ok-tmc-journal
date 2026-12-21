@@ -26,13 +26,27 @@ def initialize(connection):
     ''')
     connection.execute('BEGIN IMMEDIATE')
     if connection.execute("SELECT 1 FROM meta WHERE key='vk_staff_directory_seeded'").fetchone():
+        if not connection.execute("SELECT 1 FROM meta WHERE key='staff_heads_011'").fetchone():
+            connection.executemany("""
+                UPDATE staff_directory SET position=?
+                WHERE directory=? AND name_key=? AND position=?
+            """, [('Начальник цеха','acts','Соколов Илья Викторович'.casefold(),'Мастер участка'),
+                  ('Начальник ОТК','otk','Акулкин Сергей Михайлович'.casefold(),'Начальник отдела')])
+            connection.execute("INSERT INTO meta VALUES ('staff_heads_011','true')")
+        if not connection.execute("SELECT 1 FROM meta WHERE key='staff_master_011'").fetchone():
+            name = 'Щукин Владимир Леонидович'
+            connection.execute("""
+                INSERT OR IGNORE INTO staff_directory(directory,name,name_key,position)
+                VALUES ('acts',?,?,'Мастер участка')
+            """, (name,name.casefold()))
+            connection.execute("INSERT INTO meta VALUES ('staff_master_011','true')")
         return
     source = json.loads(SEED.read_text(encoding='utf-8'))
     connection.executemany('''
         INSERT OR IGNORE INTO staff_directory(directory,name,name_key,position,department) VALUES (?,?,?,?,?)
     ''', [(directory,name,name.casefold(),position,department) for directory in DIRECTORIES
            for name,position,department in source[directory]])
-    connection.execute("INSERT INTO meta VALUES ('vk_staff_directory_seeded','true')")
+    connection.execute("INSERT INTO meta VALUES ('vk_staff_directory_seeded','true'),('staff_heads_011','true'),('staff_master_011','true')")
 
 
 def catalog(connection):

@@ -324,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
                             raise workflow.WorkflowError('Файл не найден',404)
                         self.send(row[0],row[1],filename=None if row[1].startswith('image/') else quote(row[2],safe=''))
                         return
-                    data = workflow.list_tasks(connection,user)
+                    data = workflow.list_tasks(connection,user,review_session=bool(getattr(self,'review_users',None)))
                     if self.path == '/api/workflow':
                         if master:
                             data = workflow.master_workspace(data)
@@ -570,6 +570,11 @@ def initialize(source_path=None):
         ''')
         connection.executescript(workflow.SCHEMA)
         staff_directory.initialize(connection)
+        if not connection.execute("SELECT 1 FROM meta WHERE key='parallel_control_011'").fetchone():
+            for task,raw in connection.execute("""SELECT r.task,r.data FROM act_routes r
+                    JOIN control_acts a ON a.task=r.task WHERE a.status='open'""").fetchall():
+                workflow.advance_after_measures(connection,task,json.loads(raw))
+            connection.execute("INSERT INTO meta VALUES ('parallel_control_011','true')")
         initialized = connection.execute("SELECT 1 FROM meta WHERE key='headers'").fetchone()
     if not initialized:
         if source_path:
@@ -617,6 +622,9 @@ def create_review_users(connection, password):
         'design-ko': ('Лебедев Антон Игоревич','Инженер-конструктор','КО'),
         'deputy': ('Кузнецов Сергей Юрьевич','Зам. начальника управления по производству','АУП МПГ'),
         'designlead': ('Гончаров Александр Александрович','Главный конструктор',''),
+        'production': ('Щукин Владимир Леонидович','Мастер участка',''),
+        'shop': ('Соколов Илья Викторович','Начальник цеха','КиГО'),
+        'head': ('Акулкин Сергей Михайлович','Начальник ОТК','ОТК'),
         'engineer': ('Волков Павел Олегович','Инженер ОТК','ОТК'),
         'executor': ('Морозов Андрей Ильич','Мастер участка','Механический цех'),
     }
@@ -651,7 +659,7 @@ def create_review_users(connection, password):
                           manager=ids['review-techlead'+suffix]))
     for login,(_,position,department) in staff.items():
         role = 'design' if login=='design-ko' else login
-        links.append(dict(id=ids['review-'+login],roles=[role] if role in ('designlead','deputy') else sorted({role,'executor'}),
+        links.append(dict(id=ids['review-'+login],roles=[role] if role in ('designlead','deputy','shop','head','production') else sorted({role,'executor'}),
                           position=position,department=department,
                           manager=ids['review-designlead'] if role=='design' else None))
     act_people.save(connection,dict(rows=links),workflow.WorkflowError)
@@ -802,7 +810,6 @@ def seed_example_tasks():
     }
     for measure in measures:
         action('executor','measure-result',execution,dict(measure=measure['id'],**results[measure['category']]))
-    action('production','route',execution,dict(target='check',version=10))
     issued = task('Пример · Крышка корпуса DN200','УЧ-12')
     card(issued,1)
     action('engineer','act',issued,dict(direction='КиГО'))

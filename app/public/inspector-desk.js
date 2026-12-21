@@ -28,6 +28,11 @@ function inspectorDueBadge(due) {
 
 function inspectorLatestCard(task,tasks,today) {
   if (!task) return null;
+  if (task.repeat) {
+    const {parent,rounds}=repeatContext(task);
+    const prior=rounds.at(-2);
+    return prior ? tasks.find(t=>t.id===prior.task && t.card) || parent : parent;
+  }
   const profile = operationProfile(task.fields);
   if (!(profile.designation || profile.product) || !(profile.operation || profile.opNos.length)) return null;
   return tasks.filter(candidate=>candidate.id!==task.id && candidate.card?.date && candidate.card.date<=today &&
@@ -84,7 +89,7 @@ function inspectorQueue(inspections,task) {
 function inspectorWaitingQueue(inspections,current) {
   const waiting = inspections.filter(({task})=>task!==current);
   const items = waiting.map(({task,due},index)=>{
-    const description = ['№ '+task.id,controlOperation(task.fields),fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
+    const description = [task.repeat && repeatTitle(task),'№ '+task.id,controlOperation(task.fields),fmt(task.check_quantity)+' из '+fmt(task.quantity)+' шт.'];
     return '<li class="inspector-waiting-row"><span class="inspector-position">'+(index+1)+'</span><span class="inspector-waiting-info">'+
       '<strong>'+escape(task.fields.product)+'</strong><small>'+escape(description.filter(Boolean).join(' · '))+'</small></span>'+
       '<span class="inspector-created"><small>Создано</small>'+inspectorDateTime(task.created)+'</span>'+
@@ -111,7 +116,7 @@ function inspectorCards() {
 }
 
 function inspectorLabelCards() {
-  return inspectorCards().filter(task=>!inspectorUnprinted || !task.label_printed_at)
+  return inspectorCards().filter(task=>!task.label_replaced_by && (!inspectorUnprinted || !task.label_printed_at))
     .sort((a,b)=>b.card.date.localeCompare(a.card.date) || b.id-a.id);
 }
 
@@ -143,7 +148,12 @@ function inspectorLabels(ownerSelector='',compact=false) {
   const actions = '<div class="inspector-label-controls"><button type="button" class="button primary" data-label-action="print"'+
     (selected?'':' disabled')+'>'+icon('print')+'Печать ярлыков</button><button type="button" class="button secondary" data-label-action="printed"'+
     (selected?'':' disabled')+'>Отметить напечатанными</button></div>';
-  const results = groups.length?'<div class="inspector-results">'+groups.join('')+'</div>':empty('В выбранном списке ярлыков нет');
+  const archived=inspectorCards().filter(t=>t.label_replaced_by);
+  const history=archived.length?'<details class="label-history"><summary>История снятых ярлыков · '+fmt(archived.length)+'</summary>'+
+    archived.map(t=>'<div>'+resultLink(t.id)+' · НЕ БРАТЬ · '+day(t.card.date)+
+      '<br>'+escape(t.fields.drawing || t.fields.product)+'<br>Снят после '+resultLink(t.label_replaced_by)+
+      (t.label_printed_at?' · Печать отмечена':' · Без отметки о печати')+'</div>').join('')+'</details>':'';
+  const results = (groups.length?'<div class="inspector-results">'+groups.join('')+'</div>':empty('В выбранном списке ярлыков нет'))+history;
   if (compact) {
     return reportCard('Печать ярлыков','',tools+actions+results,
       '<small class="inspector-heading-meta">100 × 70 мм</small>');
