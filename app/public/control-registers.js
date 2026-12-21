@@ -262,24 +262,26 @@ function controlActsReport() {
     const decision = act.decision || 'Ещё не принято';
     const owner = stage.owners.join(', ') || '—';
     const late = act.measures.some(measure=>!measure.completed && measure.due && measure.due<controlData.today);
-    const since = (act.route?.events.at(-1)?.at || act.history?.at(-1)?.at || act.issued).slice(0,10);
-    return {stage:stage.label,area:fields.area || '—',decision,owner,late:late?'Да':'Нет',mine:stage.assigned?'Да':'Нет',
+    const due=act.route?.due;
+    const stageLate=due && due<controlData.today;
+    const since = act.route?.received || (act.route?.events.at(-1)?.at || act.history?.at(-1)?.at || act.issued).slice(0,10);
+    return {stage:stage.label,area:fields.area || '—',decision,owner,late:late||stageLate?'Да':'Нет',mine:stage.assigned?'Да':'Нет',
       open:act.status!=='approved',search:[act.number,fields.product,fields.lot,fields.area,task.request_id,owner].join(' '),
       cells:[actLink(task)+controlSub(day(act.issued)), escape(act.route?.direction || 'ОК'),
         '<div class="control-act-track" aria-hidden="true">'+Array.from({length:act.route?actPhases.length:6},(_,i)=>'<i'+(i<=(stage.phase??stage.index)?' class="current"':'')+'></i>').join('')+'</div>'+
           escape(stage.label)+(stage.assigned?controlSub('Ждёт вас'):''),
         escape(fields.area || '—')+controlSub(fields.lot)+requestLink(task.request_id),
-        escape(fields.product),fmt(task.card.np),outcome(decision),act.status==='approved'?'—':day(since)+(late?controlSub('Срок меры истёк'):''),
+        escape(fields.product),fmt(task.card.np),outcome(decision),act.status==='approved'?'—':day(since)+(due?controlSub((stageLate?'Просрочено · ':'Срок ')+day(due)):'')+(late?controlSub('Срок меры истёк'):''),
         escape(owner)]
     };
   });
   return controlRegistry('controlActs',[
     controlSummary('Акты в работе',controlCounts(records.filter(record=>record.open),record=>record.stage,'stage')),
     controlSummary('Решения по актам',controlCounts(records,record=>record.decision,'decision')),
-    controlSummary('Сроки мер',[['Просроченные меры',records.filter(record=>record.late==='Да').length,['late','Да']]]),
+    controlSummary('Сроки актов',[['Просрочен этап или мера',records.filter(record=>record.late==='Да').length,['late','Да']]]),
     ...(master?[]:[controlSummary('Ждут вас',[['Акты с вашим действием',records.filter(record=>record.mine==='Да').length,['mine','Да']]])])
   ],[registryColumn('Акт'),registryColumn('Вид'),registryColumn('Маршрут · этап','stage'),registryColumn('Участок · заявка','area'),
     registryColumn('Продукция'),registryColumn('НП, шт.'),registryColumn('Решение','decision'),
-    registryColumn('На этапе с · просрочка мер','late'),registryColumn('Сейчас у','owner'),...(master?[]:[registryColumn('Ждёт вас','mine')])],
+    registryColumn('На этапе с · срок','late'),registryColumn('Сейчас у','owner'),...(master?[]:[registryColumn('Ждёт вас','mine')])],
     master ? records : records.map(record=>({...record,cells:[...record.cells,record.mine]})));
 }

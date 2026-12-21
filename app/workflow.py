@@ -255,6 +255,35 @@ ACT_REVIEWED = 'Начато определение мер по акту ОК'
 ACT_SUBMITTED = 'Акт ОК передан на утверждение'
 
 
+def next_workday(start):
+    """Russian five-day week, fixed holidays and 2026 days off in lieu."""
+    day = dt.date.fromisoformat(start)
+    holidays = {(1,i) for i in range(1,9)} | {(2,23),(3,8),(5,1),(5,9),(6,12),(11,4)}
+    transfers = {'2026-01-09','2026-03-09','2026-05-11','2026-12-31'}
+    while True:
+        day += dt.timedelta(days=1)
+        if day.weekday()<5 and (day.month,day.day) not in holidays and day.isoformat() not in transfers:
+            return day.isoformat()
+
+
+def stage_dates(route, issued):
+    if route['stage']=='done':
+        return
+    start = issued
+    if route['events']:
+        stamp = dt.datetime.fromisoformat(route['events'][-1]['at'].replace('Z','+00:00'))
+        moscow = dt.timezone(dt.timedelta(hours=3))
+        start = (stamp.astimezone(moscow) if stamp.tzinfo else stamp).date().isoformat()
+    route['received'] = start
+    if route['stage'] in ('work','measures'):
+        return
+    if route['stage']=='inspection' and route.get('rechecks'):
+        # Keep the deadline agreed for assignments issued before this version.
+        route['due'] = route['rechecks'][-1]['due']
+    else:
+        route['due'] = next_workday(start)
+
+
 def list_tasks(connection, user, *, review_session=False):
     authorize(user, tuple(ROLES))
     sql = '''
@@ -321,6 +350,8 @@ def list_tasks(connection, user, *, review_session=False):
     for (id_, created, creator, assignee, name, due, qty, detail, card, entry, author, number, issued,
          status, decision, recheck, drafter, approver, creator_id, inspector_id,
          request_id, item_id, check_quantity, label_printed_at, started_at) in connection.execute(sql):
+        if id_ in routes and status=='open':
+            stage_dates(routes[id_],issued)
         card = json.loads(card) if card else None
         if card and 'review_inspector' in card:
             author,inspector_id = card['review_inspector'],card['review_inspector_id']
@@ -333,7 +364,7 @@ def list_tasks(connection, user, *, review_session=False):
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
                                    history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
-    return dict(tasks=items, requests=list_requests(connection,user,items),
+    return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=list_requests(connection,user,items),
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
@@ -626,7 +657,7 @@ def repeat_recipient(db,data):
 def assign_repeat(db,user,parent,number,route,event,data,source):
     recipient,name = repeat_recipient(db,data)
     inspector = recipient.get('inspector') or directory_inspector(db,recipient['directory_assignee'])
-    due = iso_date(data,'due')
+    due = next_workday(local_day().isoformat())
     issues = current_issues(route)
     if not issues:
         raise WorkflowError('Верните акт на оформление несоответствий')
@@ -922,8 +953,6 @@ def mutate(connection, user, operation, task_id, data, *, review_session=False):
                 if route['stage']=='check':
                     if data.get('inspector') or data.get('directory_assignee'):
                         fields.update(repeat_recipient(connection,data)[0])
-                    if data.get('due'):
-                        fields['due'] = iso_date(data,'due')
                 if route['stage'] in ACT_RECIPIENTS:
                     key,role = ACT_RECIPIENTS[route['stage']]
                     if data.get(key) is not None:

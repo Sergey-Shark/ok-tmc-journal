@@ -110,7 +110,7 @@ function engineerDesk() {
       foot:controlSub(day(task.card.date)),route:needsAct(task)?'workflow/'+task.id+'/act':'controlResults/'+task.id,
       action:needsAct(task)?'Оформить акт':'Открыть карту',tone:needsAct(task)?'red':task.card.np?'lilac':'mint'}),'Карт контроля пока нет')+
     engineerLane('Акты в работе',acts,task=>engineerCard({title:'Акт '+task.act.number,body:task.fields.product,
-      note:controlActStage(task).label,foot:controlSub(day(task.act.issued)),route:'controlActs/'+task.id,action:'Открыть акт',tone:'lilac'}),
+      note:controlActStage(task).label,foot:task.act.route?.due?engineerDeadline(task.act.route.due):controlSub('От '+day(task.act.issued)),route:'controlActs/'+task.id,action:'Открыть акт',tone:'lilac'}),
       'Актов в работе нет')+
     '<div class="engineer-labels">'+inspectorLabels(inspectorOwnerSelector(controlData.tasks,'Кто оформил карту'))+'</div></div>'+
     (measures.length?reportCard('Мои корректирующие меры',fmt(measures.length),employeeQueueTable(measures)):'');

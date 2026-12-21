@@ -201,7 +201,7 @@ function repeatAssignment(task) {
   const {options,hint}=inspectorChoices(selected,true);
   return '<div class="ae-note">Проверьте результаты всех мероприятий. Контролёр получит задание по оставшимся несоответствиям.</div>'+
     '<div class="ae-grid"><label>Контролёр ОТК *<select name="inspector" required><option value="">Выберите контролёра</option>'+
-    options+'</select>'+hint+'</label>'+textField('Срок контроля *','due',{type:'date',required:true,value:r.draft?.due||''})+'</div>'+
+    options+'</select>'+hint+'</label>'+textField('Срок контроля · 1 рабочий день','due',{type:'date',readOnly:true,value:controlData.next_workday})+'</div>'+
     (options?'':'<p>Добавьте контролёра в справочник сотрудников ОТК.</p>');
 }
 
@@ -379,6 +379,9 @@ function actEditor(task,actions) {
   const block=(title,summary,body)=>'<details><summary><b>'+title+'</b> '+escape(summary)+'</summary>'+body+'</details>';
   const fact=(label,value)=>'<div><small>'+label+'</small><b>'+escape(value || '—')+'</b></div>';
   const rounds=r.rechecks||[];
+  const returned=r.stage==='tech' && last?.stage==='inspection' && last.back;
+  const stepTitle=returned?'Повторное определение мер · цикл № '+(rounds.length+1):r.label;
+  const owners=r.owners.filter(name=>!own || name!==controlData.user.name);
   const roundCard=row=>repeatResult(row,r.events.find(e=>e.stage==='check' && e.task===row.task));
   const decisions=r.events.filter(e=>e.values.decision).map(e=>actEvent(r,e)).join('');
   const info=done?fact('Утвердил',act.approver)+fact('Дата',last && new Date(last.at).toLocaleDateString('ru-RU')):
@@ -399,11 +402,12 @@ function actEditor(task,actions) {
     escape(f.product)+' · '+r.direction+'</span><div>'+(own?'<button class="button ae-go" data-save-act>Сохранить</button>':'')+actions+'</div></div>'+
     actRibbon(task)+'<div class="ae-line">Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b> · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
     '<div class="ae-layout"><div class="ae-left"><section class="ae-panel">'+
-    (analysis?analysisSummary(r,own)+(own?'':issueSummary(r.issues||[])):'<h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(r.label))+'</h3>'+
-    (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b> · ':'Ответственный · ')+escape(r.owners.join(', '))+'</p>')+
+    (r.due?'<p class="ae-stage-date">На этапе с '+day(r.received)+' · <b class="'+(r.due<controlData.today?'red':'')+'">Срок этапа '+day(r.due)+'</b></p>':'')+
+    (analysis?analysisSummary(r,own)+(own?'':issueSummary(r.issues||[])):'<h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(stepTitle))+'</h3>'+
+    (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b>'+(owners.length?' · ':''):'Ответственный · ')+escape(owners.join(', '))+'</p>')+
     '<div class="ae-grid">'+fact(done?'Решение':'Карта контроля',done?r.decision:'ОК-КРК-'+task.id)+info+'</div>'+
     (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
-    (r.stage==='tech' && last?.stage==='inspection' && last.back?
+    (returned?
       '<div class="ae-note ae-return"><b>Повторный контроль не пройден.</b> Требуется повторно определить мероприятия и корректирующие действия.</div>':'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (prior && !review?actEvent(r,prior):'')+

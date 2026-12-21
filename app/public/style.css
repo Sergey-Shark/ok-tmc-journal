@@ -1190,3 +1190,7 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 
 .ae-note.ae-return {border-left-color:#ff8175;background:#452c39;color:#ffe1dc}
 .ae-return b {color:#ff948b}
+
+.desk-priority.tech-return {border-inline-start-color:#ff8175;background:linear-gradient(110deg,#3b2633,var(--card) 75%)}
+.desk-priority.tech-return .desk-priority-label,.desk-priority.tech-return h2+p,.queue-kind.tech-return {color:#ff948b;font-weight:750}
+.queue-kind.tech-return {background:#482a35;border-radius:6px;padding:4px 7px;white-space:normal}

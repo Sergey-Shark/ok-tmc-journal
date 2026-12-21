@@ -86,6 +86,14 @@ function queueDeadline(due,today=controlData.today) {
   return due===today ? 'today' : 'later';
 }
 
+function techAssignment(route) {
+  const last=route.events.at(-1);
+  const returned=route.stage==='tech' && last?.stage==='inspection' && last.back;
+  const received=route.received || '';
+  const elapsed=received?Math.max(0,(Date.parse(controlData.today)-Date.parse(received))/86400000):0;
+  return {returned,received,elapsed,label:returned?'↻ Повторное определение мер':route.label};
+}
+
 function employeeQueue() {
   const {user,tasks} = controlData;
   if (!user) return [];
@@ -102,10 +110,14 @@ function employeeQueue() {
     for (const measure of task.act.measures) {
       if (measure.owner===user.id && !measure.completed) items.push({task,kind:'measure',due:measure.due,measure});
     }
-    if (task.act.route?.options.some(o=>o.target!=='amend')) items.push({task,kind:'route',due:''});
+    if (task.act.route?.options.some(o=>o.target!=='amend')) {
+      const tech=user.role==='tech'?techAssignment(task.act.route):null;
+      items.push({task,kind:'route',due:task.act.route.due || '',tech});
+    }
     if (!task.act.route && isLead && task.act.measures.every(measure=>measure.completed)) items.push({task,kind:'approve',due:''});
   }
-  return items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') || b.task.id-a.task.id);
+  return items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999') ||
+    Number(!!b.tech?.returned)-Number(!!a.tech?.returned) || b.task.id-a.task.id);
 }
 
 function queueLink({task,kind,measure}) {
@@ -121,7 +133,9 @@ function employeeQueueTable(items, department = false) {
     ['Поручение','ТМЦ и операция','Документ','Срок','Отметка','Действие'];
   return reportTable(headers,items.map(item=>{
     const {task,kind,due,measure} = item;
-    const [label,action,glyph,tone] = queueTypes[kind];
+    const [defaultLabel,action,glyph,tone] = queueTypes[kind];
+    const label=item.tech?.label || defaultLabel;
+    const received=item.tech?.received?'<small class="queue-detail">Поступил '+day(item.tech.received)+' · Дней в работе: '+item.tech.elapsed+'</small>':'';
     const [deadline,color] = deadlineTypes[queueDeadline(due)];
     const details = [task.fields.mtp && 'МТП '+task.fields.mtp,task.fields.operation].filter(Boolean).join(' · ');
     if (department) {
@@ -137,7 +151,7 @@ function employeeQueueTable(items, department = false) {
       ];
     }
     return [
-      '<span class="queue-kind ' + tone + '">' + icon(glyph) + escape(label) + '</span>',
+      '<span class="queue-kind ' + (item.tech?.returned?'tech-return':tone) + '">' + (item.tech?.returned?'':icon(glyph)) + escape(label) + '</span>'+received,
       '<span class="queue-product">' + escape(task.fields.product) + '</span>' +
         (measure ? '<small class="queue-detail" title="' + escape(measure.description) + '">' + escape(measure.description) + '</small>'
           : details ? '<small class="queue-detail">' + escape(details) + '</small>' : ''),
@@ -187,15 +201,17 @@ function deskKpis(tiles) {
 function deskPriority(item) {
   if (!item) return reportCard('Следующее задание','',empty('Активных поручений пока нет'));
   const {task,kind,measure,due} = item;
-  const [label,action] = queueTypes[kind];
+  const [defaultLabel,action] = queueTypes[kind];
+  const label=item.tech?.label || defaultLabel;
   const [deadline,color] = deadlineTypes[queueDeadline(due)];
   const fields = task.fields;
-  const facts = [['Задание','№ '+task.id],['Операция',fields.operation],['Участок',fields.area],
+  const facts = [item.tech?['Акт',task.act.number]:['Задание','№ '+task.id],['Операция',fields.operation],['Участок',fields.area],
     ['В партии',fmt(task.quantity)+' шт.'],['Срок',due && day(due)]];
-  const instructions = measure?.description || (kind==='inspect' ? fields.instructions : '');
-  return '<article class="card chart-card desk-priority"><div class="desk-priority-label">' + icon('scan') +
+  if (item.tech?.received) facts.push(['Поступил',day(item.tech.received)],['Дней в работе',String(item.tech.elapsed)]);
+  const instructions = item.tech?.returned?'Повторный контроль не пройден. Определите новые мероприятия и корректирующие действия.':measure?.description || (kind==='inspect' ? fields.instructions : '');
+  return '<article class="card chart-card desk-priority'+(item.tech?.returned?' tech-return':'')+'"><div class="desk-priority-label">' + icon('scan') +
     'Следующее задание <span class="queue-deadline '+color+'">'+deadline+'</span></div><h2>'+escape(fields.product)+'</h2>' +
-    '<p>'+label+'</p><dl class="desk-facts">'+facts.filter(([,value])=>value).map(([name,value])=>
+    '<p>'+escape(label)+'</p><dl class="desk-facts">'+facts.filter(([,value])=>value).map(([name,value])=>
       '<div><dt>'+name+'</dt><dd>'+escape(value)+'</dd></div>').join('')+'</dl>' +
     (instructions ? '<p class="desk-instructions">' + escape(instructions) + '</p>' : '') +
     '<div class="actions"><a class="button primary" href="'+queueLink(item)+'">'+action+' '+icon('arrow')+'</a></div></article>';
@@ -217,11 +233,18 @@ function employeeDesk() {
   const completed = tasks.filter(task=>task.inspector_id===user.id && task.card?.date===today);
   const open = items.filter(item=>item.kind==='inspect').length;
   const measures = tasks.flatMap(task=>task.act?.measures || []).filter(measure=>measure.owner===user.id && measure.completed===today).length;
-  const workload = [['Карт оформлено',completed.length],['Проверено, шт.',completed.reduce((sum,task)=>sum+task.card.checked,0)],
+  const assigned=items.filter(i=>i.tech);
+  const workload = user.role==='tech' ? [
+    ['На определении мер без возврата с контроля',assigned.filter(i=>i.task.act.route.stage==='tech' && !i.tech.returned).length],
+    ['После повторного контроля',assigned.filter(i=>i.tech.returned).length],
+    ['Поступило сегодня в работу',assigned.filter(i=>i.tech.received===today).length],
+    ['Мои мероприятия в работе',items.filter(i=>i.kind==='measure').length],
+    ['Мер выполнено сегодня',measures]
+  ] : [['Карт оформлено',completed.length],['Проверено, шт.',completed.reduce((sum,task)=>sum+task.card.checked,0)],
     ['Выявлено НП, шт.',completed.reduce((sum,task)=>sum+task.card.np,0)],['Мер выполнено',measures]];
   const daySummary = '<dl class="desk-totals">'+workload.map(([name,count])=>
     '<div><dt>'+name+'</dt><dd>'+fmt(count)+'</dd></div>').join('')+'</dl>' +
-    (completed.length || open ? categoricalChart([['Карты оформлены сегодня',completed.length],
+    (user.role!=='tech' && (completed.length || open) ? categoricalChart([['Карты оформлены сегодня',completed.length],
       ['Задания без карты',open]],['#63c7a6','#a69bfb'],'заданий') : '');
   return deskHeader(false) + deskKpis(tiles) + '<div class="employee-desk-grid"><div>' +
     deskPriority(items.find(item=>item.kind!=='issued') || items[0]) +

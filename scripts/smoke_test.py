@@ -334,6 +334,18 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertIn('Повторный контроль завершён',route(db)['notices'][-1])
                 self.assertEqual(route(db)['stage'],'review')
 
+    def test_stage_deadlines(self):
+        for start,end in [('2026-12-21','2026-12-22'),('2026-12-25','2026-12-28'),
+                          ('2026-05-08','2026-05-12'),('2026-12-30','2027-01-11')]:
+            self.assertEqual(workflow.next_workday(start),end)
+        for stage in workflow.act_route.STAGES:
+            route = dict(stage=stage,events=[dict(at='2026-12-24T21:05:00+00:00')])
+            workflow.stage_dates(route,'2026-12-01')
+            self.assertEqual(route.get('due'),None if stage in ('done','work','measures') else '2026-12-28')
+        route = dict(stage='issued',events=[])
+        workflow.stage_dates(route,'2026-12-21')
+        self.assertEqual(route['due'],'2026-12-22')
+
     def test_act_v11(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'acts.sqlite3'
@@ -608,6 +620,8 @@ class JournalSmokeTest(unittest.TestCase):
                 step('engineer','inspection',**assignment)
                 tid = get(task)['act']['route']['rechecks'][-1]['task']
                 self.assertEqual(get(tid)['repeat']['parent'],task)
+                self.assertEqual(get(tid)['due'],workflow.next_workday(workflow.local_day().isoformat()))
+                self.assertEqual(get(task)['act']['route']['due'],get(tid)['due'])
                 self.assertEqual(get(tid)['check_quantity'],len(rows))
                 with self.assertRaises(workflow.WorkflowError):
                     step('engineer','inspection',**assignment)
