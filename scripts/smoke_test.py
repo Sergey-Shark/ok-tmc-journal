@@ -334,6 +334,27 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertIn('Повторный контроль завершён',route(db)['notices'][-1])
                 self.assertEqual(route(db)['stage'],'review')
 
+    def test_staff_heads(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'roles.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                db.execute("DELETE FROM meta WHERE key='staff_heads_011'")
+                db.execute("UPDATE staff_directory SET position='Мастер участка' WHERE directory='acts' AND name='Соколов Илья Викторович'")
+                db.execute("UPDATE staff_directory SET position='Начальник отдела' WHERE directory='otk' AND name='Акулкин Сергей Михайлович'")
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                people = workflow.act_people.directory(db)
+                for role,name,position in [('shop','Соколов Илья Викторович','Начальник цеха'),
+                                           ('head','Акулкин Сергей Михайлович','Начальник ОТК')]:
+                    person, = [v for v in people.values() if v['name']==name]
+                    self.assertEqual(person['roles'],[role])
+                    self.assertEqual(person['account'],role)
+                    for group in (['acts','otk'] if role=='head' else ['acts']):
+                        self.assertEqual(db.execute('SELECT position FROM staff_directory WHERE directory=? AND name=?',
+                                                    (group,name)).fetchall(),[(position,)])
+
     def test_stage_deadlines(self):
         for start,end in [('2026-12-21','2026-12-22'),('2026-12-25','2026-12-28'),
                           ('2026-05-08','2026-05-12'),('2026-12-30','2027-01-11')]:

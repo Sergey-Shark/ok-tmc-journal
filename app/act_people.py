@@ -22,7 +22,7 @@ HELP = {
     'deputy':'Согласует решение от производства', 'executor':'Выполняет персональные поручения',
 }
 # Suggestions for the seven reference entries, never automatic grants to accounts.
-SUGGEST = {'Начальник ОТК':['head'], 'Ведущий инженер ОТК':['engineer'],
+SUGGEST = {'Начальник цеха':['shop'], 'Начальник ОТК':['head'], 'Ведущий инженер ОТК':['engineer'],
            'Контролёр ОТК':['inspector'], 'Зам. начальника управления по производству (АУП МПГ)':['deputy'],
            'Главный конструктор':['designlead'], 'Инженер-конструктор':['design','executor'], 'Мастер участка':['production','executor'],
            'Специалист ОМТО':['executor']}
