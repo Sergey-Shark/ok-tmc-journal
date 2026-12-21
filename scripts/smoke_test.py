@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 import openpyxl
 
-from manage import Maintenance, write_json
+from manage import Maintenance, next_version, write_json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 import server
@@ -28,6 +28,11 @@ from reportlab.lib.pagesizes import A4, landscape
 
 
 class JournalSmokeTest(unittest.TestCase):
+    def test_release_numbering(self):
+        for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
+                                  ('1.0.0','1.1.0'), ('1.9.0','1.10.0'), ('1.10.0','2.0.0')]:
+            self.assertEqual(next_version(current), expected)
+
     def test_assignment_to_directory_employee_before_login_is_created(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'directory-assignment.sqlite3'

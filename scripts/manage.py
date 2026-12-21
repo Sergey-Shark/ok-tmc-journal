@@ -49,6 +49,14 @@ def write_json(path, value):
         pending.unlink(missing_ok=True)
 
 
+def next_version(current):
+    major, minor, _ = map(int, current.split('.'))
+    # Existing 0.11 and 0.12 installations also move to 1.0.
+    if minor >= 10:
+        return f'{major + 1}.0.0'
+    return f'{major}.{minor + 1}.0'
+
+
 def program_version(folder):
     version = read_json(folder / 'version.json')
     if not re.fullmatch(r'\d+\.\d+\.\d+', version.get('version', '')) or not version.get('notes'):
@@ -318,12 +326,22 @@ class Maintenance:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=('review', 'demo', 'accept', 'update', 'launch', 'release', 'test'))
+    parser.add_argument('action', choices=('review', 'demo', 'accept', 'update', 'launch', 'release', 'test', 'prepare'))
+    parser.add_argument('--notes', help='Описание нового выпуска для prepare')
     parser.add_argument('--home', type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument('--local', action='store_true', help=argparse.SUPPRESS)
     options = parser.parse_args()
     maintenance = Maintenance(options.home)
     try:
+        if options.action == 'prepare':
+            if not (options.notes or '').strip():
+                parser.error('Для prepare укажите описание выпуска в --notes.')
+            info = program_version(options.home)
+            number = next_version(info['version'])
+            info.update(version=number, display_version=number.rsplit('.', 1)[0], notes=options.notes.strip())
+            write_json(options.home / 'version.json', info)
+            print(f'Подготовлена версия {number}.')
+            return
         installed = read_json(maintenance.active)
         # Keep branch selection in the launcher even when an older release is active.
         if installed and not options.local and options.action not in ('launch', 'review'):
