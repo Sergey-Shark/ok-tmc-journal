@@ -97,22 +97,24 @@ function engineerRework(task) {
   const pending=act.measures.filter(m=>!m.completed);
   const production=['work','await_actions'].includes(r.stage);
   const mine=r.options.some(o=>o.target!=='amend' && !o.back);
-  const failed=r.stage==='tech' && last?.verdict==='Не соответствует';
+  const repeatFailed=last?.verdict==='Не соответствует';
+  const returnedToTech=r.stage==='tech' && repeatFailed;
+  const verdict=returnedToTech?'':last?.verdict;
   const labels={
     check:'Назначить повторный контроль', inspection:'У контролёра',
     await_actions:'Контроль пройден · ожидаются корректирующие действия',
     review:'Проверить результат', final:'На утверждении'
   };
-  const status=failed?'Не соответствует · у технолога':labels[r.stage] || r.label;
+  const status=returnedToTech?'Повторное несоответствие · у технолога':labels[r.stage] || r.label;
   const owners=production && pending.length ? pending.map(m=>m.name) :
     r.owners.flatMap(owner=>owner==='Инженер ОТК' && controlData.engineers?.length ? controlData.engineers : [owner]);
   const due=r.due || (production ? pending.map(m=>m.due).filter(Boolean).sort()[0] : '');
-  const cycle=Math.max(1,rounds.length,...act.measures.map(m=>(m.cycle ?? 0)+1));
+  const cycle=Math.max(1,rounds.length+(repeatFailed?1:0),...act.measures.map(m=>(m.cycle ?? 0)+1));
   const roles=r.owner_roles || [];
   const names=[...new Set(owners)].filter(name=>name && !roles.includes(name));
-  return {task,id:task.id,mine,status,cycle,due,rounds,roles,names,
+  return {task,id:task.id,mine,status,verdict,cycle,due,rounds,roles,names,
     progress:act.measures.length?(act.measures.length-pending.length)+' из '+act.measures.length:'—',
-    tone:failed?'red':r.stage==='review' && last?.verdict==='Соответствует'?'mint':mine?'amber':'lilac'};
+    tone:returnedToTech?'red':r.stage==='review' && last?.verdict==='Соответствует'?'mint':mine?'amber':'lilac'};
 }
 
 function reworkReadings({task,rounds}) {
@@ -138,12 +140,12 @@ function reworkOwner(row) {
 }
 
 function reworkCard(row) {
-  const {task,rounds,mine,cycle,tone,status,due}=row;
+  const {task,rounds,mine,cycle,tone,status,verdict,due}=row;
   const last=rounds.at(-1);
   return '<li><a class="engineer-item engineer-item-'+tone+' rework-card" href="#controlActs/'+task.id+'">'+
     '<strong>Акт '+escape(task.act.number)+'</strong> · Цикл '+cycle+
     '<p class="rework-status">'+escape(status)+'</p><b>'+escape(task.fields.product)+'</b>'+
-    (last?controlSub((last.verdict?'ОК-КРК-':'Задание № ')+last.task+(last.verdict?' · '+last.verdict:'')):'')+
+    (last?controlSub((last.verdict?'ОК-КРК-':'Задание № ')+last.task+(verdict?' · '+verdict:'')):'')+
     '<div class="control-sub">'+reworkOwner(row)+'</div>'+'<div class="engineer-item-foot">'+(engineerDeadline(due)||'Без срока')+
     '<span class="button '+(mine?'primary':'secondary')+'">Открыть акт →</span></div></a></li>';
 }
@@ -171,11 +173,10 @@ function reworkPanel(rows,expanded) {
     ['Акт','Изделие и операция','Этап','История замеров','Меры','Ответственный','Срок','Действие']
     .map(label=>'<th>'+label+'</th>').join('')+'</tr></thead><tbody>'+
     visible.map(row=>{
-      const {task,cycle,status,progress,rounds,due,mine}=row;
-      const last=rounds.at(-1);
+      const {task,cycle,status,verdict,progress,rounds,due,mine}=row;
       return '<tr class="engineer-item-'+row.tone+'"><td><b>'+escape(task.act.number)+'</b>'+controlSub('Цикл '+cycle)+'</td><td>'+
         escape(task.fields.product)+controlSub(controlOperation(task.fields))+'</td><td class="rework-status">'+escape(status)+
-        controlSub(last?.verdict)+'</td><td>'+reworkReadings(row)+
+        controlSub(verdict)+'</td><td>'+reworkReadings(row)+
         rounds.filter(r=>r.verdict).map(r=>resultLink(r.task)).join(' · ')+
         '</td><td>'+progress+'</td><td>'+reworkOwner(row)+'</td><td>'+(engineerDeadline(due)||'—')+
         '</td><td><a class="button '+(mine?'primary':'secondary')+'" href="#controlActs/'+task.id+'">Открыть акт</a></td></tr>';
