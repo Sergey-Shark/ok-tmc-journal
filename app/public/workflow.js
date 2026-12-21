@@ -76,7 +76,7 @@ const queueTypes = {
 const deadlineTypes = {
   late:['Просрочено','red'],
   today:['На сегодня','amber'],
-  later:['Срок впереди','mint'],
+  later:['Срок не наступил','mint'],
   undated:['Без срока','muted']
 };
 
@@ -234,7 +234,7 @@ function employeeDesk() {
     ['all','Всего в очереди',fmt(items.length),'journal','lilac'],
     ['late','Просрочено',fmt(buckets.late),'defects','red'],
     ['today','На сегодня',fmt(buckets.today),'calendar','amber'],
-    ['later','Срок впереди',fmt(buckets.later),'clock','mint'],
+    ['later',deadlineTypes.later[0],fmt(buckets.later),'clock','mint'],
     ['undated','Без срока',fmt(buckets.undated),'scan','muted']
   ];
   const filtered = deskFilter==='all' ? items : items.filter(item=>queueDeadline(item.due)===deskFilter);

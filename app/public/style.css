@@ -285,6 +285,8 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .queue-product { display: block; font-weight: 750; }
 .queue-detail { display: block; max-width: clamp(210px,19vw,470px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 3px; color: var(--muted); }
 .queue-date, .queue-reference { font-variant-numeric: tabular-nums; }
+.employee-desk-grid .report-scroll th, .employee-desk-grid .queue-date { white-space: nowrap; }
+.employee-desk-grid .queue-deadline { overflow-wrap: normal; }
 #task-detail, #task-card, #task-act { scroll-margin-top: 12px; }
 @media (max-width: 1030px) {
   .queue-kpis { grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); }
