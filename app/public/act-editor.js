@@ -256,6 +256,7 @@ function actInputs(task) {
     (r.stage==='deputy' && r.direction==='КиГО' && r.decision==='Доработать'?
       '<div class="ae-note">Цех подтвердил возможность доработки. Оцените её целесообразность и согласуйте меры или верните их в цех на пересмотр.</div>':'')+
     (r.stage==='analysis' && primary.length?classification(r):'')+
+    (planning && r.rechecks?.length?'<h4>Мероприятия · Цикл № '+(r.rechecks.length+1)+'</h4>':'')+
     (planning?'<fieldset class="ap-editor" aria-label="Мероприятия" '+(locked?'disabled':'')+'>'+
       '<div class="ae-note">Чтобы добавить мероприятия, сначала выберите решение по акту.</div>'+
       measureTables(r,true)+'</fieldset>':'')+
@@ -373,6 +374,22 @@ function actMeasureRows(task,measures,title) {
     }).join('');
 }
 
+function failedMeasurements(task) {
+  const {issues=[],rechecks=[]}=task.act.route;
+  return issues.map((issue,index)=>{
+    const latest=repeatFinding(rechecks.at(-1),issue,index);
+    if (!latest || latest.ok) return '';
+    const readings=primaryReadings(task.card,issue.serial);
+    const primary=ambiguousReading(issues,issue,readings)?null:readings[0];
+    const series=[primary?.fact,...rechecks.map(row=>repeatFinding(row,issue,index)?.fact)].filter(Boolean);
+    const label='Изделие № '+issue.serial+' · НП № '+(index+1)+' · '+issue.defect;
+    const requirement=primary?.parameter?.replace(/не более\s+/i,'≤ ');
+    return '<div>'+escape(label)+' · <b>'+escape(series.join(' → '))+'</b>'+
+      (requirement?' · Норма '+escape(requirement):'')+
+      (primary?'':' · Первичные замеры в карте '+resultLink(task.id))+'</div>';
+  }).join('');
+}
+
 function actEditor(task,actions) {
   const {act,fields:f,card:c}=task, r=act.route, last=r.events.at(-1);
   const [phase,,,color]=actPhases[actPhaseIndex(r)];
@@ -382,6 +399,9 @@ function actEditor(task,actions) {
   const fact=(label,value)=>'<div><small>'+label+'</small><b>'+escape(value || '—')+'</b></div>';
   const rounds=r.rechecks||[];
   const returned=r.stage==='tech' && last?.stage==='inspection' && last.back;
+  const pendingCycle=!r.decision && rounds.at(-1)?.verdict==='Не соответствует';
+  const decisionLine=pendingCycle?'Решение по циклу № '+(rounds.length+1)+' — <b class="gold">Ожидается</b>':
+    'Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b>';
   const repeatApproval=['techlead','designlead'].includes(r.stage) && rounds.length>0;
   const designRepeat=r.stage==='design' && rounds.length>0;
   const stepTitle=designRepeat?'Повторное определение мер · цикл № '+(rounds.length+1):repeatApproval?'Повторное согласование мер · цикл № '+(rounds.length+1):returned?'Повторное определение мер · цикл № '+(rounds.length+1):r.label;
@@ -405,7 +425,7 @@ function actEditor(task,actions) {
   return '<div class="ae'+(analysis?' analysis':'')+'" data-act="'+task.id+'"><div class="ae-bar">'+controlLink('controlActs','← Все акты')+
     '<h2>Акт несоответствия ОК № '+escape(act.number)+' от '+day(act.issued)+'</h2><span class="ae-badge" style="background:'+color+'">'+escape(phase)+'</span><span>'+
     escape(f.product)+' · '+r.direction+'</span><div>'+(own?'<button class="button ae-go" data-save-act>Сохранить</button>':'')+actions+'</div></div>'+
-    actRibbon(task)+'<div class="ae-line">Решение по акту <b class="'+tone+'">'+escape(r.decision || 'Ещё не принято')+'</b> · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
+    actRibbon(task)+'<div class="ae-line">'+decisionLine+' · '+escape(controlOperation(f))+' · '+requestLink(task.request_id)+'</div>'+
     '<div class="ae-layout"><div class="ae-left"><section class="ae-panel">'+
     (r.due?'<p class="ae-stage-date">На этапе с '+day(r.received)+' · <b class="'+(r.due<controlData.today?'red':'')+'">Срок этапа '+day(r.due)+'</b></p>':'')+
     (analysis?analysisSummary(r,own)+(own?'':issueSummary(r.issues||[])):'<h3>'+(done?'Итог акта':(own?'Ваш шаг · ':'Текущий этап · ')+escape(stepTitle))+'</h3>'+
@@ -413,7 +433,7 @@ function actEditor(task,actions) {
     '<div class="ae-grid">'+fact(done?'Решение':'Карта контроля',done?r.decision:'ОК-КРК-'+task.id)+info+'</div>'+
     (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
     (returned?
-      '<div class="ae-note ae-return"><b>Повторный контроль не пройден.</b> Требуется повторно определить мероприятия и корректирующие действия.</div>':'')+
+      '<div class="ae-note ae-return"><b>Повторный контроль не пройден.</b> Требуется повторно определить мероприятия и корректирующие действия.'+failedMeasurements(task)+'</div>':'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
     (repeatApproval || designRepeat?cycleHistory+'<h4>'+(designRepeat?'Решение конструктора':'На согласовании')+' · цикл № '+(rounds.length+1)+'</h4>':'')+
     (prior && !review?actEvent(r,prior):'')+
