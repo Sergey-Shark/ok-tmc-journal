@@ -188,7 +188,7 @@ function estimateTable(r,event=null) {
       const toggle=edit && items.length>1?'<input type="checkbox" aria-label="Применить мероприятие к НП" '+(active?'checked':'')+'>':'';
       const value=edit?'<label>'+r.fields[key]+(key==='cost'?'<input inputmode="decimal" value="'+escape(row?.cost||'')+'">':
         '<textarea maxlength="3000" rows="2">'+escape(row?.resources||'')+'</textarea>')+'</label>'+
-        '<label>Срок доработки<input type="date" value="'+escape(row?.term||'')+'"></label>':
+        '<label>Срок доработки<input type="date" value="'+escape(row?.term||m.due||'')+'"></label>':
         '<div><small>'+r.fields[key]+'</small>'+escape(row[key])+'</div><div><small>Срок доработки</small>'+day(row.term)+'</div>';
       return '<div class="ae-estimate" data-issue="'+i+'" data-measure-index="'+j+'"><div>'+toggle+
         '<b>'+escape(planKinds[m.category])+'</b><div>'+escape(m.description)+'</div><small>Автор · '+escape(m.author)+'</small></div>'+
