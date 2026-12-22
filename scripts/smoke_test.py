@@ -982,6 +982,10 @@ class JournalSmokeTest(unittest.TestCase):
                         with browser.open(origin+link) as page:
                             self.assertEqual(page.url,origin+'/')
                         self.assertEqual(data()['user']['role'],'admin')
+                        self.assertFalse(data()['persistent_demo'])
+                        with self.assertRaises(HTTPError):
+                            browser.open(Request(origin+'/api/demo-reset',data=b'',
+                                         headers={'Origin':origin,'X-Reset-Demo':'confirm'}))
                         with self.assertRaises(HTTPError):
                             urlopen(origin+link)
                         with server.database() as db:
@@ -1004,6 +1008,67 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     self.assertEqual(workflow.employee(db,handler.current)[2],'admin')
 
+    def test_demo_resume_and_reset(self):
+        import desktop
+        from http.cookiejar import CookieJar
+        from urllib.error import HTTPError
+        from urllib.request import build_opener, HTTPCookieProcessor
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/'.updates'/'review-demo-saved'/'journal.sqlite3'
+            revision = '0123456789ab'
+            def launch():
+                write_json(path.with_name('review-window.json'),
+                           dict(revision=revision, login='review-admin', db=str(path.resolve())))
+                return desktop.window_handler()
+
+            with patch.object(server,'DB',path), patch.object(desktop,'DB',path), patch.dict(
+                    os.environ,JOURNAL_REVIEW=revision,JOURNAL_DEMO='1'):
+                server.initialize()
+                write_json(path.with_name('demo.json'),dict(source=revision))
+                with server.database() as db:
+                    server.create_review_users(db,'Test-only-password')
+                    engineer = db.execute("SELECT id FROM employees WHERE role='engineer'").fetchone()[0]
+                fresh = path.with_name('clean.sqlite3')
+                from manage import copy_database
+                copy_database(path, fresh)
+                with server.database() as db:
+                    db.execute("INSERT INTO meta VALUES ('progress','true')")
+                for visit in range(2):
+                    handler,link = launch()
+                    with ThreadingHTTPServer(('127.0.0.1',0),handler) as http:
+                        origin = f'http://127.0.0.1:{http.server_port}'
+                        threading.Thread(target=http.serve_forever,daemon=True).start()
+                        browser = build_opener(HTTPCookieProcessor(CookieJar()))
+                        def post(action,headers=None):
+                            with browser.open(Request(origin+'/api/'+action,data=b'',
+                                    headers={'Origin':origin,**(headers or {})})) as response:
+                                self.assertEqual(response.status,200)
+                        try:
+                            with browser.open(origin+link):
+                                pass
+                            if visit==0:
+                                post('review-user/'+str(engineer))
+                                post('demo-route',{'X-Demo-User':str(engineer),'X-Demo-Route':'#desk/rework'})
+                                continue
+                            self.assertEqual(handler.current,engineer)
+                            with browser.open(origin+'/api/data') as response:
+                                self.assertTrue(json.load(response)['persistent_demo'])
+                            with self.assertRaises(HTTPError):
+                                post('demo-reset')
+                            with server.database() as db:
+                                self.assertEqual(dict(db.execute("SELECT * FROM demo_state"))['demo_route'],'#desk/rework')
+                                self.assertTrue(db.execute("SELECT 1 FROM meta WHERE key='progress'").fetchone())
+                            def rebuild(args,**kw):
+                                copy_database(fresh,Path(kw['env']['JOURNAL_DB']))
+                            with patch.object(desktop.subprocess,'run',side_effect=rebuild):
+                                post('demo-reset',{'X-Reset-Demo':'confirm'})
+                            with server.database() as db:
+                                self.assertFalse(db.execute("SELECT 1 FROM meta WHERE key='progress'").fetchone())
+                                self.assertEqual(workflow.employee(db,handler.current)[2],'admin')
+                                self.assertFalse(db.execute('SELECT 1 FROM demo_state').fetchone())
+                        finally:
+                            http.shutdown()
+
     def test_examples_use_same_program_as_regular_launch(self):
         for installed in (True, False):
             with self.subTest(installed=installed), tempfile.TemporaryDirectory() as temp:
@@ -1022,21 +1087,34 @@ class JournalSmokeTest(unittest.TestCase):
                 (maintenance.repo / 'HEAD').touch()
                 executable = Path(sys.executable)
 
+                def seed(folder, executable, path, sha, examples):
+                    self.assertTrue(examples)
+                    path.write_bytes(b'initial')
+
                 with (patch.object(maintenance, 'python', return_value=executable),
                       patch.object(maintenance, 'sync', return_value='b' * 40) as sync,
-                      patch.object(maintenance, 'prepare_review') as prepare,
+                      patch.object(maintenance, 'prepare_review', side_effect=seed) as prepare,
                       patch.object(maintenance, 'start_window') as start):
                     maintenance.launch()
                     maintenance.demo()
-                regular, demo = start.call_args_list
+                    saved = start.call_args.args[2]
+                    saved.write_bytes(b'progress')
+                    maintenance.demo()
+                    self.assertEqual(saved.read_bytes(), b'progress')
+                    maintenance.db, real = saved, maintenance.db
+                    with self.assertRaises(RuntimeError):
+                        maintenance.demo()
+                    maintenance.db = real
+                regular, demo, resumed = start.call_args_list
+                self.assertEqual(demo, resumed)
                 self.assertEqual(regular.args, (folder, executable, maintenance.db))
                 self.assertEqual(demo.args[:2], regular.args[:2])
                 demo_db = demo.args[2]
                 self.assertNotEqual(demo_db, maintenance.db)
-                self.assertFalse(demo_db.parent.exists())
+                self.assertEqual(demo_db.parent.name, 'review-demo-saved')
                 self.assertEqual(maintenance.db.read_bytes(), b'working journal')
                 self.assertEqual(demo.kwargs, {'review': sha[:12], 'demo': True})
-                prepare.assert_called_once_with(folder, executable, demo_db, sha, examples=True)
+                prepare.assert_called_once()
                 self.assertEqual(sync.call_count, int(not installed))
 
 

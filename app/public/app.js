@@ -110,7 +110,7 @@ async function refresh() {
     if (issue.status!==401) throw issue;
     data = {headers:[]};
     for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
-    for (const id of ['operator','add','import','sign-out','session-name','app-version','review-user']) document.getElementById(id).hidden=true;
+    for (const id of ['operator','add','import','sign-out','session-name','app-version','review-user','demo-reset']) document.getElementById(id).hidden=true;
     $('#main').classList.remove('analytics-page','journal-page');
     await sessionLogin();
     return;
@@ -122,6 +122,7 @@ async function refresh() {
   $('#sign-out').hidden = !data.shared || Boolean(data.review_users);
   const picker=$('#review-user');
   picker.hidden=!data.review_users;
+  $('#demo-reset').hidden=!data.persistent_demo;
   if (data.review_users) {
     picker.replaceChildren(...data.review_users.map(p=>new Option(p.label,p.id)));
     picker.value=String(data.user.id);
@@ -783,6 +784,39 @@ $('#main').addEventListener('click', event => {
   if (action || column!==undefined || code) render();
   if (code && selectedCode) $('.records-card').scrollIntoView({block:'start',behavior:'smooth'});
 });
+
+let savingScreen = Promise.resolve();
+function rememberScreen() {
+  if (!data.persistent_demo) return;
+  const headers={'X-Demo-Route':location.hash || '#desk','X-Demo-User':String(data.user.id)};
+  savingScreen = savingScreen.then(()=>request('demo-route',{method:'POST',headers,keepalive:true}))
+    .catch(()=>notify('Не удалось запомнить открытый раздел',true));
+}
+window.addEventListener('hashchange',rememberScreen);
+
+$('#demo-reset').onclick = async event=>{
+  if (!confirm('Сбросить базу с примерами? Все изменения в учебной базе будут удалены. Рабочая база останется без изменений.')) return;
+  const button=event.currentTarget;
+  button.disabled=true;
+  button.textContent='Восстанавливаем примеры…';
+  const progress=document.createElement('dialog');
+  progress.textContent='Восстанавливаем базу с примерами. Дождитесь открытия рабочего стола.';
+  progress.oncancel=event=>event.preventDefault();
+  document.body.append(progress);
+  progress.showModal();
+  try {
+    await savingScreen;
+    await request('demo-reset',{method:'POST',headers:{'X-Reset-Demo':'confirm'}});
+    history.replaceState(null,'','#desk');
+    location.reload();
+  } catch (issue) {
+    button.disabled=false;
+    button.textContent='Сбросить базу с примерами';
+    progress.close();
+    progress.remove();
+    notify(issue.message,true);
+  }
+};
 
 $('#review-user').onchange = async event=>{
   const picker=event.target;
