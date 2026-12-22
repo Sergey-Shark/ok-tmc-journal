@@ -22,14 +22,16 @@ function actRibbon(task) {
   const current=actPhaseIndex(r);
   return '<div class="ae-path">'+actPhases.map(([title,keys,owner],i)=>{
     if (keys.includes('estimate')) owner=(r.direction==='ЗРА'?'Менеджер проекта':'Начальник цеха')+', ЗНУ';
-    const event=r.events.slice().reverse().find(e=>keys.includes(e.stage) && !e.back);
+    const sent=keys.includes('final') && r.stage==='done';
+    const event=sent?r.events.at(-2):r.events.slice().reverse().find(e=>keys.includes(e.stage) && !e.back);
+    if (sent) title='Передано на утверждение';
     const skip=((keys.includes('work') && !r.plan?.length && !act.measures.length) || keys.includes('check')) && !r.reworked &&
       ['Брак','Допустить'].includes(r.decision) && current>=actPhaseIndex({stage:'estimate'});
     if (keys.includes('work') && ['check','inspection','await_actions'].includes(r.stage) && act.measures.some(m=>!m.completed))
       return '<div><b>Коррекция выполнена</b><small>Корректирующие действия в работе</small></div>';
     const state=skip?'skip':i<current || r.stage==='done'?'done':i===current?'now':'';
     if (state==='now') title=escape(r.label);
-    if (state==='done' && event?.stage==='review') title=escape(event.title);
+    if (!sent && state==='done' && event?.stage==='review') title=escape(event.title);
     if (keys.includes('head') && state==='done') title='Согласовано в ОТК';
     const info=skip?'Не требуется · '+r.decision:!i && state==='done' && !event?day(act.issued)+' · '+act.author:
       state==='now'?r.owners.join(', '):state==='done' && event?new Date(event.at).toLocaleDateString('ru-RU')+' · '+event.actor:
@@ -83,8 +85,26 @@ function actField(label,value,cls='') {
   return '<div class="ae-field '+cls+'"><strong>'+escape(label)+'</strong><span>'+escape(value)+'</span></div>';
 }
 
-function issueSummary(rows) {
-  return rows.map(row=>'<article class="ae-finding"><b>'+escape([row.serial && 'Изделие № '+row.serial,row.defect,row.description].filter(Boolean).join(' · '))+'</b>'+
+function resolvedIssues(route) {
+  const resolved=new Set();
+  if (route.stage!=='done') return resolved;
+  for (const round of route.rechecks || []) {
+    for (const finding of round.findings || []) {
+      const issue=route.issues?.[finding.index];
+      if (!issue || issue.defect!==finding.defect || normalize(issue.serial)!==normalize(finding.serial)) continue;
+      if (finding.ok) resolved.add(finding.index);
+      else resolved.delete(finding.index);
+    }
+  }
+  return resolved;
+}
+
+function resolvedBadge(resolved,index) {
+  return resolved?.has(index)?' <span class="ae-badge green">✓ Устранено</span>':'';
+}
+
+function issueSummary(rows,resolved) {
+  return rows.map((row,index)=>'<article class="ae-finding"><b>'+escape([row.serial && 'Изделие № '+row.serial,row.defect,row.description].filter(Boolean).join(' · '))+resolvedBadge(resolved,index)+'</b>'+
     [['Код причины НП',row.cause],['Код дефекта НП',row.defect]].map(([label,code])=>
       actField(label,[code || 'Не указан',data[label]?.[code]].filter(Boolean).join(' · '))).join('')+'</article>').join('');
 }
@@ -364,7 +384,7 @@ function cycleEvents(act,cycle) {
   return entries;
 }
 
-function actMaterials(task,cycles) {
+function actMaterials(task,cycles,resolved) {
   const {card,act}=task, r=act.route;
   let eventCount=0;
   const history=cycles.slice().reverse().map((cycle,index)=>{
@@ -379,7 +399,7 @@ function actMaterials(task,cycles) {
     '<div class="ae-grid"><div><small>Карта контроля</small>'+resultLink(task.id)+'</div><div><small>Итог</small><span class="ae-badge red">Не соответствует</span></div></div>'+
     '<div class="ae-grid"><div><small>В партии</small>'+fmt(task.quantity)+'</div><div><small>Проверено</small>'+fmt(card.checked)+'</div><div><small>Изделий с НП</small>'+fmt(card.np)+'</div></div>'+
     (r.issues?groupedIssues(r.issues).map(group=>'<h4>Изделие № '+escape(group[0].row.serial)+' · Несоответствий '+group.length+'</h4>'+
-      group.map(({row,index})=>'<article><b class="red">'+(index+1)+'. '+escape(row.defect)+' · '+escape(row.description)+'</b></article>').join('')).join(''):'')+
+      group.map(({row,index})=>'<article><b class="red">'+(index+1)+'. '+escape(row.defect)+' · '+escape(row.description)+resolvedBadge(resolved,index)+'</b></article>').join('')).join(''):'')+
     '<h4>Данные контролёра</h4><p>'+escape(card.description)+'</p>'+
     card.measurements.map(m=>'<div class="ae-reading"><div><small>Параметр</small>'+escape(m.parameter)+'<small>'+escape(m.tool)+'</small></div>'+
       '<div><small>Факт</small>'+escape(['first','middle','last'].filter(k=>m[k+'_value']).map(k=>[m[k],m[k+'_value']].filter(Boolean).join(' — ')).filter(Boolean).join(' · ') || '—')+
@@ -502,10 +522,15 @@ function actEditor(task,actions) {
   const owners=r.owners.filter(name=>!own || name!==controlData.user.name);
   const cycleHistory=actCycles(task,cycles);
   const decisions=r.events.filter(e=>e.values.decision).map(e=>actEvent(r,e)).join('');
-  const info=done?fact('Утвердил',act.approver)+fact('Дата',last && new Date(last.at).toLocaleDateString('ru-RU')):
+  const resolved=resolvedIssues(r);
+  const confirmed=done && r.decision==='Доработать' && rounds.at(-1)?.verdict==='Соответствует' &&
+    r.issues?.length && resolved.size===r.issues.length;
+  const approvedAt=done && last?.at?new Date(last.at).toLocaleString('ru-RU'):'';
+  const info=done?(confirmed?'<div><small>Итоговый результат</small><b class="green">Соответствие подтверждено</b></div>':'')+
+    fact('Утвердил',act.approver)+fact('Дата и время утверждения',approvedAt):
     fact('НП из проверенных',c.np+' из '+c.checked+' шт.')+fact('Подготовил',act.author);
   const blocks=block('Блок 1 · ТМЦ',f.product,'<div class="ae-grid">'+Object.entries(f).filter(([k,v])=>v).map(([k,v])=>fact(taskFields[k]||k,v)).join('')+'</div>')+
-    block('Блок 2 · Несоответствия',r.issues?'Строк · '+r.issues.length:c.description,r.issues?issueSummary(r.issues):'<p>'+escape([...c.causes,...c.defects].map(code=>[code,data['Код дефекта НП']?.[code]||data['Код причины НП']?.[code]].filter(Boolean).join(' · ')).join(', '))+'</p>')+
+    block('Блок 2 · Несоответствия',r.issues?'Строк · '+r.issues.length:c.description,r.issues?issueSummary(r.issues,resolved):'<p>'+escape([...c.causes,...c.defects].map(code=>[code,data['Код дефекта НП']?.[code]||data['Код причины НП']?.[code]].filter(Boolean).join(' · ')).join(', '))+'</p>')+
     block('Блок 3 · Решения и меры',r.decision || 'Ожидает решения',decisions || 'Решений пока нет')+
     block('Блок 4 · Результаты после доработки',rounds.length?'Проверок · '+rounds.length+' · '+(rounds.at(-1).verdict || 'Ожидается результат'):act.recheck || 'Результаты повторного контроля',
       r.events.filter(e=>e.stage!=='inspection' && (e.values.check || e.values.work)).map(e=>actEvent(r,e)).join('')+
@@ -525,7 +550,7 @@ function actEditor(task,actions) {
     (done?'':'<p>'+(own?'Действуете вы · <b>'+escape(controlData.user.name)+'</b>'+(owners.length?' · ':''):'Ответственный · ')+escape(owners.join(', '))+'</p>')+
     reworkSummary(task,cycles)+
     '<div class="ae-grid">'+fact(done?'Решение':'Карта контроля',done?r.decision:'ОК-КРК-'+task.id)+info+'</div>'+
-    (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues):'')+
+    (r.issues && !['correct','issued'].includes(r.stage)?issueSummary(r.issues,resolved):'')+
     (returned?
       '<div class="ae-note ae-return"><b>Повторный контроль не пройден.</b> Требуется повторно определить мероприятия и корректирующие действия.'+failedMeasurements(task)+'</div>':'')+
     (last?.values.reason?'<div class="ae-note">Замечания · '+escape(last.values.reason)+'</div>':'')+
@@ -536,12 +561,12 @@ function actEditor(task,actions) {
     (repeatApproval || designRepeat?'':cycleHistory)+
     (done?'<article class="ae-approval"><span class="ae-badge green">Акт утверждён</span>'+
       actField('Утвердил',act.approver || last?.actor || '—')+
-      (last?.at?actField('Дата и время',new Date(last.at).toLocaleString('ru-RU')):'')+
+      (approvedAt?actField('Дата и время',approvedAt):'')+
       (last?.values.note?actField('Комментарий',last.values.note):'')+'</article>':'')+
     (r.stage==='await_actions'?'<div class="ae-note ae-approval-blocked" role="status">'+
       '<strong>Передача на утверждение заблокирована</strong>'+
       'Контроль пройден. Чтобы передать акт на утверждение, завершите все корректирующие действия.</div>':'')+
-    actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task,cycles)+'</div></div>';
+    actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task,cycles,resolved)+'</div></div>';
 }
 
 document.addEventListener('keydown',e=>{
