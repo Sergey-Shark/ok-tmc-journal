@@ -507,7 +507,9 @@ function actEditor(task,actions) {
       actField('Утвердил',act.approver || last?.actor || '—')+
       (last?.at?actField('Дата и время',new Date(last.at).toLocaleString('ru-RU')):'')+
       (last?.values.note?actField('Комментарий',last.values.note):'')+'</article>':'')+
-    (r.stage==='await_actions'?'<div class="ae-note">Контроль пройден. Передать акт на утверждение можно после выполнения всех корректирующих действий.</div>':'')+
+    (r.stage==='await_actions'?'<div class="ae-note ae-approval-blocked" role="status">'+
+      '<strong>Передача на утверждение заблокирована</strong>'+
+      'Контроль пройден. Чтобы передать акт на утверждение, завершите все корректирующие действия.</div>':'')+
     actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task,cycles)+'</div></div>';
 }
 

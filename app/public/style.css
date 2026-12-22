@@ -1235,6 +1235,8 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .engineer-item:has(.repeat-badge)>strong {color:var(--repeat-color,#ffca5b)}
 .repeat-badge span {text-decoration:underline;text-underline-offset:2px}
 
+.ae-note.ae-approval-blocked {margin-top:12px;padding:12px 14px;border:1px solid #ff8175;border-left-width:5px;border-radius:8px;background:#452c39;color:#fff1ee}
+.ae-approval-blocked strong {display:block;margin-bottom:4px;font-size:1.12em;font-weight:800;color:#ff998e}
 .ae-note.ae-return {border-left-color:#ff8175;background:#452c39;color:#ffe1dc}
 .ae-return b {color:#ff948b}
 
