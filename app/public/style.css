@@ -577,6 +577,11 @@ main.journal-page { padding: 14px var(--page-gutter) 18px; }
 .journal-record-link:hover { color: var(--control-lilac); text-decoration: underline; }
 .journal-text small { display: block; margin-top: 3px; color: #a4afcc; }
 .journal-badge, .journal-act { display: inline-block; border-radius: 6px; padding: 3px 7px; }
+.journal-act-info {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 8px}
+.journal-act-info a {color:var(--control-lilac);font-weight:750;text-decoration:underline;text-underline-offset:3px}
+.journal-act-info>span:last-child:not(.journal-badge) {flex-basis:100%}
+.journal-sheet .journal-badge {overflow-wrap:normal;word-break:normal;max-width:100%;padding-inline:4px;font-size:clamp(11px,0.82vw,14px)}
+.journal-sheet td:has(.journal-badge)>small {display:block;margin-top:4px;color:var(--sub)}
 .journal-badge { background: #303950; color: #d7ddf0; font-size: var(--ui-small); font-weight: 730; }
 .journal-badge.journal-admit { background: #204339; color: #9ce7c9; }
 .journal-badge.journal-reject { background: #4a2d3b; color: #ffb1b5; }
