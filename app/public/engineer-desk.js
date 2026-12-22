@@ -101,11 +101,11 @@ function engineerRework(task) {
   const returnedToTech=r.stage==='tech' && repeatFailed;
   const verdict=returnedToTech?'':last?.verdict;
   const labels={
-    check:'Назначить повторный контроль', inspection:'У контролёра',
+    check:'Назначить повторный контроль',
     await_actions:'Контроль пройден · ожидаются корректирующие действия',
-    review:'Проверить результат', final:'На утверждении'
+    final:'На утверждении'
   };
-  const status=returnedToTech?'Повторное несоответствие · у технолога':labels[r.stage] || r.label;
+  const status=returnedToTech?'Повторное несоответствие · определение мер':labels[r.stage] || r.label;
   const owners=production && pending.length ?
     [...new Map(pending.map(m=>[m.owner,{id:m.owner,name:m.name}])).values()] :
     [...new Set(r.owners.flatMap(owner=>owner==='Инженер ОТК' && controlData.engineers?.length ?

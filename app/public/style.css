@@ -1000,6 +1000,8 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .ae-estimate fieldset {display:grid;grid-template-columns:1fr 145px;gap:8px;align-items:start;min-width:0;border:0;padding:0;margin:0}
 .ae-estimate fieldset:disabled {opacity:.45}
 .ae-estimate small {display:block}
+.ae .ae-rework-pass {display:block;padding:10px 12px;border-left:4px solid #61dfb0;border-radius:6px;background:#1f433a;color:#83f1c6}
+.ae .ae-rework-summary small {display:block;margin:10px 0 4px}
 .ae article.ae-cycle-approval {border-left:4px solid #61dfb0;margin-bottom:8px}
 .ae .ae-cycle-approval>b {color:#61dfb0}
 .ae .ae-cycle-history>summary {display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:700;color:#edf2ff}
