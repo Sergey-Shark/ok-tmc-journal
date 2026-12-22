@@ -457,6 +457,7 @@ dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 3
 .rework-lane h2 a { color: var(--control-lilac); }
 .rework-card { display: block; color: inherit; text-decoration: none; font-size: var(--ui-small); }
 .rework-card:hover, .rework-card:focus-visible { box-shadow: inset 0 0 0 1px var(--control-lilac); }
+.rework-pass { color: var(--control-mint); font-weight: 700; }
 .rework-status { color: var(--control-mint); font-weight: 700; }
 .engineer-item-amber .rework-status { color: var(--control-amber); }
 .engineer-item-red .rework-status { color: var(--control-red); }

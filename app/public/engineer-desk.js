@@ -106,14 +106,17 @@ function engineerRework(task) {
     review:'Проверить результат', final:'На утверждении'
   };
   const status=returnedToTech?'Повторное несоответствие · у технолога':labels[r.stage] || r.label;
-  const owners=production && pending.length ? pending.map(m=>m.name) :
-    r.owners.flatMap(owner=>owner==='Инженер ОТК' && controlData.engineers?.length ? controlData.engineers : [owner]);
+  const owners=production && pending.length ?
+    [...new Map(pending.map(m=>[m.owner,{id:m.owner,name:m.name}])).values()] :
+    [...new Set(r.owners.flatMap(owner=>owner==='Инженер ОТК' && controlData.engineers?.length ?
+      controlData.engineers : [owner]))].map(name=>({name}));
   const due=r.due || (production ? pending.map(m=>m.due).filter(Boolean).sort()[0] : '');
   const cycle=actCycleNumber(act);
   const roles=r.owner_roles || [];
-  const names=[...new Set(owners)].filter(name=>name && !roles.includes(name));
-  return {task,id:task.id,mine,status,verdict,cycle,due,rounds,roles,names,
-    progress:act.measures.length?(act.measures.length-pending.length)+' из '+act.measures.length:'—',
+  const current=act.measures.filter(m=>(m.cycle ?? 0)===cycle-1);
+  const progress=current.length?current.filter(m=>m.completed).length+' из '+current.length:'—';
+  const total=cycle>1 && act.measures.length?(act.measures.length-pending.length)+' из '+act.measures.length:'';
+  return {task,id:task.id,mine,status,verdict,cycle,due,rounds,roles,owners,progress,total,
     tone:returnedToTech?'red':r.stage==='review' && last?.verdict==='Соответствует'?'mint':mine?'amber':'lilac'};
 }
 
@@ -134,9 +137,21 @@ function reworkReadings({task,rounds}) {
 }
 
 function reworkOwner(row) {
-  const role=row.roles.join(' / ');
-  const names=row.names.join(', ');
-  return role ? escape(role)+controlSub(names) : escape(names || '—');
+  const fallback=row.roles.join(' / ');
+  const people=data.participants?.rows || [];
+  const owners=row.owners.filter(o=>o.name && !row.roles.includes(o.name));
+  return owners.map(({id,name})=>{
+    const matches=people.filter(p=>id!=null?p.id===id:p.name===name);
+    const person=matches.length===1?matches[0]:null;
+    const position=person?.position?.trim();
+    const department=person?.department?.trim();
+    const title=position && department && !position.includes(department)?position+' · '+department:position || fallback;
+    return '<div>'+(title?escape(title)+controlSub(name):escape(name))+'</div>';
+  }).join('') || escape(fallback || '—');
+}
+
+function reworkVerdict(verdict) {
+  return verdict==='Соответствует'?'<span class="rework-pass">Соответствует</span>':escape(verdict);
 }
 
 function reworkCard(row) {
@@ -145,7 +160,8 @@ function reworkCard(row) {
   return '<li><a class="engineer-item engineer-item-'+tone+' rework-card" href="#controlActs/'+task.id+'">'+
     '<strong>Акт '+escape(task.act.number)+'</strong> · Цикл '+cycle+
     '<p class="rework-status">'+escape(status)+'</p><b>'+escape(task.fields.product)+'</b>'+
-    (last?controlSub((last.verdict?'ОК-КРК-':'Задание № ')+last.task+(verdict?' · '+verdict:'')):'')+
+    (last?'<small class="control-sub">'+(last.verdict?'ОК-КРК-':'Задание № ')+escape(last.task)+
+      (verdict?' · '+reworkVerdict(verdict):'')+'</small>':'')+
     '<div class="control-sub">'+reworkOwner(row)+'</div>'+'<div class="engineer-item-foot">'+(engineerDeadline(due)||'Без срока')+
     '<span class="button '+(mine?'primary':'secondary')+'">Открыть акт →</span></div></a></li>';
 }
@@ -176,9 +192,9 @@ function reworkPanel(rows,expanded) {
       const {task,cycle,status,verdict,progress,rounds,due,mine}=row;
       return '<tr class="engineer-item-'+row.tone+'"><td><b>'+escape(task.act.number)+'</b>'+controlSub('Цикл '+cycle)+'</td><td>'+
         escape(task.fields.product)+controlSub(controlOperation(task.fields))+'</td><td class="rework-status">'+escape(status)+
-        controlSub(verdict)+'</td><td>'+reworkReadings(row)+
+        (verdict?'<small class="control-sub">'+reworkVerdict(verdict)+'</small>':'')+'</td><td>'+reworkReadings(row)+
         rounds.filter(r=>r.verdict).map(r=>resultLink(r.task)).join(' · ')+
-        '</td><td>'+progress+'</td><td>'+reworkOwner(row)+'</td><td>'+(engineerDeadline(due)||'—')+
+        '</td><td>'+progress+(row.total?controlSub('Всего: '+row.total):'')+'</td><td>'+reworkOwner(row)+'</td><td>'+(engineerDeadline(due)||'—')+
         '</td><td><a class="button '+(mine?'primary':'secondary')+'" href="#controlActs/'+task.id+'">Открыть акт</a></td></tr>';
     }).join('')+'</tbody></table></div>'+(!visible.length?empty:'')+'</div>';
 }
