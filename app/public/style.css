@@ -999,6 +999,13 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .ae-estimate fieldset {display:grid;grid-template-columns:1fr 145px;gap:8px;align-items:start;min-width:0;border:0;padding:0;margin:0}
 .ae-estimate fieldset:disabled {opacity:.45}
 .ae-estimate small {display:block}
+.ae article.ae-cycle-approval {border-left:4px solid #61dfb0;margin-bottom:8px}
+.ae .ae-cycle-approval>b {color:#61dfb0}
+.ae .ae-cycle-history>summary {display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:700;color:#edf2ff}
+.ae details.ae-cycle-history>summary:after {margin-left:auto;font-weight:400;color:var(--sub)}
+.ae-cycle-history .ae-estimate,.ae-cycle-history .ae-estimate fieldset {grid-template-columns:minmax(0,1fr)}
+.ae-cycle-history .ae-estimate fieldset {width:100%;overflow-wrap:break-word}
+.ae-cycle-history .ae-estimate small {margin-bottom:2px}
 .ae-estimate input[type=checkbox] {width:auto;margin-right:6px}
 .ae-estimate b {color:#fac550}
 @media(max-width:1150px){.ae-estimate{grid-template-columns:1fr 1fr}.ae-estimate fieldset{grid-column:1/-1}}
