@@ -256,6 +256,10 @@ function actInputs(task) {
   const fields=[...keys].map(key=>key==='decision'?actDecision(preset.decision):
     textField(r.fields[key],key,{value:preset[key],limit:3000,type:key==='term'?'date':key==='cost'?'text':'textarea'})).join('');
   const button=o=>'<button type="button" class="button ae-go" data-next="'+o.target+'" '+(locked && !o.back?'disabled':'')+' >'+(o.back?'← ':'')+escape(o.label)+(o.back || o.label.includes('→')?'':' →')+'</button>';
+  const returnButtons=returns.map(button).join('');
+  const returnActions=r.stage==='deputy' && returns.length>1?
+    '<details class="ae-returns"><summary class="button secondary">Вернуть на доработку</summary>'+
+    '<div>'+returnButtons+'</div></details>':returnButtons;
   const main=primary.length || returns.length ? '<form class="ae-step">'+
     (['issued','correct'].includes(r.stage)?issueEditor(task):'')+fields+
     (r.stage==='check'?repeatAssignment(task):'')+
@@ -273,7 +277,7 @@ function actInputs(task) {
     (['facts','techlead'].includes(r.stage)?specialistPicker(r):'')+
     (['tech','tech_again','design','design_again'].includes(r.stage)?'<div class="ae-note">Согласует · <b>'+
       (r.supervisor?escape(supervisorText(r.supervisor)):'Проверьте руководителя и замещение в справочнике «Участники актов и роли»')+'</b></div>':'')+
-    '<div class="ae-buttons"><div>'+returns.map(button).join('')+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
+    '<div class="ae-buttons"><div>'+returnActions+'</div><div>'+primary.map(button).join('')+'</div></div></form>':'';
   return main+(amend?'<details><summary>Изменить решение ОТК</summary><form>'+actDecision(r.decision)+
     textField('Основание изменения','correction',{type:'textarea',limit:3000})+button(amend)+'</form></details>':'');
 }
@@ -457,6 +461,15 @@ function actEditor(task,actions) {
     actInputs(task)+'</section><section class="ae-panel"><h3>Блоки акта</h3>'+blocks+'</section></div>'+actMaterials(task)+'</div></div>';
 }
 
+document.addEventListener('keydown',e=>{
+  if (e.key!=='Escape') return;
+  const menu=document.querySelector('.ae-returns[open]');
+  if (menu) {
+    menu.open=false;
+    menu.querySelector('summary').focus();
+  }
+});
+
 function actContext(el) {
   const root=el.closest('[data-act]');
   const task=controlData.tasks.find(t=>t.id===Number(root.dataset.act));
@@ -465,6 +478,8 @@ function actContext(el) {
 
 document.addEventListener('submit',e=>{if(e.target.closest('.ae')) e.preventDefault();});
 document.addEventListener('click',async e=>{
+  const menu=document.querySelector('.ae-returns[open]');
+  if (menu && !menu.querySelector('summary').contains(e.target)) menu.open=false;
   const btn=e.target.closest('.ae[data-act] button');
   if (!btn) return;
   const {root,task,version}=actContext(btn);

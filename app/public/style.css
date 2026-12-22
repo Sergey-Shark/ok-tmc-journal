@@ -914,6 +914,13 @@ main:has(>.ae)>.page-heading,main:has(>.ae)>.act-log {display:none}
 .ae-buttons {margin-top:14px;justify-content:space-between}
 .ae button.ae-go {box-shadow:0 4px 12px #fbc05424}
 .ae button:hover {filter:brightness(1.12)}
+.ae details.ae-returns {position:relative;margin:0;padding:0;border:0;background:none}
+.ae .ae-returns summary.button {color:#edf2ff;background:#242d42;border:1px solid #495675}
+.ae details.ae-returns summary:after {content:"▾"}
+.ae details.ae-returns[open] summary:after {content:"▴"}
+.ae-returns>div {position:absolute;bottom:calc(100% + 6px);left:0;z-index:5;width:max-content;max-width:80vw;padding:5px;background:#242d42;border:1px solid #495675;border-radius:10px;box-shadow:0 6px 20px #0006}
+.ae .ae-returns button.ae-go {display:flex;width:100%;justify-content:flex-start;background:transparent;color:#edf2ff;box-shadow:none;text-align:left}
+.ae .ae-returns button:is(:hover,:focus-visible) {background:#35415c;color:var(--gold)}
 .ae-scroll {overflow:auto}
 .ae-files img {width:100%;max-height:240px;object-fit:contain;display:block;background:#10131a}
 .ae-files a {color:#c6cef9}
