@@ -110,7 +110,7 @@ async function refresh() {
     if (issue.status!==401) throw issue;
     data = {headers:[]};
     for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
-    for (const id of ['operator','add','import','sign-out','session-name','app-version','review-user']) document.getElementById(id).hidden=true;
+    for (const id of ['operator','add','import','sign-out','session-name','app-version','review-user','demo-reset']) document.getElementById(id).hidden=true;
     $('#main').classList.remove('analytics-page','journal-page');
     await sessionLogin();
     return;
@@ -122,6 +122,7 @@ async function refresh() {
   $('#sign-out').hidden = !data.shared || Boolean(data.review_users);
   const picker=$('#review-user');
   picker.hidden=!data.review_users;
+  $('#demo-reset').hidden=!data.persistent_demo;
   if (data.review_users) {
     picker.replaceChildren(...data.review_users.map(p=>new Option(p.label,p.id)));
     picker.value=String(data.user.id);
@@ -131,7 +132,7 @@ async function refresh() {
   $('.app-name').href = isMaster() ? '#desk' : '#overview';
   if (isMaster()) section = masterSection();
   else if (data.shared && !location.hash) section = 'desk';
-  if ((controlTabs.includes(section) || section==='desk')) await refreshControl();
+  if ((controlTabs.includes(section) || section==='desk' || section==='journal')) await refreshControl();
   const version = $('#app-version');
   const shownVersion = data.display_version || data.version;
   version.textContent = data.demo ? 'База с примерами' : data.review ?
@@ -184,7 +185,7 @@ function route() {
   if (section==='tools' && data.headers.length) refreshAudit();
   controlId = section==='workflow' && /^[1-9]\d*$/.test(id) ? Number(id) : null;
   if (section==='desk') deskFilter = 'all';
-  if ((controlTabs.includes(section) || section==='desk') && data.headers.length) {
+  if ((controlTabs.includes(section) || section==='desk' || section==='journal') && data.headers.length) {
     const hash = location.hash;
     refreshControl().then(()=>{
       if (location.hash!==hash) return;
@@ -501,7 +502,11 @@ function entrySection(title,tone,controls) {
 
 function editRecord(id) {
   const row = rows.find(item=>item.id===id);
-  const values = row ? row.values : Array(62).fill('');
+  const linked=row && data.shared?journalRow(row,journalActs()):null;
+  const values = linked?.values || row?.values || Array(62).fill('');
+  const act=linked?.act;
+  const actLinkBlock=act?'<div class="entry-wide actions">'+controlLink('controlActs/'+act.id,'Открыть акт несоответствия')+
+    journalStatus(act)+'<span>'+escape(act.kind)+'</span></div>':'';
   const dialog = $('#dialog');
   const sections = [
     ['Идентификация ТМЦ','identity',[0,1,2,3,4,5,6,9,10,11,48,49]],
@@ -517,11 +522,12 @@ function editRecord(id) {
     const label = escape(data.headers[i]);
     const value = escape(values[i]);
     const type = i===1 || i===58 ? 'date' : numeric.has(i) ? 'number' : 'text';
-    const choices = i===43 ? ['Соответствует','Несоответствует'] : i===47 ? ['Допустить','Доработать','Брак','На согласовании','Решение факультативно'] : [];
+    const choices = i===43 ? ['Соответствует',values[i]==='Не соответствует'?'Не соответствует':'Несоответствует'] : i===47 ? ['Допустить','Доработать','Брак','На согласовании','Решение факультативно'] : [];
     if (choices.length) {
       const options = [...new Set([...choices,...(values[i] ? [values[i]] : [])])];
       return '<label>' + label + '<select name="f' + i + '"><option value="">—</option>' +
-        options.map(v=>'<option' + (v===values[i]?' selected':'') + '>' + escape(v) + '</option>').join('') + '</select></label>';
+        options.map(v=>
+          '<option value="'+escape(v)+'"' + (v===values[i]?' selected':'') + '>' + escape(i===43?journalConclusion(v):v) + '</option>').join('') + '</select></label>';
     }
     const staff = i===46 ? staffNames('otk') : i===57 ? staffNames() : [];
     const historical = filterFields.some(([key])=>key===i) ? rows.map(({values:v})=>String(v[i])).filter(Boolean) : [];
@@ -537,7 +543,7 @@ function editRecord(id) {
       escape(values.slice(first,first+11).filter(Boolean).join(', ')) + '" list="code-' + first + '"></label><datalist id="code-' +
       first + '">' + suggestions.map(([code,desc])=>'<option value="' + escape(code) + '">' + escape(desc) + '</option>').join('') + '</datalist>';
   };
-  const blocks = sections.map(([title,tone,fields])=>entrySection(title,tone,fields.map(field).join('')+
+  const blocks = sections.map(([title,tone,fields])=>entrySection(title,tone,(tone==='act'?actLinkBlock:'')+fields.map(field).join('')+
     (tone==='act'?codeFields('Код причины НП',21)+codeFields('Код дефекта НП',32):''))).join('');
   dialog.innerHTML = '<form id="record-form" class="entry-form"><div class="dialog-heading"><div><h2>' +
     (row ? 'Запись контроля' : 'Новая запись') + '</h2><p>' + (row ?
@@ -549,6 +555,7 @@ function editRecord(id) {
     (data.shared?'Закрыть запись':'Отмена')+'</button>'+
     (data.shared?'':'<button type="submit" class="button primary">Сохранить</button>')+'</div></form>';
   dialog.querySelector('.icon-button').onclick = dialog.querySelector('.cancel').onclick = () => dialog.close();
+  if (act) dialog.querySelector('a[href^="#controlActs/"]').onclick=()=>dialog.close();
   dialog.querySelector('form').onsubmit = async event => {
     event.preventDefault();
     if (data.shared) return;
@@ -696,6 +703,7 @@ $('#main').addEventListener('input', event => {
 $('#main').addEventListener('click', event => {
   const control = event.target.closest('button');
   if (!control) {
+    if (event.target.closest('a')) return;
     const row = event.target.closest('[data-journal-record]');
     if (row && !window.getSelection()?.toString()) editRecord(Number(row.dataset.journalRecord));
     return;
@@ -783,6 +791,39 @@ $('#main').addEventListener('click', event => {
   if (action || column!==undefined || code) render();
   if (code && selectedCode) $('.records-card').scrollIntoView({block:'start',behavior:'smooth'});
 });
+
+let savingScreen = Promise.resolve();
+function rememberScreen() {
+  if (!data.persistent_demo) return;
+  const headers={'X-Demo-Route':location.hash || '#desk','X-Demo-User':String(data.user.id)};
+  savingScreen = savingScreen.then(()=>request('demo-route',{method:'POST',headers,keepalive:true}))
+    .catch(()=>notify('Не удалось запомнить открытый раздел',true));
+}
+window.addEventListener('hashchange',rememberScreen);
+
+$('#demo-reset').onclick = async event=>{
+  if (!confirm('Сбросить базу с примерами? Все изменения в учебной базе будут удалены. Рабочая база останется без изменений.')) return;
+  const button=event.currentTarget;
+  button.disabled=true;
+  button.textContent='Восстанавливаем примеры…';
+  const progress=document.createElement('dialog');
+  progress.textContent='Восстанавливаем базу с примерами. Дождитесь открытия рабочего стола.';
+  progress.oncancel=event=>event.preventDefault();
+  document.body.append(progress);
+  progress.showModal();
+  try {
+    await savingScreen;
+    await request('demo-reset',{method:'POST',headers:{'X-Reset-Demo':'confirm'}});
+    history.replaceState(null,'','#desk');
+    location.reload();
+  } catch (issue) {
+    button.disabled=false;
+    button.textContent='Сбросить базу с примерами';
+    progress.close();
+    progress.remove();
+    notify(issue.message,true);
+  }
+};
 
 $('#review-user').onchange = async event=>{
   const picker=event.target;

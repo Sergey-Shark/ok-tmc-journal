@@ -23,19 +23,19 @@ STAGES = {
     'head': ('Согласование акта в ОТК', ('head',), 0),
     'facts': ('Описание обстоятельств', ('production',), 1),
     'tech': ('Определение мер', ('tech',), 1),
-    'techlead': ('Согласование главным технологом', ('techlead',), 1),
+    'techlead': ('Согласование технологических мер', ('techlead',), 1),
     'design': ('Определение мер', ('design',), 1),
-    'designlead': ('Согласование главным конструктором', ('designlead',), 1),
+    'designlead': ('Согласование конструкторского решения', ('designlead',), 1),
     'estimate': ('Оценка доработки', (), 2),
     'agree': ('Согласование без доработки', (), 2),
-    'deputy': ('Согласование ЗНУ по производству', ('deputy',), 2),
+    'deputy': ('Согласование мер по производству', ('deputy',), 2),
     'work': ('Выполнение доработки', ('production',), 3),
     'check': ('Проверка мер и назначение контроля', ('engineer',), 3),
-    'inspection': ('Повторный контроль у контролёра', (), 3),
+    'inspection': ('Повторный контроль', (), 3),
     'await_actions': ('Контроль пройден · ожидается выполнение корректирующих действий', (), 3),
-    'review': ('Анализ доработки в ОТК', OTK, 3),
+    'review': ('Анализ результатов доработки', OTK, 3),
     'tech_again': ('Решение ОГТ по доработке', ('tech',), 3),
-    'lead_again': ('Согласование доработки главным технологом', ('techlead',), 3),
+    'lead_again': ('Согласование технологии доработки', ('techlead',), 3),
     'design_again': ('Решение ОИиР / КО по доработке', ('design',), 3),
     'analysis': ('Анализ принятых решений', ('engineer',), 2),
     'measures': ('Выполнение мер', ('engineer',), 3),
@@ -47,7 +47,7 @@ FIELDS = {
     'note': 'Комментарий', 'reason': 'Замечания и требуемые исправления',
     'facts': 'Обстоятельства выполненных работ', 'cause': 'Коренная причина',
     'actions': 'Корректирующие мероприятия', 'decision': 'Решение',
-    'cost': 'Стоимость доработки, руб.', 'resources': 'Ресурсы цеха',
+    'cost': 'Стоимость доработки, руб.', 'resources': 'Оценка обеспеченности ресурсами',
     'term': 'Срок доработки', 'work': 'Выполненная доработка',
     'check': 'Результат повторного контроля', 'opinion': 'Заключение',
     'correction': 'Исправления по замечаниям',
@@ -200,7 +200,11 @@ def view(route, user, roles, decisions, grants, people, today):
     if route['decision'] and stage not in ('done','correct','head','facts','tech','inspection','check','review','await_actions') and (grants.intersection(OTK) or user[2]=='admin'):
         options.append(dict(target='amend', label='Изменить решение ОТК',
                             fields=['decision', 'correction'], back=True))
-    return dict(**route, label=label, index=index, groups=GROUPS, owners=owner_names, owner_roles=owner_roles,
+    # Display current stage names in older acts without rewriting stored events.
+    events = [dict(e, title=STAGES[e['stage']][0]) if e['stage'] in
+              ('techlead', 'designlead', 'deputy', 'inspection', 'review', 'lead_again') else e
+              for e in route['events']]
+    return dict(route, events=events, label=label, index=index, groups=GROUPS, owners=owner_names, owner_roles=owner_roles,
                 supervisor=supervisor,
                 fields=FIELDS, decisions=decisions, options=options, notices=notices)
 

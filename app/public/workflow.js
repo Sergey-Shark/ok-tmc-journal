@@ -133,6 +133,15 @@ function queueLink({task,kind,measure}) {
   return '#workflow/'+task.id+target;
 }
 
+function queueAction(item,classes,content) {
+  const {task,kind,measure}=item;
+  if (kind==='measure' && task.act.route && measure.owner===controlData.user.id && !measure.completed) {
+    return '<button type="button" class="'+classes+'" data-control="measure-result" data-id="'+
+      task.id+'-'+measure.id+'">'+content+'</button>';
+  }
+  return '<a class="'+classes+'" href="'+queueLink(item)+'">'+content+'</a>';
+}
+
 function employeeQueueTable(items, department = false) {
   if (!items.length) return empty('В этой очереди пока нет поручений');
   const headers = department ? ['ТМЦ и поручение','Срок','Действие'] :
@@ -152,8 +161,8 @@ function employeeQueueTable(items, department = false) {
         '<span class="queue-product">'+escape(task.fields.product)+'</span>' +
           '<small class="queue-detail">'+escape([reference,label,owner].filter(Boolean).join(' · '))+'</small>',
         due ? '<span class="queue-deadline '+color+'">'+day(due)+'</span>' : '—',
-        '<a class="text-button" href="'+(inspectOnly ? '#workflow/'+task.id : queueLink(item))+'">' +
-          (inspectOnly ? 'Открыть задание' : action) + '</a>'
+        inspectOnly ? '<a class="text-button" href="#workflow/'+task.id+'">Открыть задание</a>' :
+          queueAction(item,'text-button',action)
       ];
     }
     return [
@@ -161,10 +170,12 @@ function employeeQueueTable(items, department = false) {
       '<span class="queue-product">' + escape(task.fields.product) + '</span>' +
         (measure ? '<small class="queue-detail" title="' + escape(measure.description) + '">' + escape(measure.description) + '</small>'
           : details ? '<small class="queue-detail">' + escape(details) + '</small>' : ''),
-      '<span class="queue-reference">' + escape(task.act ? task.act.number : 'Задание № '+task.id) + '</span>',
+      kind==='measure' && task.act.route ?
+        '<a class="queue-reference text-button" href="'+queueLink(item)+'">'+escape(task.act.number)+'</a>' :
+        '<span class="queue-reference">' + escape(task.act ? task.act.number : 'Задание № '+task.id) + '</span>',
       '<span class="queue-date">' + day(due) + '</span>',
       '<span class="queue-deadline ' + color + '">' + deadline + '</span>',
-      '<a class="text-button queue-go" href="' + queueLink(item) + '">' + action + ' ' + icon('arrow') + '</a>'
+      queueAction(item,'text-button queue-go',action+' '+icon('arrow'))
     ];
   }));
 }
@@ -222,7 +233,7 @@ function deskPriority(item) {
     '<p>'+escape(label)+'</p><dl class="desk-facts">'+facts.filter(([,value])=>value).map(([name,value])=>
       '<div><dt>'+name+'</dt><dd>'+escape(value)+'</dd></div>').join('')+'</dl>' +
     (instructions ? '<p class="desk-instructions">' + escape(instructions) + '</p>' : '') +
-    '<div class="actions"><a class="button primary" href="'+queueLink(item)+'">'+action+' '+icon('arrow')+'</a></div></article>';
+    '<div class="actions">'+queueAction(item,'button primary',action+' '+icon('arrow'))+'</div></article>';
 }
 
 function employeeDesk() {
@@ -665,7 +676,7 @@ function handleControl(action, id) {
   if (action==='delegate' && assignedMeasure) return controlMutation('Передать поручение',task,action,
     '<label>Новый исполнитель<select required name="assignee">'+executorOptions(null,assignedMeasure.owner)+'</select></label>'+
     textField('Причина передачи','reason',{required:true}),{measure});
-  if (action==='measure-result' && task.act.route && assignedMeasure) return controlMutation('Выполнить мероприятие',task,action,
+  if (action==='measure-result' && task.act.route && assignedMeasure) return controlMutation('Выполнить мероприятие · '+escape(task.act.number),task,action,
     '<p>'+escape(assignedMeasure.description)+'<br><small>Исполнитель · '+escape(assignedMeasure.name)+'</small></p>'+textField('Результат','result',{type:'textarea',required:true,limit:6000})+
     (assignedMeasure.due<controlData.today?textField('Причина просрочки','delay',{type:'textarea',required:true,limit:1000}):''),{measure});
   if (action==='measure-result' || action==='recheck') controlMutation(

@@ -235,17 +235,31 @@ class Maintenance:
 
     def demo(self):
         folder, sha = self.installed_program()
-        if not sha:
-            sha = self.sync()  # Read example workbooks from main for a ZIP installation.
-        elif not (self.repo / 'HEAD').is_file():
-            self.sync()
-        with tempfile.TemporaryDirectory(prefix='review-demo-',dir=self.state) as temp:
-            db = Path(temp)/'journal.sqlite3'
-            executable = self.python(folder)
-            self.prepare_review(folder,executable,db,sha,examples=True)
-            version = program_version(folder)['version']
-            print(f'Открываю базу с примерами в версии {version}. После закрытия база будет удалена.',flush=True)
-            self.start_window(folder,executable,db,review=sha[:12],demo=True)
+        saved = self.state / 'review-demo-saved'
+        db = saved / 'journal.sqlite3'
+        if (saved.resolve() != saved or db.resolve() == self.db or db.is_symlink()
+                or (db.exists() and (db.stat().st_nlink != 1 or not db.is_file()))):
+            raise RuntimeError('Для примеров требуется отдельная база.')
+        executable = self.python(folder)
+        if not saved.exists():
+            if not sha:
+                sha = self.sync()
+            elif not (self.repo / 'HEAD').is_file():
+                self.sync()
+            # Publish only a fully seeded database, with its source books for offline reset.
+            with tempfile.TemporaryDirectory(prefix='seed-', dir=self.state) as temp:
+                stage = Path(temp) / 'review-demo-new'
+                stage.mkdir()
+                self.prepare_review(folder, executable, stage / db.name, sha, examples=True)
+                write_json(stage / 'demo.json', {'source': sha})
+                stage.rename(saved)
+        source = read_json(saved / 'demo.json').get('source')
+        if not db.is_file() or not re.fullmatch(r'[0-9a-f]{40}', source or ''):
+            raise RuntimeError('Повреждена база с примерами. Сохранённые файлы оставлены без изменений.')
+        revision = (sha or source)[:12]
+        write_json(saved / 'review-window.json', dict(revision=revision, login='review-admin', db=str(db)))
+        print(f"База с примерами · {program_version(folder)['version']}. Изменения сохраняются.", flush=True)
+        self.start_window(folder, executable, db, review=revision, demo=True)
 
     def accept(self):
         checked = read_json(self.checked)

@@ -1,7 +1,13 @@
 """Run the operational journal in its own application window."""
 import json
 import os
+import re
 import secrets
+import sqlite3
+import subprocess
+import tempfile
+from contextlib import closing
+from pathlib import Path
 from http.cookies import SimpleCookie
 import sys
 import threading
@@ -45,21 +51,58 @@ def window_handler():
     setup = json.loads(marker.read_text(encoding='utf-8'))
     if setup.get('revision')!=revision or setup.get('db')!=str(DB.resolve()):
         return Handler, '/'
-    with database() as db:
-        users = db.execute("""SELECT id,name,role,login FROM employees WHERE secret<>''
+    demo = (os.environ.get('JOURNAL_DEMO') == '1' and folder.name == 'review-demo-saved'
+            and (folder / 'demo.json').is_file() and DB.stat().st_nlink == 1)
+
+    def employees(db):
+        return db.execute("""SELECT id,name,role,login FROM employees WHERE secret<>''
                               ORDER BY login=? DESC,name,id""",(setup['login'],)).fetchall()
+
+    def choices(rows):
+        return [dict(id=i,label=name if name.startswith('Проверка — ') else name+' · '+workflow.ROLES.get(role,role))
+                for i,name,role,_ in rows]
+
+    with database() as db:
+        users = employees(db)
+        state = {}
+        if demo:
+            db.execute("CREATE TABLE IF NOT EXISTS demo_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            state = dict(db.execute("SELECT key,value FROM demo_state"))
     if not users or users[0][3]!=setup['login'] or users[0][2]!='admin':
         return Handler, '/'
     marker.unlink()
     accounts = {row[0]:row[:3] for row in users}
-    labels = [dict(id=i,label=name if name.startswith('Проверка — ') else name+' · '+workflow.ROLES.get(role,role))
-              for i,name,role,_ in users]
+    labels = choices(users)
+    selected = next((i for i,_,_,login in users if login==state.get('demo_user',setup['login'])), None)
+    route_pattern = r'#[A-Za-z]+(?:/[A-Za-z0-9_-]+){0,3}'
+    route = state.get('demo_route','') if selected else ''
+    if not re.fullmatch(route_pattern,route):
+        route = ''
+
+    def reset_examples():
+        # Rebuild with today's dates. SQLite commits the replacement in one transaction.
+        with tempfile.TemporaryDirectory(prefix='review-reset-',dir=folder.parent) as temp:
+            fresh = Path(temp) / DB.name
+            books = [folder / 'Журнал ОК ТМЦ.xlsx', folder / 'Замечания по производству. Качество производства.xlsx']
+            subprocess.run([sys.executable, str(Path(__file__).with_name('server.py')), '--review-accounts', *books],
+                           env=dict(os.environ,JOURNAL_DB=str(fresh)),check=True,timeout=180)
+            with closing(sqlite3.connect(fresh)) as source, database() as target:
+                rows = employees(source)
+                if not rows or rows[0][3]!=setup['login'] or rows[0][2]!='admin':
+                    raise ValueError('Нет учебного администратора')
+                source.execute("CREATE TABLE demo_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                source.backup(target)
+            accounts.clear()
+            accounts.update({row[0]:row[:3] for row in rows})
+            labels[:] = choices(rows)
+            ReviewWindow.current = rows[0][0]
+
     start = '/open-review/'+secrets.token_urlsafe(32)
     lock = threading.Lock()
 
     class ReviewWindow(Handler):
         entry = start
-        current = users[0][0]
+        current = selected or users[0][0]
         token = secrets.token_urlsafe(32)
 
         @property
@@ -75,7 +118,7 @@ def window_handler():
                     return
                 ReviewWindow.entry = None
             self.send_response(303)
-            self.send_header('Location','/')
+            self.send_header('Location','/'+route)
             self.send_header('Cache-Control','no-store')
             self.send_header('Referrer-Policy','no-referrer')
             self.send_header('Set-Cookie',f'{self.cookie_name}={self.token}; Path=/; HttpOnly; SameSite=Strict')
@@ -90,11 +133,13 @@ def window_handler():
             cookie = jar.get(self.cookie_name)
             if cookie and secrets.compare_digest(cookie.value.encode(),self.token.encode()):
                 self.review_users = labels
+                self.persistent_demo = demo
                 return True,accounts[self.current]
             return super().identity()
 
         def do_POST(self):
-            if not self.path.startswith('/api/review-user/'):
+            if not self.path.startswith('/api/review-user/') and not (
+                    demo and self.path in ('/api/demo-route','/api/demo-reset')):
                 return super().do_POST()
             self.identity()
             key = self.path.rsplit('/',1)[-1]
@@ -102,9 +147,38 @@ def window_handler():
                     or self.headers.get('Origin')!=f'http://127.0.0.1:{self.server.server_port}'):
                 self.json({'error':'Смена сотрудника недоступна'},403)
                 return
+            with lock:
+                self.review_action(key)
+
+        def review_action(self,key):
+            if self.path == '/api/demo-reset':
+                if self.headers.get('X-Reset-Demo') != 'confirm':
+                    self.json({'error':'Подтвердите сброс'},400)
+                    return
+                try:
+                    reset_examples()
+                except (OSError,ValueError,sqlite3.Error,subprocess.SubprocessError):
+                    self.json({'error':'Не удалось восстановить примеры. Проверьте исходные книги.'},500)
+                    return
+                self.json({'ok':True})
+                return
+            if self.path == '/api/demo-route':
+                screen = self.headers.get('X-Demo-Route','')
+                if not re.fullmatch(route_pattern,screen) or len(screen)>120:
+                    self.json({'error':'Неизвестный экран'},400)
+                    return
+                if self.headers.get('X-Demo-User') == str(self.current):
+                    with database() as db:
+                        db.execute("INSERT OR REPLACE INTO demo_state VALUES ('demo_route',?)",(screen,))
+                self.json({'ok':True})
+                return
             if not key.isascii() or not key.isdigit() or len(key)>19 or int(key) not in accounts:
                 self.json({'error':'Сотрудник не найден'},404)
                 return
+            if demo:
+                with database() as db:
+                    db.execute("INSERT OR REPLACE INTO demo_state SELECT 'demo_user',login FROM employees WHERE id=?",(int(key),))
+                    db.execute("INSERT OR REPLACE INTO demo_state VALUES ('demo_route','#desk')")
             ReviewWindow.current = int(key)
             self.json({'ok':True})
 

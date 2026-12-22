@@ -311,7 +311,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json({**load(master=master, include_catalog=True), 'participants':participants, 'version': VERSION.get('version'), 'display_version': VERSION.get('display_version'), 'review': os.environ.get('JOURNAL_REVIEW'),
                        'review_users':getattr(self,'review_users',None),
                        'training_tool':workflow.TRAINING_TOOL if getattr(self,'review_users',None) and not master else None,
-                       'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
+                       'persistent_demo':getattr(self,'persistent_demo',False), 'demo':bool(os.environ.get('JOURNAL_DEMO')), 'shared':shared, 'user':dict(id=user[0],name=user[1],role=user[2]) if user else None})
         elif self.path.startswith('/api/workflow'):
             try:
                 with database() as connection:
