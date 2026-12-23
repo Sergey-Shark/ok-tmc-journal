@@ -90,3 +90,11 @@
 .tr .tr-checklist input[type=checkbox] {appearance:auto;flex:none;width:18px;height:18px;margin:2px 0 0;padding:0;accent-color:#83dbbe}
 .tr-checklist input:checked+span {color:#8ce4c5}
 .tr-checklist label:has(input:enabled) {cursor:pointer}
+.tr .extension {background:#433058;color:#efbcff}
+.tr .paused {background:#384359;color:#d6e5ff}
+.tr .cancelled,.tr .template {background:#363946;color:#d6d7e1}
+.tr details {margin:14px 0;padding:12px;border:1px solid #394763;border-radius:10px}
+.tr summary {cursor:pointer;color:#babaff;font-weight:700}
+.tr details[open] summary,.tr details .tr-btn {margin-bottom:10px}
+.tr details .tr-actions {margin:10px 0 0}
+.tr .tr-card p,.tr .tr-btn {overflow-wrap:anywhere}

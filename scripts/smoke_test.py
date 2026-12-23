@@ -203,6 +203,70 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(task()['completed'],[0,1])
             self.assertEqual([e['completed'] for e in task()['history'] if 'completed' in e],[[0],[],[0,1],[0],[0,1]])
 
+    def test_assignment_management(self):
+        import tracker
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'DB',Path(temp)/'tasks.sqlite3'):
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                users={login:(uid,name,role) for login,uid,name,role in
+                       db.execute("SELECT login,id,name,role FROM employees")}
+            owner,worker,helper=[users['review-'+r] for r in ('head','engineer','inspector')]
+            def task(uid):
+                with server.database() as db:
+                    return tracker.get(db,owner,uid)
+            def change(user,action,uid=None,**kw):
+                version=task(uid)['version'] if uid else None
+                with server.database() as db:
+                    return tracker.change(db,user,dict(user=user[0],action=action,id=uid,version=version,**kw))['id']
+            fields=dict(title='Проверка',assignee=worker[0],expected='Акт',due='2099-01-31T10:00')
+            template=change(owner,'template',**fields)
+            with server.database() as db:
+                self.assertNotIn(template,[t['id'] for t in tracker.registry(db,worker)['tasks']])
+            uid=change(owner,'assign',helper=helper[0],cycle='month',**fields)
+            child=change(owner,'assign',parent=uid,**fields)
+            with self.assertRaises(workflow.WorkflowError):
+                change(owner,'cancel',uid,reason='Остановка')
+            with self.assertRaises(workflow.WorkflowError):
+                change(worker,'helperReport',uid,helperText='Нет прав')
+            change(helper,'helperReport',uid,helperText='Замеры')
+            change(worker,'requestDue',uid,newDue='2099-02-02T10:00',reason='Замеры')
+            self.assertEqual(task(uid)['due'],fields['due'])
+            with self.assertRaises(workflow.WorkflowError):
+                change(worker,'approveDue',uid)
+            change(owner,'rejectDue',uid,reason='Срок обязателен')
+            change(worker,'requestDue',uid,newDue='2099-02-02T10:00',reason='Замеры')
+            change(owner,'approveDue',uid,newDue='2099-02-03T10:00')
+            self.assertEqual(task(uid)['originalDue'],fields['due'])
+            self.assertEqual(task(uid)['transfers'],1)
+            change(owner,'pause',child,reason='Перерыв')
+            with self.assertRaises(workflow.WorkflowError):
+                change(worker,'start',child)
+            change(owner,'resume',child)
+            change(owner,'reassign',child,newPerson=str(helper[0]),reason='Замена')
+            with self.assertRaises(workflow.WorkflowError):
+                change(worker,'start',child)
+            change(helper,'start',child)
+            change(owner,'cancel',child,reason='Отмена')
+            change(worker,'start',uid)
+            change(worker,'submit',uid,report='Акт готов')
+            change(owner,'accept',uid)
+            following=task(uid)['following']
+            self.assertEqual(task(following)['due'],'2099-03-03T10:00')
+            self.assertEqual(task(following)['progress'],0)
+            self.assertEqual(task(following)['previous'],uid)
+            with self.assertRaises(workflow.WorkflowError):
+                change(owner,'accept',uid)
+            change(owner,'stopCycle',following)
+            self.assertFalse(task(following)['cycle'])
+
+    def test_assignment_intervals(self):
+        from tracker import next_deadline
+        self.assertEqual(next_deadline('2028-01-31T10:00','month','2028-02-01T10:00',31),'2028-02-29T10:00')
+        self.assertEqual(next_deadline('2028-02-29T10:00','month','2028-02-29T10:00',31),'2028-03-31T10:00')
+        self.assertEqual(next_deadline('2028-01-01T10:00','week','2028-01-15T10:00',1),'2028-01-22T10:00')
+        self.assertEqual(next_deadline('2028-01-01T10:00','day','2028-01-15T09:00',1),'2028-01-15T10:00')
+
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
                                   ('1.0.0','1.1.0'), ('1.9.0','1.10.0'), ('1.10.0','2.0.0')]:
