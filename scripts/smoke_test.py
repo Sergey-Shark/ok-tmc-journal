@@ -158,6 +158,43 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError):
                 write(other,'comment',id=uid,version=10,comment='После закрытия')
 
+    def test_assignment_checklist(self):
+        import tracker
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'DB',Path(temp)/'tasks.sqlite3'):
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                users={login:(uid,name,role) for login,uid,name,role in
+                       db.execute("SELECT login,id,name,role FROM employees")}
+            owner,worker,helper=[users['review-'+r] for r in ('head','engineer','inspector')]
+            def change(user,action,**kw):
+                with server.database() as db:
+                    return tracker.change(db,user,dict(user=user[0],action=action,**kw))['id']
+            def task():
+                with server.database() as db:
+                    return tracker.get(db,helper,uid)
+            fields=dict(title='Проверка',assignee=worker[0],helper=helper[0],expected='Акт',due='2099-12-01T10:00')
+            uid=change(owner,'save',checklist=' Замер  \n\n Протокол ',**fields)
+            change(owner,'assign',id=uid,version=1,**fields)
+            self.assertEqual(task()['checklist'],['Замер','Протокол'])
+            change(worker,'start',id=uid,version=2)
+            for invalid in [[-1],[2],[True],[0,0],'1',None]:
+                with self.assertRaises(workflow.WorkflowError):
+                    change(worker,'progress',id=uid,version=3,completed=invalid)
+            with self.assertRaises(workflow.WorkflowError):
+                change(helper,'progress',id=uid,version=3,completed=[1])
+            with self.assertRaises(workflow.WorkflowError):
+                change(worker,'progress',id=uid,version=3,checklist='Другой пункт')
+            change(worker,'progress',id=uid,version=3,completed=[0],progress=40)
+            self.assertEqual((task()['completed'],task()['progress']),([0],40))
+            change(worker,'submit',id=uid,version=4,report='Замер')
+            change(owner,'return',id=uid,version=5,comment='Приложить протокол')
+            self.assertEqual(task()['completed'],[0])
+            change(worker,'submit',id=uid,version=6,completed=[0,1],report='Протокол')
+            change(owner,'accept',id=uid,version=7)
+            self.assertEqual(task()['completed'],[0,1])
+            self.assertEqual([e['completed'] for e in task()['history'] if 'completed' in e],[[0],[0],[0,1]])
+
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
                                   ('1.0.0','1.1.0'), ('1.9.0','1.10.0'), ('1.10.0','2.0.0')]:

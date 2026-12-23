@@ -84,3 +84,9 @@
 .tr-role-owner {background:#393457;color:#d4c7ff}
 .tr-role-assignee {background:#233e60;color:#a9d8ff}
 .tr-role-helper {background:#1d443e;color:#8bebc5}
+.tr-checklist {background:#171d2c;border:1px solid #35405b;border-radius:10px;padding:14px 16px;margin:16px 0}
+.tr-checklist .tr-line {color:#bfbaff;margin-bottom:8px}
+.tr .tr-checklist label {display:flex;align-items:flex-start;gap:12px;padding:9px 0;margin:0;font:inherit;color:#eef3ff;border-top:1px solid #2e3850}
+.tr .tr-checklist input[type=checkbox] {appearance:auto;flex:none;width:18px;height:18px;margin:2px 0 0;padding:0;accent-color:#83dbbe}
+.tr-checklist input:checked+span {color:#8ce4c5}
+.tr-checklist label:has(input:enabled) {cursor:pointer}

@@ -133,6 +133,10 @@ def change(db,user,p):
 
     event = dict(at=now, author=user[1], actor=user[0])
     state = t['state']
+    if 'checklist' in p:
+        check(action in ('save','assign'))
+    if 'completed' in p:
+        check(action in ('progress','submit'))
     if action == 'comment':
         check(state not in ('draft','done') and user[0] in (t['owner'], t['assignee'], t.get('helper')),
               'Обсуждение доступно участникам открытого поручения')
@@ -156,6 +160,9 @@ def change(db,user,p):
         t.update(title=field('title',180),body=field('body'),expected=field('expected'),
                  priority=field('priority',30),category=field('category',80),due=field('due',16))
         check(t['title'],'Введите название')
+        if 'checklist' in p:
+            t['checklist'] = [line.strip() for line in field('checklist').splitlines() if line.strip()]
+            t['completed'] = []
         if t['due']:
             check(datetime.strptime(t['due'],'%Y-%m-%dT%H:%M').isoformat(timespec='minutes')==t['due'])
         t['act'] = int(p.get('act') or 0) or None
@@ -174,6 +181,14 @@ def change(db,user,p):
             event['label']='Принято в работу'
         else:
             check(state in ('work','returned'), 'Сначала возьмите поручение в работу')
+            items = t.get('checklist', [])
+            completed = p.get('completed', t.get('completed', []))
+            check(isinstance(completed, list) and len(completed) <= len(items)
+                  and all(type(i) is int and 0 <= i < len(items) for i in completed)
+                  and len(set(completed)) == len(completed), 'Проверьте отметки чек-листа')
+            if items:
+                t['completed'] = sorted(completed)
+                event['completed'] = t['completed']
             t['report']=field('report')
             t['progress']=int(p.get('progress',0))
             check(0<=t['progress']<=100)

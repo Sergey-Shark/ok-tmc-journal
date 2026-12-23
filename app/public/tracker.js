@@ -215,6 +215,7 @@ const Tracker = (() => {
   function timeline(t) {
     return '<h3>История</h3>'+t.history.filter(h=>h.kind!=='comment').reverse().map(h=>`<div class="tr-event">
       <b>${e(h.label)}${h.progress!=null?' · '+h.progress+'%':''}</b><small>${date(h.at)} · ${e(h.author)}</small>
+      ${h.completed?`<small>Чек-лист · ${h.completed.length} из ${t.checklist.length}</small>`:''}
       ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,attachments(h))}</div>`).join('');
   }
   const messages=(t,items)=>items.slice().reverse().map(h=>`<div class="tr-event">
@@ -227,12 +228,22 @@ const Tracker = (() => {
       ${write?area('Комментарий участника','message')+button('comment','Отправить комментарий'):''}
       <div class="tr-messages" aria-live="polite">${messages(t,comments)}</div></section>`;
   }
+  function checklist(t,editable) {
+    if(!t.checklist?.length) return '';
+    const checked=new Set(t.completed);
+    return `<section class="tr-checklist">
+      <div class="tr-line"><b>Чек-лист</b><span aria-live="polite">Выполнено <strong>${checked.size}</strong> из ${t.checklist.length}</span></div>
+      ${t.checklist.map((text,i)=>`<label><input type="checkbox" data-item="${i}" ${checked.has(i)?'checked':''} ${editable?'':'disabled'}><span>${e(text)}</span></label>`).join('')}
+      ${editable?'<small>Отметки сохраняются вместе с прогрессом или отчётом.</small>':''}
+    </section>`;
+  }
   function editor(t) {
     const people=model.people.map(p=>[p.id||'',p.name+' · '+p.position+(p.id?'':' · проверьте учётную запись'),!p.id]);
     return head('Новое поручение',link('tracker','← Реестр'))+`<div class="tr-grid">
       <section class="tr-box"><h3>Содержание поручения</h3>
       ${field('Название *',`<input name="title" maxlength="180" value="${e(t.title)}" placeholder="Что нужно сделать?">`)}
       ${area('Описание','body',t.body)}${area('Ожидаемый результат *','expected',t.expected)}
+      ${area('Чек-лист · необязательно, каждый пункт с новой строки','checklist',t.checklist?.join('\n'))}
       <div class="tr-actions">${select('Категория','category',['Общее поручение','Анализ несоответствий','Проверка','Документация','Отчётность'].map(v=>[v,v]),t.category)}
       ${select('Приоритет','priority',['Обычный','Высокий','Срочный'].map(v=>[v,v]),t.priority)}</div>${file()}</section>
       <section class="tr-box"><h3>Участники и срок</h3><small>Постановщик</small><strong>${e(data.user.name)}</strong>
@@ -255,7 +266,7 @@ const Tracker = (() => {
       <h3>${t.state==='assigned'?'Содержание поручения':work?'Отчёт о выполнении':reviewing(t)?'Проверка отчёта':'Результат выполнения'}</h3>
       <p>${e(t.body)}</p><small>Ожидаемый результат</small><p>${e(t.expected)}</p>
       ${lastReturn&&working(t)?'<div class="tr-card urgent"><b>Замечания к отчёту</b><p>'+e(lastReturn.text)+'</p></div>':''}
-      ${materials(t)}
+      ${materials(t)}${checklist(t,work)}
       ${start?button('start','Взять в работу','gold'):work?
         area('Что выполнено *','report',t.report)+slider(t)+file()+
         `<div class="tr-actions">${button('progress','Сохранить прогресс')}${button('submit',t.state==='returned'?'Повторно направить на проверку →':'Направить на проверку →','gold')}</div>`:
@@ -295,6 +306,9 @@ const Tracker = (() => {
       fields.delete('attachment');
       fields.delete('message');
       Object.assign(payload,Object.fromEntries(fields));
+      if(t.checklist?.length && ['progress','submit'].includes(action)) {
+        payload.completed=[...form.querySelectorAll('[data-item]:checked')].map(box=>Number(box.dataset.item));
+      }
     }
     form.dataset.busy='1';
     form.querySelectorAll('button').forEach(b=>b.disabled=true);
@@ -345,6 +359,10 @@ const Tracker = (() => {
         root.innerHTML='<form>'+(t.state==='draft'?editor(t):detail(t))+'</form>';
         root.oninput=ev=>{
           const input=ev.target;
+          if(input.matches('[data-item]')) {
+            const list=input.closest('.tr-checklist');
+            list.querySelector('strong').textContent=list.querySelectorAll(':checked').length;
+          }
           if(input.name==='progress') {
             const scale=input.closest('.tr-scale');
             scale.style.setProperty('--pct',input.value+'%');
