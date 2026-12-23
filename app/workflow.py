@@ -123,6 +123,44 @@ def secret(password, salt):
     return hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), bytes.fromhex(salt), 310000).hex()
 
 
+DEPUTY_POSITION = 'Заместитель начальника ОТК'
+
+
+def otk_position(db, name):
+    row = db.execute("SELECT position FROM staff_directory WHERE directory='otk' AND name_key=?",
+                     (employee_name_key(name),)).fetchone()
+    return row[0].strip() if row else ''
+
+
+def deputy_account(db, name):
+    # The editable directory alone must never grant management permissions.
+    from staff_directory import SEED
+    key = employee_name_key(name)
+    return (any(employee_name_key(n)==key and p==DEPUTY_POSITION
+                for n,p,_ in json.loads(SEED.read_text(encoding='utf-8'))['otk'])
+            and otk_position(db,name)==DEPUTY_POSITION
+            and sum(employee_name_key(n)==key for n, in db.execute(
+                "SELECT name FROM employees WHERE secret<>''"))==1)
+
+
+def promote_deputy(db, uid):
+    db.execute("UPDATE employees SET role='head' WHERE id=?", (uid,))
+    row = db.execute('SELECT profile FROM act_people WHERE person=?',(uid,)).fetchone()
+    if row:
+        profile = json.loads(row[0])
+        profile['roles'] = sorted((set(profile['roles']) - {'engineer'}) | {'head'})
+        db.execute('UPDATE act_people SET profile=? WHERE person=?',(json_text(profile),uid))
+
+
+def migrate_deputy(db):
+    if db.execute("SELECT 1 FROM meta WHERE key='otk_deputy_13'").fetchone():
+        return
+    for uid,name in db.execute("SELECT id,name FROM employees WHERE role='engineer' AND secret<>''").fetchall():
+        if deputy_account(db,name):
+            promote_deputy(db,uid)
+    db.execute("INSERT INTO meta VALUES ('otk_deputy_13','true')")
+
+
 def create_user(connection, login, name, role, password):
     if not re.fullmatch(r'[a-z0-9._-]{3,48}', login) or not name.strip() or len(name) > 160 or role not in ROLES:
         raise WorkflowError('Укажите логин латиницей (от 3 символов), ФИО и роль из списка')
@@ -144,6 +182,8 @@ def create_user(connection, login, name, role, password):
                        (login, name.strip(), role, salt, secret(password, salt))).lastrowid
     if role!='planner':
         act_people.link_profile(connection,employee_id,name)
+        if role in ('engineer','head') and deputy_account(connection,name):
+            promote_deputy(connection,employee_id)
 
 
 def employee_name_key(name):
@@ -402,7 +442,8 @@ def list_tasks(connection, user, *, review_session=False):
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
-                user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]]))
+                user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]],
+                          position=otk_position(connection,user[1]) if user[2] in ('engineer','head','inspector') else ''))
 
 
 def master_workspace(data):

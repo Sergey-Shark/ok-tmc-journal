@@ -188,7 +188,7 @@ function deskHeader(department) {
   const {user,today} = controlData;
   const initials = user.name.trim().split(/\s+/).slice(0,2).map(part=>part[0]).join('').toUpperCase();
   const tabs = canControl('head') ? '<nav class="desk-tabs" aria-label="Рабочие столы">' +
-    [['department','Начальник ОТК'],['controllers','Контролёры и ярлыки'],['employee','Сотрудник']].map(([key,label])=>{
+    [['department',escape(user.position || 'Начальник ОТК')],['controllers','Контролёры и ярлыки'],['employee','Сотрудник']].map(([key,label])=>{
       const active = department ? key==='department' : location.hash==='#desk/'+key;
       return '<a class="button '+(active?'primary':'secondary')+'" href="#desk/'+key+'"'+
         (active?' aria-current="page"':'')+'>'+label+'</a>';
@@ -200,7 +200,7 @@ function deskHeader(department) {
     new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'}).format(controlRefreshedAt)+
     ' МСК</small>' : '';
   return '<div class="desk-identity"><span class="desk-avatar" aria-hidden="true">' + escape(initials) +
-    '</span><div><strong>' + escape(user.name) + '</strong><p>' + escape(user.role_label) + ' · ' + day(today) +
+    '</span><div><strong>' + escape(user.name) + '</strong><p>' + escape(user.position || user.role_label) + ' · ' + day(today) +
     '</p></div><div class="actions">' + tabs + period + updated + '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' +
     '<a class="button secondary" href="#requests">Заявки на контроль</a>'+
     '<a class="button secondary" href="#workflow">' + icon('journal') + 'Задания ОТК</a></div></div>';

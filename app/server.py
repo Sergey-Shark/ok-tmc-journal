@@ -597,6 +597,7 @@ def initialize(source_path=None):
         connection.executescript(workflow.SCHEMA)
         connection.executescript(tracker.SCHEMA)
         staff_directory.initialize(connection)
+        workflow.migrate_deputy(connection)
         if not connection.execute("SELECT 1 FROM meta WHERE key='parallel_control_011'").fetchone():
             for task,raw in connection.execute("""SELECT r.task,r.data FROM act_routes r
                     JOIN control_acts a ON a.task=r.task WHERE a.status='open'""").fetchall():
