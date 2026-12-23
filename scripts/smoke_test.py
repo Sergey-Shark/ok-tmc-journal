@@ -340,6 +340,42 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertIn('Повторный контроль завершён',route(db)['notices'][-1])
                 self.assertEqual(route(db)['stage'],'review')
 
+    def test_otk_roster_upgrade(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'otk.sqlite3'
+            server.initialize()
+            expected = json.loads(staff_directory.SEED.read_text(encoding='utf-8'))['otk']
+            self.assertEqual(len(expected), 8)
+            def roster(db):
+                group = next(g for g in staff_directory.catalog(db) if g['key']=='otk')
+                return {p['name']:(p['position'],p['department']) for p in group['people']}
+            positions = {name:(position,department) for name,position,department in expected}
+            with server.database() as db:
+                self.assertEqual(roster(db), positions)
+                db.execute("DELETE FROM meta WHERE key='staff_otk_12'")
+                db.execute("DELETE FROM staff_directory WHERE directory='otk' AND name=?", (expected[1][0],))
+                db.execute("UPDATE staff_directory SET position='Старая должность',department='' WHERE directory='otk'")
+                staff_directory.save(db,dict(directory='otk',name='Прежний сотрудник'))
+                ids = dict(db.execute("SELECT name,id FROM staff_directory WHERE directory='otk'"))
+                old = ids.pop('Прежний сотрудник')
+                employee = workflow.directory_inspector(db,old)
+                other = db.execute("SELECT * FROM staff_directory WHERE directory!='otk' ORDER BY id").fetchall()
+            server.initialize()
+            with server.database() as db:
+                self.assertEqual(roster(db), positions)
+                self.assertEqual(db.execute("SELECT * FROM staff_directory WHERE directory NOT IN ('otk','otk_archive') ORDER BY id").fetchall(),other)
+                current = dict(db.execute("SELECT name,id FROM staff_directory WHERE directory='otk'"))
+                self.assertTrue(ids.items() <= current.items())
+                self.assertNotEqual(workflow.directory_inspector(db,current[expected[-1][0]]),employee)
+                self.assertEqual(db.execute('SELECT name FROM employees WHERE id=?',(employee,)).fetchone(),('Прежний сотрудник',))
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
+                with self.assertRaises(workflow.WorkflowError):
+                    workflow.directory_inspector(db,old)
+                staff_directory.save(db,dict(directory='otk',name='Новый сотрудник'))
+            server.initialize()
+            with server.database() as db:
+                self.assertIn('Новый сотрудник',roster(db))
+
     def test_staff_heads(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'roles.sqlite3'
