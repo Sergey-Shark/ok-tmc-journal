@@ -17,8 +17,10 @@ from pathlib import Path
 
 REPO = 'Sergey-Shark/ok-tmc-journal'
 REMOTE = f'https://github.com/{REPO}.git'
-MAIN = 'refs/remotes/origin/main'
-BRANCHES = 'refs/remotes/origin/codex/'
+REVIEW_REPO = 'otk2026/ok-tmc-journal'
+REVIEW_REMOTE = f'https://github.com/{REVIEW_REPO}.git'
+REVIEW_REFS = 'refs/remotes/otk2026/'
+BRANCHES = REVIEW_REFS + 'codex/'
 FORM_TEMPLATES = {'app/forms/inspection-card.xlsx','app/forms/nonconformity-act.xlsx'}
 PROGRAM_FILES = FORM_TEMPLATES | {'app/act_route.py','app/workflow.py','app/print_forms.py','app/forms/journal-headers.json','app/public/workflow.js','app/desktop.py', 'app/server.py', 'app/run.bat',
                  'app/public/index.html', 'app/public/app.js', 'app/public/reports.js',
@@ -85,15 +87,17 @@ class Maintenance:
     def git(self, *args, capture=True, **options):
         return run(['git', '--git-dir', str(self.repo), *args], capture=capture, **options)
 
-    def sync(self):
-        print('Подключаюсь к GitHub и загружаю список правок…', flush=True)
+    def sync(self, *, preview=False):
+        remote = REVIEW_REMOTE if preview else REMOTE
+        refs = REVIEW_REFS if preview else 'refs/remotes/origin/'
+        print(f'Загружаю список веток из {remote}…', flush=True)
         if not (self.repo / 'HEAD').exists():
             run(['git', 'init', '--bare', str(self.repo)], timeout=15)
         env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never'}
         try:
             self.git('-c', 'http.lowSpeedLimit=1', '-c', 'http.lowSpeedTime=30',
-                     'fetch', '--prune', '--no-tags', '--progress', REMOTE,
-                     '+refs/heads/*:refs/remotes/origin/*', capture=False, env=env, timeout=120)
+                     'fetch', '--prune', '--no-tags', '--progress', remote,
+                     f'+refs/heads/*:{refs}*', capture=False, env=env, timeout=120)
         except subprocess.TimeoutExpired as error:
             raise RuntimeError('GitHub не ответил за 2 минуты. Проверьте сеть и вход в GitHub, затем повторите запуск.') from error
         except subprocess.CalledProcessError as error:
@@ -101,7 +105,7 @@ class Maintenance:
                 'Не удалось скачать правки. В PowerShell проверьте gh auth status. '
                 'Если вход уже выполнен, запустите gh auth setup-git и повторите проверку.'
             ) from error
-        return self.git('rev-parse', MAIN)
+        return self.git('rev-parse', refs + 'main')
 
     def snapshot_path(self, sha):
         if not re.fullmatch(r'[0-9a-f]{40}', sha):
@@ -192,7 +196,7 @@ class Maintenance:
             subprocess.Popen(args, cwd=folder, env=env)
 
     def review(self):
-        main = self.sync()
+        main = self.sync(preview=True)
         candidate = self.git('for-each-ref', '--no-merged', main, '--contains', main,
                              '--sort=-committerdate', '--count=1',
                              '--format=%(objectname) %(refname) %(subject)', BRANCHES)
@@ -202,32 +206,25 @@ class Maintenance:
         sha, ref, *subject = candidate.split(' ', 2)
         branch = 'codex/' + ref.removeprefix(BRANCHES)
         print(f"Автоматически выбрана ветка {branch} — {''.join(subject)}", flush=True)
-        checked = {'sha': sha, 'main': main, 'branch': branch}
         folder = self.snapshot(sha)
-        self.checked.unlink(missing_ok=True)
+        print(f"Версия {program_version(folder)['version']}, коммит {sha[:12]}.", flush=True)
+        executable = self.python(folder)
+        # Keep the original demo administrator as the owner of existing assignments.
+        saved = self.state / 'review-demo-saved' / 'journal.sqlite3'
         with tempfile.TemporaryDirectory(prefix='review-', dir=self.state) as temp:
             db = Path(temp) / 'journal.sqlite3'
-            if self.db.is_file():
-                print(f'Копирую рабочую базу: {self.db}', flush=True)
-                copy_database(self.db, db)
+            if saved.is_file():
+                if saved.resolve() != saved or saved.stat().st_nlink != 1 or saved == self.db:
+                    raise RuntimeError('Для проверки нужна отдельная учебная база.')
+                print('Копирую базу с примерами и поручениями…', flush=True)
+                copy_database(saved, db)
+                write_json(db.parent / 'review-window.json',
+                           dict(revision=sha[:12], login='review-admin', db=str(db.resolve())))
             else:
-                print(f'Рабочая база не найдена: {self.db}. Открою примеры.', flush=True)
-            print(f'Версия {program_version(folder)["version"]}, коммит {sha[:12]}.', flush=True)
-            executable = self.python(folder)
-            has_rows = False
-            if db.is_file():
-                with closing(sqlite3.connect(db)) as copy:
-                    has_rows = copy.execute("SELECT 1 FROM sqlite_master WHERE name='records'").fetchone() is not None and copy.execute('SELECT 1 FROM records LIMIT 1').fetchone() is not None
-                if not has_rows:
-                    print('В копии рабочей базы нет записей ОК. Заполню её примерами.', flush=True)
-            self.prepare_review(folder,executable,db,sha,examples=not has_rows)
-            print('Открываю окно «ПРОВЕРКА ПРАВОК»…', flush=True)
+                self.prepare_review(folder, executable, db, sha, examples=True)
+            print('ПРОВЕРКА ПРАВОК · изменения временные. После закрытия копия удалится.', flush=True)
             self.start_window(folder, executable, db, review=sha[:12])
-        if input('Проверку завершили? Введите ДА, чтобы записать результат: ').strip().casefold() == 'да':
-            write_json(self.checked, checked)
-            print('Коммит отмечен как проверенный. Для слияния запустите «Принять правки».')
-        else:
-            print('Результат проверки не сохранён.')
+        print('Проверка завершена. Для принятия правок сообщите об этом в чате.')
 
     def installed_program(self):
         sha = read_json(self.active).get('sha')

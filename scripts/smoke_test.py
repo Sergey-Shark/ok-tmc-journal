@@ -1086,7 +1086,7 @@ class JournalSmokeTest(unittest.TestCase):
                            GIT_COMMITTER_DATE=f'2026-01-01T00:00:0{second}Z')
                 args = ['-p', parent] if parent else []
                 sha = tool.git('commit-tree', tree, '-m', label, *args, env=env)
-                tool.git('update-ref', 'refs/remotes/origin/'+label, sha)
+                tool.git('update-ref', 'refs/remotes/otk2026/'+label, sha)
                 return sha
             base = commit('base',0)
             main = commit('main',1,base)
@@ -1101,6 +1101,45 @@ class JournalSmokeTest(unittest.TestCase):
                     with self.assertRaises(StopIteration):
                         tool.review()
                     snapshot.assert_called_once_with(latest)
+
+    def test_fork_preview(self):
+        import manage
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Maintenance(Path(temp))
+            tool.state.mkdir()
+            with patch.object(tool, 'git', return_value='a'*40) as git:
+                tool.sync(preview=True)
+                self.assertIn('https://github.com/otk2026/ok-tmc-journal.git',git.call_args_list[-2].args)
+                self.assertEqual(git.call_args.args[-1],'refs/remotes/otk2026/main')
+                tool.sync()
+                self.assertIn('https://github.com/Sergey-Shark/ok-tmc-journal.git',git.call_args_list[-2].args)
+                self.assertEqual(git.call_args.args[-1],'refs/remotes/origin/main')
+            write_json(tool.active, {'sha':'b'*40})
+            write_json(tool.home/'version.json',{'version':'1.4.0','notes':'Тест'})
+            source=tool.state/'review-demo-saved'/'journal.sqlite3'
+            source.parent.mkdir()
+            with sqlite3.connect(source) as db:
+                db.execute('CREATE TABLE tasks(name TEXT)')
+                db.execute("INSERT INTO tasks VALUES ('Проверка')")
+            db.close()
+            before=source.read_bytes()
+            def check(folder, exe, path, **kwargs):
+                self.assertNotEqual(path,source)
+                self.assertEqual(manage.read_json(path.parent/'review-window.json')['login'],'review-admin')
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(db.execute('SELECT name FROM tasks').fetchone()[0],'Проверка')
+                    db.execute('DELETE FROM tasks')
+                db.close()
+            with patch.object(tool,'sync',return_value='a'*40) as sync, \
+                    patch.object(tool,'git',return_value='c'*40+' refs/remotes/otk2026/codex/test Test'), \
+                    patch.object(tool,'snapshot',return_value=tool.home), patch.object(tool,'python'), \
+                    patch.object(tool,'start_window',side_effect=check) as window:
+                tool.review()
+                sync.assert_called_once_with(preview=True)
+                self.assertFalse(window.call_args.args[2].exists())
+            self.assertEqual(source.read_bytes(),before)
+            self.assertEqual(tool.installed_program()[1],'b'*40)
+            self.assertFalse(tool.checked.exists())
 
     def test_review_window(self):
         import desktop
