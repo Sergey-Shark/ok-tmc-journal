@@ -91,23 +91,27 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertFalse(read(other))
             with self.assertRaises(workflow.WorkflowError):
                 write(other,'submit',id=uid,version=2,report='Попытка')
-            write(worker,'progress',id=uid,version=2,progress=100,report='Черновик')
+            for action in ('progress','submit'):
+                with self.assertRaises(workflow.WorkflowError):
+                    write(worker,action,id=uid,version=2,report='До приёма')
+            write(worker,'start',id=uid,version=2)
+            write(worker,'progress',id=uid,version=3,progress=100,report='Черновик')
             self.assertEqual(read(worker)[0]['state'],'work')
             with self.assertRaises(workflow.WorkflowError):
-                write(worker,'submit',id=uid,version=2,report='Старая вкладка')
-            write(worker,'submit',id=uid,version=3,report='Проверено',filename='факт.pdf',file='YWJj')
+                write(worker,'submit',id=uid,version=3,report='Старая вкладка')
+            write(worker,'submit',id=uid,version=4,report='Проверено',filename='факт.pdf',file='YWJj')
             with self.assertRaises(workflow.WorkflowError):
-                write(head,'return',id=uid,version=4,comment='  ')
+                write(head,'return',id=uid,version=5,comment='  ')
             with self.assertRaises(workflow.WorkflowError):
-                write(worker,'accept',id=uid,version=4)
-            write(head,'return',id=uid,version=4,comment='Указать результат')
-            write(worker,'submit',id=uid,version=5,report='0,32')
-            write(head,'accept',id=uid,version=6)
+                write(worker,'accept',id=uid,version=5)
+            write(head,'return',id=uid,version=5,comment='Указать результат')
+            write(worker,'submit',id=uid,version=6,report='0,32')
+            write(head,'accept',id=uid,version=7)
             server.initialize()
             task=read(head)[0]
-            self.assertEqual((task['state'],task['report'],len(task['history'])),('done','0,32',7))
+            self.assertEqual((task['state'],task['report'],len(task['history'])),('done','0,32',8))
             with server.database() as db:
-                file_id=task['history'][3]['file']
+                file_id=task['history'][4]['file']
                 self.assertEqual(tracker.attachment(db,head,uid,file_id),('факт.pdf',b'abc'))
                 with self.assertRaises(workflow.WorkflowError):
                     tracker.attachment(db,other,uid,file_id)
@@ -115,6 +119,44 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual(sheet['B2'].data_type,'s')
                 self.assertEqual(sheet['F2'].value,'Принята')
                 self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
+
+            uid=write(head,'assign',helper=other[0],**fields)
+            write(other,'comment',id=uid,version=1,comment='Замер выполнен')
+            write(worker,'start',id=uid,version=1)
+            write(head,'comment',id=uid,version=2,comment='Приложите протокол')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'comment',id=uid,version=2,comment='  ')
+            files=[dict(filename='акт.pdf',file='YWJj'),dict(filename='фото.jpg',file='ZA==')]
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'progress',id=uid,version=2,files=files+[dict(filename='bad.exe',file='ZA==')])
+            with server.database() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM assignment_files WHERE assignment=?',(uid,)).fetchone()[0],0)
+            write(worker,'progress',id=uid,version=2,progress=45,files=files)
+            write(worker,'submit',id=uid,version=3,report='Готово')
+            write(head,'return',id=uid,version=4,comment='Уточнить')
+            task=read(worker)[0]
+            self.assertEqual((task['state'],task['progress'],task['report']),('returned',90,'Готово'))
+            self.assertEqual([h['progress'] for h in task['history'][-2:]],[100,90])
+            write(worker,'progress',id=uid,version=5,progress=80)
+            server.initialize()
+            task=read(other)[0]
+            self.assertEqual((task['state'],task['progress']),('returned',80))
+            self.assertEqual([h['text'] for h in task['history'] if h.get('kind')=='comment'],
+                             ['Замер выполнен','Приложите протокол'])
+            with server.database() as db:
+                self.assertEqual([tracker.attachment(db,other,uid,f['file']) for f in task['history'][4]['files']],
+                                 [('акт.pdf',b'abc'),('фото.jpg',b'd')])
+            write(worker,'submit',id=uid,version=6,report='Уточнено')
+            self.assertEqual(read(head)[0]['progress'],100)
+            write(head,'return',id=uid,version=7,comment='Дополнить')
+            self.assertEqual(read(worker)[0]['progress'],90)
+            write(worker,'submit',id=uid,version=8,report='Дополнено',progress=90)
+            write(head,'accept',id=uid,version=9)
+            task=read(head)[0]
+            self.assertEqual((task['state'],task['progress']),('done',100))
+            self.assertEqual([h['progress'] for h in task['history'][-4:-1]],[100,90,100])
+            with self.assertRaises(workflow.WorkflowError):
+                write(other,'comment',id=uid,version=10,comment='После закрытия')
 
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
@@ -1054,7 +1096,7 @@ class JournalSmokeTest(unittest.TestCase):
                            GIT_COMMITTER_DATE=f'2026-01-01T00:00:0{second}Z')
                 args = ['-p', parent] if parent else []
                 sha = tool.git('commit-tree', tree, '-m', label, *args, env=env)
-                tool.git('update-ref', 'refs/remotes/origin/'+label, sha)
+                tool.git('update-ref', 'refs/remotes/otk2026/'+label, sha)
                 return sha
             base = commit('base',0)
             main = commit('main',1,base)
@@ -1069,6 +1111,45 @@ class JournalSmokeTest(unittest.TestCase):
                     with self.assertRaises(StopIteration):
                         tool.review()
                     snapshot.assert_called_once_with(latest)
+
+    def test_fork_preview(self):
+        import manage
+        with tempfile.TemporaryDirectory() as temp:
+            tool = Maintenance(Path(temp))
+            tool.state.mkdir()
+            with patch.object(tool, 'git', return_value='a'*40) as git:
+                tool.sync(preview=True)
+                self.assertIn('https://github.com/otk2026/ok-tmc-journal.git',git.call_args_list[-2].args)
+                self.assertEqual(git.call_args.args[-1],'refs/remotes/otk2026/main')
+                tool.sync()
+                self.assertIn('https://github.com/Sergey-Shark/ok-tmc-journal.git',git.call_args_list[-2].args)
+                self.assertEqual(git.call_args.args[-1],'refs/remotes/origin/main')
+            write_json(tool.active, {'sha':'b'*40})
+            write_json(tool.home/'version.json',{'version':'1.4.0','notes':'Тест'})
+            source=tool.state/'review-demo-saved'/'journal.sqlite3'
+            source.parent.mkdir()
+            with sqlite3.connect(source) as db:
+                db.execute('CREATE TABLE tasks(name TEXT)')
+                db.execute("INSERT INTO tasks VALUES ('Проверка')")
+            db.close()
+            before=source.read_bytes()
+            def check(folder, exe, path, **kwargs):
+                self.assertNotEqual(path,source)
+                self.assertEqual(manage.read_json(path.parent/'review-window.json')['login'],'review-admin')
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(db.execute('SELECT name FROM tasks').fetchone()[0],'Проверка')
+                    db.execute('DELETE FROM tasks')
+                db.close()
+            with patch.object(tool,'sync',return_value='a'*40) as sync, \
+                    patch.object(tool,'git',return_value='c'*40+' refs/remotes/otk2026/codex/test Test'), \
+                    patch.object(tool,'snapshot',return_value=tool.home), patch.object(tool,'python'), \
+                    patch.object(tool,'start_window',side_effect=check) as window:
+                tool.review()
+                sync.assert_called_once_with(preview=True)
+                self.assertFalse(window.call_args.args[2].exists())
+            self.assertEqual(source.read_bytes(),before)
+            self.assertEqual(tool.installed_program()[1],'b'*40)
+            self.assertFalse(tool.checked.exists())
 
     def test_review_window(self):
         import desktop

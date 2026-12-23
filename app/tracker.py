@@ -65,7 +65,7 @@ def registry(db, user):
     people = staff(db) if lead else []
     tasks = [t for t in map(unpack, db.execute('SELECT * FROM assignments ORDER BY id DESC')) if allowed(user,t)]
     acts = [dict(id=i, number=n) for i,n in db.execute('SELECT task,number FROM control_acts ORDER BY task DESC')] if lead else []
-    return dict(user=user[0], lead=lead, people=people, tasks=tasks, acts=acts, states=STATES, now=clock())
+    return dict(user=user[0], lead=lead, people=people, tasks=tasks, acts=acts, states=STATES, now=clock(), serverTime=int(datetime.now(MSK).timestamp()*1000))
 
 
 def attachment(db, user, task, file_id):
@@ -79,6 +79,35 @@ def attachment(db, user, task, file_id):
 def check(ok, message='Действие недоступно на этом этапе'):
     if not ok:
         raise WorkflowError(message,400)
+
+
+def attach_files(db, uid, payload):
+    uploads = payload.get('files', [])
+    if payload.get('file'):  # Version 1.3 sent one file at the top level.
+        check(not uploads)
+        uploads = [payload]
+    check(isinstance(uploads, list) and len(uploads) <= 10, 'Выберите до 10 файлов')
+    total = 0
+    files = []
+    for item in uploads:
+        check(isinstance(item, dict))
+        name = item.get('filename')
+        check(isinstance(name, str) and 0 < len(name) <= 200 and
+              Path(name).suffix.lower() in ('.pdf','.docx','.xlsx','.jpg','.jpeg','.png','.doc','.xls')
+              and not any(ord(c)<32 or c in '/\\' for c in name),
+              'Выберите PDF, Word, Excel, JPG или PNG')
+        check(isinstance(item.get('file'), str))
+        try:
+            content = base64.b64decode(item['file'], validate=True)
+        except ValueError:
+            raise WorkflowError('Повреждено вложение', 400)
+        total += len(content)
+        check(0 < len(content) <= 15*1024**2, 'Размер файла должен быть от 1 байта до 15 МБ')
+        check(total <= 20*1024**2, 'Общий размер вложений за один раз до 20 МБ')
+        file_id = db.execute('INSERT INTO assignment_files(assignment,name,content) VALUES (?,?,?)',
+                             (uid,name,content)).lastrowid
+        files.append(dict(file=file_id, filename=name))
+    return files
 
 
 def change(db,user,p):
@@ -104,6 +133,18 @@ def change(db,user,p):
 
     event = dict(at=now, author=user[1], actor=user[0])
     state = t['state']
+    if action == 'comment':
+        check(state not in ('draft','done') and user[0] in (t['owner'], t['assignee'], t.get('helper')),
+              'Обсуждение доступно участникам открытого поручения')
+        text = field('comment')
+        check(text, 'Введите комментарий')
+        event.update(label='Комментарий', text=text, kind='comment')
+        # BEGIN IMMEDIATE serializes appends. Keep the report version valid for other participants.
+        raw = db.execute('SELECT details FROM assignments WHERE id=?',(uid,)).fetchone()[0]
+        details = json.loads(raw)
+        details['history'].append(event)
+        db.execute('UPDATE assignments SET details=? WHERE id=?',(json.dumps(details,ensure_ascii=False),uid))
+        return dict(id=uid, comments=[h for h in details['history'] if h.get('kind')=='comment'])
     if action in ('save','assign'):
         check(manager(user) and user[0]==t['owner'] and state=='draft')
         members = {a['id']:a['name'] for a in staff(db) if a['id']}
@@ -129,9 +170,10 @@ def change(db,user,p):
     elif action in ('start','progress','submit'):
         check(user[0]==t['assignee'] and state in ('assigned','work','returned'))
         if action=='start':
-            check(state!='work')
+            check(state=='assigned')
             event['label']='Принято в работу'
         else:
+            check(state in ('work','returned'), 'Сначала возьмите поручение в работу')
             t['report']=field('report')
             t['progress']=int(p.get('progress',0))
             check(0<=t['progress']<=100)
@@ -140,25 +182,25 @@ def change(db,user,p):
                 t['progress']=100
             event.update(label='Отчёт направлен на проверку' if action=='submit' else 'Сохранён прогресс',
                          text=t['report'],progress=t['progress'])
-        t['state']='review' if action=='submit' else 'work'
+        t['state']='review' if action=='submit' else ('work' if action=='start' else state)
     elif action in ('accept','return'):
         check(manager(user) and t['owner']==user[0] and state=='review')
         comment = field('comment')
         check(action=='accept' or comment,'Для возврата укажите замечания')
         event.update(label='Результат принят' if action=='accept' else 'Возвращено на доработку',text=comment)
         t['state']='done' if action=='accept' else 'returned'
+        if action=='return':
+            t['progress']=90
+            event['progress']=t['progress']
     else:
         raise WorkflowError('Неизвестное действие',400)
-    if p.get('file'):
+    if p.get('file') or p.get('files'):
         check(action in ('save','assign','progress','submit'))
-        name=field('filename',200)
-        check(Path(name).suffix.lower() in ('.pdf','.docx','.xlsx','.jpg','.jpeg','.png','.doc','.xls')
-              and not any(ord(c)<32 or c in '/\\' for c in name),'Выберите PDF, Word, Excel, JPG или PNG')
-        content=base64.b64decode(p['file'],validate=True)
-        check(0<len(content)<=15*1024**2,'Размер файла должен быть от 1 байта до 15 МБ')
-        file_id=db.execute('INSERT INTO assignment_files(assignment,name,content) VALUES (?,?,?)',
-                           (uid,name,content)).lastrowid
-        event.update(file=file_id,filename=name)
+        files = attach_files(db,uid,p)
+        if len(files)==1:
+            event.update(files[0])
+        else:
+            event['files'] = files
     t['history'].append(event)
     details={k:v for k,v in t.items() if k not in ('id','owner','assignee','state','version')}
     db.execute('UPDATE assignments SET assignee=?,state=?,version=version+1,details=? WHERE id=?',
