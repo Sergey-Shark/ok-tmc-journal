@@ -134,6 +134,9 @@ class JournalSmokeTest(unittest.TestCase):
             write(worker,'progress',id=uid,version=2,progress=45,files=files)
             write(worker,'submit',id=uid,version=3,report='Готово')
             write(head,'return',id=uid,version=4,comment='Уточнить')
+            task=read(worker)[0]
+            self.assertEqual((task['state'],task['progress'],task['report']),('returned',90,'Готово'))
+            self.assertEqual([h['progress'] for h in task['history'][-2:]],[100,90])
             write(worker,'progress',id=uid,version=5,progress=80)
             server.initialize()
             task=read(other)[0]
@@ -144,9 +147,16 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual([tracker.attachment(db,other,uid,f['file']) for f in task['history'][4]['files']],
                                  [('акт.pdf',b'abc'),('фото.jpg',b'd')])
             write(worker,'submit',id=uid,version=6,report='Уточнено')
-            write(head,'accept',id=uid,version=7)
+            self.assertEqual(read(head)[0]['progress'],100)
+            write(head,'return',id=uid,version=7,comment='Дополнить')
+            self.assertEqual(read(worker)[0]['progress'],90)
+            write(worker,'submit',id=uid,version=8,report='Дополнено',progress=90)
+            write(head,'accept',id=uid,version=9)
+            task=read(head)[0]
+            self.assertEqual((task['state'],task['progress']),('done',100))
+            self.assertEqual([h['progress'] for h in task['history'][-4:-1]],[100,90,100])
             with self.assertRaises(workflow.WorkflowError):
-                write(other,'comment',id=uid,version=8,comment='После закрытия')
+                write(other,'comment',id=uid,version=10,comment='После закрытия')
 
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),

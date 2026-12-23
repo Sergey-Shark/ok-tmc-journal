@@ -195,7 +195,7 @@ const Tracker = (() => {
   function materials(t) {
     const source=[], results=[];
     for(const event of t.history) {
-      // Only progress saves and report submissions carry progress, including 0%.
+      // Among events with files, only progress saves and submissions carry progress, including 0%.
       const group=event.progress==null?source:results;
       group.push(...attachments(event));
     }

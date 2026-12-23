@@ -189,6 +189,9 @@ def change(db,user,p):
         check(action=='accept' or comment,'Для возврата укажите замечания')
         event.update(label='Результат принят' if action=='accept' else 'Возвращено на доработку',text=comment)
         t['state']='done' if action=='accept' else 'returned'
+        if action=='return':
+            t['progress']=90
+            event['progress']=t['progress']
     else:
         raise WorkflowError('Неизвестное действие',400)
     if p.get('file') or p.get('files'):
