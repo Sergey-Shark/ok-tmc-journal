@@ -20,6 +20,7 @@ import openpyxl
 
 import act_people
 import workflow
+import tracker
 import staff_directory
 from browser_print import printable_pages
 from print_forms import PrintError, render_pdf
@@ -284,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         return f'ok_session={value}; Path=/; Max-Age={lifetime}; HttpOnly; SameSite=Strict{secure}'
 
     def do_GET(self):
-        static = {'/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
+        static = {'/tracker.js': ('tracker.js','text/javascript'), '/tracker.css': ('tracker.css','text/css'), '/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/act-editor.js': ('act-editor.js','text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
                   '/control-registers.js': ('control-registers.js','text/javascript'),
@@ -301,6 +302,21 @@ class Handler(BaseHTTPRequestHandler):
         master = bool(user and user[2]=='planner')
         if master and self.path.startswith('/api/') and self.path not in ('/api/data', '/api/workflow'):
             self.json({'error':'Раздел недоступен для этой роли'},403)
+            return
+        if self.path.startswith('/api/tracker'):
+            try:
+                workflow.authorize(user, ('head','engineer','inspector'))
+                with database() as connection:
+                    if self.path == '/api/tracker':
+                        self.json(tracker.registry(connection,user))
+                        return
+                    match = re.fullmatch(r'/api/tracker/([0-9]{1,18})/([0-9]{1,18})',self.path)
+                    if not match:
+                        raise workflow.WorkflowError('Файл не найден',404)
+                    name,content = tracker.attachment(connection,user,*map(int,match.groups()))
+                    self.send(content,'application/octet-stream',filename=quote(name,safe=''))
+            except workflow.WorkflowError as error:
+                self.json({'error':str(error)},error.status)
             return
         if self.path == '/api/data':
             participants = None
@@ -402,6 +418,16 @@ class Handler(BaseHTTPRequestHandler):
             if user and user[2]=='planner' and not (self.command=='POST' and re.fullmatch(
                     r'/api/workflow/request/(?:\d+/)?(?:save|submit)', self.path)):
                 raise workflow.WorkflowError('Можно оформлять только свои заявки',403)
+            if self.command=='POST' and self.path in ('/api/tracker','/api/tracker/export'):
+                workflow.authorize(user, ('head','engineer','inspector'))
+                with database() as connection:
+                    if self.path.endswith('/export'):
+                        self.send(tracker.export(connection,user,json.loads(raw)),
+                                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',filename='tasks.xlsx')
+                        return
+                    result = tracker.change(connection,user,json.loads(raw))
+                self.json(result)
+                return
             actor = user[1] if user else bytes.fromhex(self.headers.get('X-Journal-Operator', '')).decode('utf-8').strip()[:120]
             if self.command == 'POST' and self.path in ('/api/workflow/labels.pdf', '/api/workflow/labels.print', '/api/workflow/labels/printed'):
                 payload = json.loads(raw)
@@ -569,6 +595,7 @@ def initialize(source_path=None):
             CREATE TABLE IF NOT EXISTS stages(id INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL);
         ''')
         connection.executescript(workflow.SCHEMA)
+        connection.executescript(tracker.SCHEMA)
         staff_directory.initialize(connection)
         if not connection.execute("SELECT 1 FROM meta WHERE key='parallel_control_011'").fetchone():
             for task,raw in connection.execute("""SELECT r.task,r.data FROM act_routes r

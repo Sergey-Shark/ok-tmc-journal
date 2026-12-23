@@ -28,6 +28,58 @@ from reportlab.lib.pagesizes import A4, landscape
 
 
 class JournalSmokeTest(unittest.TestCase):
+    def test_tracker_roundtrip(self):
+        import tracker
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'DB',Path(temp)/'tracker.sqlite3'):
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                users={login:(uid,name,role) for login,uid,name,role in
+                       db.execute("SELECT login,id,name,role FROM employees")}
+            head,worker,other=[users['review-'+key] for key in ('head','engineer','inspector')]
+
+            def write(actor,action,**kw):
+                with server.database() as db:
+                    return tracker.change(db,actor,dict(user=actor[0],action=action,**kw))['id']
+
+            def read(actor):
+                with server.database() as db:
+                    return tracker.registry(db,actor)['tasks']
+
+            fields=dict(title='=1+2',expected='Замер',assignee=worker[0],due='2099-12-01T10:00')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'assign',**fields)
+            uid=write(head,'save',**fields)
+            self.assertFalse(read(worker))
+            write(head,'assign',id=uid,version=1,**fields)
+            self.assertFalse(read(other))
+            with self.assertRaises(workflow.WorkflowError):
+                write(other,'submit',id=uid,version=2,report='Попытка')
+            write(worker,'progress',id=uid,version=2,progress=100,report='Черновик')
+            self.assertEqual(read(worker)[0]['state'],'work')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'submit',id=uid,version=2,report='Старая вкладка')
+            write(worker,'submit',id=uid,version=3,report='Проверено',filename='факт.pdf',file='YWJj')
+            with self.assertRaises(workflow.WorkflowError):
+                write(head,'return',id=uid,version=4,comment='  ')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'accept',id=uid,version=4)
+            write(head,'return',id=uid,version=4,comment='Указать результат')
+            write(worker,'submit',id=uid,version=5,report='0,32')
+            write(head,'accept',id=uid,version=6)
+            server.initialize()
+            task=read(head)[0]
+            self.assertEqual((task['state'],task['report'],len(task['history'])),('done','0,32',7))
+            with server.database() as db:
+                file_id=task['history'][3]['file']
+                self.assertEqual(tracker.attachment(db,head,uid,file_id),('факт.pdf',b'abc'))
+                with self.assertRaises(workflow.WorkflowError):
+                    tracker.attachment(db,other,uid,file_id)
+                sheet=openpyxl.load_workbook(io.BytesIO(tracker.export(db,head,[uid]))).active
+                self.assertEqual(sheet['B2'].data_type,'s')
+                self.assertEqual(sheet['F2'].value,'Принята')
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
+
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
                                   ('1.0.0','1.1.0'), ('1.9.0','1.10.0'), ('1.10.0','2.0.0')]:
