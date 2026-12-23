@@ -28,6 +28,58 @@ from reportlab.lib.pagesizes import A4, landscape
 
 
 class JournalSmokeTest(unittest.TestCase):
+    def test_tracker_roundtrip(self):
+        import tracker
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'DB',Path(temp)/'tracker.sqlite3'):
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                users={login:(uid,name,role) for login,uid,name,role in
+                       db.execute("SELECT login,id,name,role FROM employees")}
+            head,worker,other=[users['review-'+key] for key in ('head','engineer','inspector')]
+
+            def write(actor,action,**kw):
+                with server.database() as db:
+                    return tracker.change(db,actor,dict(user=actor[0],action=action,**kw))['id']
+
+            def read(actor):
+                with server.database() as db:
+                    return tracker.registry(db,actor)['tasks']
+
+            fields=dict(title='=1+2',expected='Замер',assignee=worker[0],due='2099-12-01T10:00')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'assign',**fields)
+            uid=write(head,'save',**fields)
+            self.assertFalse(read(worker))
+            write(head,'assign',id=uid,version=1,**fields)
+            self.assertFalse(read(other))
+            with self.assertRaises(workflow.WorkflowError):
+                write(other,'submit',id=uid,version=2,report='Попытка')
+            write(worker,'progress',id=uid,version=2,progress=100,report='Черновик')
+            self.assertEqual(read(worker)[0]['state'],'work')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'submit',id=uid,version=2,report='Старая вкладка')
+            write(worker,'submit',id=uid,version=3,report='Проверено',filename='факт.pdf',file='YWJj')
+            with self.assertRaises(workflow.WorkflowError):
+                write(head,'return',id=uid,version=4,comment='  ')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'accept',id=uid,version=4)
+            write(head,'return',id=uid,version=4,comment='Указать результат')
+            write(worker,'submit',id=uid,version=5,report='0,32')
+            write(head,'accept',id=uid,version=6)
+            server.initialize()
+            task=read(head)[0]
+            self.assertEqual((task['state'],task['report'],len(task['history'])),('done','0,32',7))
+            with server.database() as db:
+                file_id=task['history'][3]['file']
+                self.assertEqual(tracker.attachment(db,head,uid,file_id),('факт.pdf',b'abc'))
+                with self.assertRaises(workflow.WorkflowError):
+                    tracker.attachment(db,other,uid,file_id)
+                sheet=openpyxl.load_workbook(io.BytesIO(tracker.export(db,head,[uid]))).active
+                self.assertEqual(sheet['B2'].data_type,'s')
+                self.assertEqual(sheet['F2'].value,'Принята')
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
+
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
                                   ('1.0.0','1.1.0'), ('1.9.0','1.10.0'), ('1.10.0','2.0.0')]:
@@ -340,6 +392,42 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertIn('Повторный контроль завершён',route(db)['notices'][-1])
                 self.assertEqual(route(db)['stage'],'review')
 
+    def test_otk_roster_upgrade(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'otk.sqlite3'
+            server.initialize()
+            expected = json.loads(staff_directory.SEED.read_text(encoding='utf-8'))['otk']
+            self.assertEqual(len(expected), 8)
+            def roster(db):
+                group = next(g for g in staff_directory.catalog(db) if g['key']=='otk')
+                return {p['name']:(p['position'],p['department']) for p in group['people']}
+            positions = {name:(position,department) for name,position,department in expected}
+            with server.database() as db:
+                self.assertEqual(roster(db), positions)
+                db.execute("DELETE FROM meta WHERE key='staff_otk_12'")
+                db.execute("DELETE FROM staff_directory WHERE directory='otk' AND name=?", (expected[1][0],))
+                db.execute("UPDATE staff_directory SET position='Старая должность',department='' WHERE directory='otk'")
+                staff_directory.save(db,dict(directory='otk',name='Прежний сотрудник'))
+                ids = dict(db.execute("SELECT name,id FROM staff_directory WHERE directory='otk'"))
+                old = ids.pop('Прежний сотрудник')
+                employee = workflow.directory_inspector(db,old)
+                other = db.execute("SELECT * FROM staff_directory WHERE directory!='otk' ORDER BY id").fetchall()
+            server.initialize()
+            with server.database() as db:
+                self.assertEqual(roster(db), positions)
+                self.assertEqual(db.execute("SELECT * FROM staff_directory WHERE directory NOT IN ('otk','otk_archive') ORDER BY id").fetchall(),other)
+                current = dict(db.execute("SELECT name,id FROM staff_directory WHERE directory='otk'"))
+                self.assertTrue(ids.items() <= current.items())
+                self.assertNotEqual(workflow.directory_inspector(db,current[expected[-1][0]]),employee)
+                self.assertEqual(db.execute('SELECT name FROM employees WHERE id=?',(employee,)).fetchone(),('Прежний сотрудник',))
+                self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
+                with self.assertRaises(workflow.WorkflowError):
+                    workflow.directory_inspector(db,old)
+                staff_directory.save(db,dict(directory='otk',name='Новый сотрудник'))
+            server.initialize()
+            with server.database() as db:
+                self.assertIn('Новый сотрудник',roster(db))
+
     def test_staff_heads(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'roles.sqlite3'
@@ -552,7 +640,7 @@ class JournalSmokeTest(unittest.TestCase):
             task = 10
             with server.database() as db:
                 choices = workflow.list_tasks(db,actors['tech'])['executors']
-                self.assertEqual({p['department'] for p in choices},{'ОТК','ОИиР','КО','Механический цех','ОГТ / ГТРиПП'})
+                self.assertEqual({p['department'] for p in choices},{'Отдел технического контроля','ОИиР','КО','Механический цех','ОГТ / ГТРиПП'})
                 owners = [actors[k][0] for k in ('executor','tech','design','design-ko','engineer','tech-zra')]
                 self.assertEqual({p['id'] for p in choices},set(owners))
                 plan = [dict(category=kind,owner=owner,description='Проверить',due='2027-01-15')
@@ -983,6 +1071,17 @@ class JournalSmokeTest(unittest.TestCase):
                             self.assertEqual(page.url,origin+'/')
                         self.assertEqual(data()['user']['role'],'admin')
                         self.assertFalse(data()['persistent_demo'])
+                        roster = next(group['people'] for group in data()['staff_directory'] if group['key']=='otk')
+                        choices = data()['review_users']
+                        self.assertEqual(len(roster),8)
+                        self.assertFalse(any('Волков Павел Олегович' in item['label'] for item in choices))
+                        for person in roster:
+                            label = person['name']+' · '+person['position']
+                            account, = [item['id'] for item in choices if item['label']==label]
+                            with browser.open(Request(origin+'/api/review-user/'+str(account),data=b'{}',
+                                                      headers={'Origin':origin})) as response:
+                                self.assertEqual(response.status,200)
+                            self.assertEqual(data()['user']['name'],person['name'])
                         with self.assertRaises(HTTPError):
                             browser.open(Request(origin+'/api/demo-reset',data=b'',
                                          headers={'Origin':origin,'X-Reset-Demo':'confirm'}))
@@ -1028,6 +1127,7 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     server.create_review_users(db,'Test-only-password')
                     engineer = db.execute("SELECT id FROM employees WHERE role='engineer'").fetchone()[0]
+                    workflow.create_user(db,'review-legacy','Волков Павел Олегович','engineer','Test-only-password')
                 fresh = path.with_name('clean.sqlite3')
                 from manage import copy_database
                 copy_database(path, fresh)
@@ -1052,7 +1152,11 @@ class JournalSmokeTest(unittest.TestCase):
                                 continue
                             self.assertEqual(handler.current,engineer)
                             with browser.open(origin+'/api/data') as response:
-                                self.assertTrue(json.load(response)['persistent_demo'])
+                                payload = json.load(response)
+                                self.assertTrue(payload['persistent_demo'])
+                                labels = [item['label'] for item in payload['review_users']]
+                                self.assertFalse(any('Волков Павел Олегович' in label for label in labels))
+                                self.assertEqual(labels.count('Дымин Максим Сергеевич · Заместитель начальника ОТК'),1)
                             with self.assertRaises(HTTPError):
                                 post('demo-reset')
                             with server.database() as db:

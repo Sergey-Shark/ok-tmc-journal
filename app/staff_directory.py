@@ -17,6 +17,34 @@ DIRECTORIES = {
 SEED = Path(__file__).with_name('staff_directory_seed.json')
 
 
+def update_otk(connection):
+    if connection.execute("SELECT 1 FROM meta WHERE key='staff_otk_12'").fetchone():
+        return
+    roster = json.loads(SEED.read_text(encoding='utf-8'))['otk']
+    if not roster:
+        raise ValueError('Пустой список сотрудников ОТК')
+    # Keep directory IDs for old tasks, including employees no longer in the roster.
+    keys = [name.casefold() for name, _, _ in roster]
+    placeholders = ','.join('?' for _ in keys)
+    connection.execute(f"""
+        UPDATE staff_directory SET directory='otk_archive'
+        WHERE directory='otk' AND name_key NOT IN ({placeholders})
+    """, keys)
+    connection.executemany("""
+        INSERT INTO staff_directory(directory,name,name_key,position,department)
+        VALUES ('otk',?,?,?,?)
+        ON CONFLICT(directory,name_key) DO UPDATE SET
+            name=excluded.name, position=excluded.position, department=excluded.department
+    """, [(name,name.casefold(),position,department) for name,position,department in roster])
+    connection.executemany("""
+        UPDATE staff_directory SET position=?, department=?
+        WHERE directory IN ('acts','parameters') AND name_key=?
+          AND (department IN ('ОТК','Отдел технического контроля')
+               OR (department='' AND position LIKE '%ОТК'))
+    """, [(position,department,name.casefold()) for name,position,department in roster])
+    connection.execute("INSERT INTO meta VALUES ('staff_otk_12','true')")
+
+
 def initialize(connection):
     connection.execute('''
         CREATE TABLE IF NOT EXISTS staff_directory (
@@ -56,13 +84,14 @@ def initialize(connection):
                 ON CONFLICT(directory,name_key) DO UPDATE SET position=excluded.position
             ''', (name,name.casefold(),ROLES['planner']))
             connection.execute("INSERT INTO meta VALUES ('staff_planner_012','true')")
+        update_otk(connection)
         return
     source = json.loads(SEED.read_text(encoding='utf-8'))
     connection.executemany('''
         INSERT OR IGNORE INTO staff_directory(directory,name,name_key,position,department) VALUES (?,?,?,?,?)
     ''', [(directory,name,name.casefold(),position,department) for directory in DIRECTORIES
            for name,position,department in source[directory]])
-    connection.execute("INSERT INTO meta VALUES ('vk_staff_directory_seeded','true'),('staff_heads_011','true'),('staff_master_011','true'),('staff_project_012','true'),('staff_planner_012','true')")
+    connection.execute("INSERT INTO meta VALUES ('vk_staff_directory_seeded','true'),('staff_heads_011','true'),('staff_master_011','true'),('staff_project_012','true'),('staff_planner_012','true'),('staff_otk_12','true')")
 
 
 def catalog(connection):
@@ -74,7 +103,7 @@ def catalog(connection):
         accounts.setdefault(' '.join(name.split()).casefold(), set()).add(role_label)
         account_people.append(dict(name=name,position='',department='',roles=[role_label]))
     for id_,group,name,key,position,department in connection.execute('''
-        SELECT id,directory,name,name_key,position,department FROM staff_directory ORDER BY name,id
+        SELECT id,directory,name,name_key,position,department FROM staff_directory WHERE directory!='otk_archive' ORDER BY name,id
     '''):
         groups[group]['people'].append(dict(id=id_,name=name,position=position,department=department,
                                              roles=sorted(accounts.get(key, ()))))

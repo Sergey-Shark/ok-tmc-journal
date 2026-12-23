@@ -36,6 +36,7 @@ const sections = {
   workflow: ['Задания ОТК', 'Задания на операционный контроль', ''],
   controlResults: ['Результаты контроля', 'Результаты операционного контроля', ''],
   controlActs: ['Акты несоответствия', 'Акты о несоответствии', ''],
+  tracker: ['Задачи и поручения','Задачи и поручения',''],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
   overview: ['Проверенные ТМЦ', 'Количество проверенных ТМЦ по результатам операционного контроля', ''],
   journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
@@ -126,6 +127,7 @@ async function refresh() {
   if (data.review_users) {
     picker.replaceChildren(...data.review_users.map(p=>new Option(p.label,p.id)));
     picker.value=String(data.user.id);
+    picker.title=picker.selectedOptions[0]?.textContent || '';
   }
   $('#session-name').hidden = !data.shared || !picker.hidden;
   $('#session-name').textContent = data.user?.name || '';
@@ -375,7 +377,7 @@ function navigation(analytics) {
   const tabs = master ? [] : analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
   $('#nav').innerHTML = master ? links([['desk','Рабочий стол главного специалиста УМТСиК'],['controlResults','Результаты контроля'],
     ['controlActs','Акты несоответствий']],section==='requests'?'desk':section,'page') :
-    links(primaryTabs,analytics?'overview':tabs.length?'requests':section,tabs.length?'location':'page');
+    links(Tracker.enabled() ? [primaryTabs[0],['tracker','Задачи и поручения'],...primaryTabs.slice(1)] : primaryTabs,analytics?'overview':tabs.length?'requests':section,tabs.length?'location':'page');
   $('#nav').hidden = false;
   $('#subnav').hidden = !tabs.length;
   if (tabs.length) $('#subnav').innerHTML = links(tabs.map(key=>[key,sections[key][0]]),section,'page');
@@ -451,6 +453,11 @@ function render() {
   }
   $('#main').classList.remove('journal-page');
   $('#main').classList.toggle('control-page', controlTabs.includes(section));
+  if (section==='tracker') {
+    navigation(false);
+    Tracker.mount(false);
+    return;
+  }
   let [,title,description] = sections[section];
   const analytics = analyticsTabs.includes(section);
   const personalDesk = section==='desk' && data.shared;
@@ -489,9 +496,15 @@ function render() {
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
     '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
   $('#main').classList.toggle('analytics-page',analytics);
-  $('#main').innerHTML = pageTitle + (['desk','controlActs'].includes(section) && controlData.user ? actNotices() : '') + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
+  const trackerDesk = personalDesk && Tracker.enabled() && ['#desk','#desk/tasks',''].includes(location.hash);
+  if (trackerDesk && location.hash==='#desk/tasks') {
+    Tracker.mount(true);
+    return;
+  }
+  $('#main').innerHTML = pageTitle + (trackerDesk ? '<div id="tracker-desk"></div>' : '') + (['desk','controlActs'].includes(section) && controlData.user ? actNotices() : '') + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
     '<div class="analytics-content">' + summary + content + info + '</div></div>' :
     (workflowPage || section==='tools' ? '' : filterPanel()) + summary + content + info);
+  if (trackerDesk) Tracker.mount(true);
 
 }
 
@@ -834,6 +847,7 @@ $('#review-user').onchange = async event=>{
     location.reload();
   } catch (issue) {
     picker.value=String(data.user.id);
+    picker.title=picker.selectedOptions[0]?.textContent || '';
     picker.disabled=false;
     notify(issue.message,true);
   }
