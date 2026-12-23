@@ -467,6 +467,17 @@ function render() {
   const engineer = personalDesk && controlData.user?.role==='engineer';
   if (personalDesk) {
     title = isMaster() ? 'Рабочий стол главного специалиста УМТСиК' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
+    const position = controlData.user?.position;
+    if (position && !supervisoryView) {
+      const job = {
+        'Заместитель начальника ОТК':'заместителя начальника ОТК',
+        'Начальник ОТК':'начальника ОТК',
+        'Ведущий инженер ОТК':'ведущего инженера ОТК',
+        'Главный специалист ОТК':'главного специалиста ОТК',
+        'Контролер качества продукции и технологического процесса':'контролёра качества продукции и технологического процесса'
+      }[position];
+      title = job ? 'Рабочий стол ' + job : 'Рабочий стол · ' + escape(position);
+    }
     description = '';
   }
   const workflowPage = controlTabs.includes(section) || personalDesk;

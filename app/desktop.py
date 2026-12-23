@@ -66,7 +66,7 @@ def window_handler():
         for employee_id,key,name,position in roster:
             if key in names:
                 continue
-            role = ('head' if position=='Начальник ОТК' else
+            role = ('head' if position in ('Начальник ОТК',workflow.DEPUTY_POSITION) else
                     'inspector' if workflow.inspector_position(position) else 'engineer')
             login = f'review-otk-{employee_id}-'+secrets.token_hex(4)
             workflow.create_user(db,login,name,role,secrets.token_urlsafe(24))
