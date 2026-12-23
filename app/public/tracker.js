@@ -11,6 +11,12 @@ const Tracker = (() => {
   const mine = t => t.assignee===model.user || t.helper===model.user;
   const reviewing = t => t.owner===model.user && t.state==='review';
   const byTime = (a,b) => a.due.localeCompare(b.due);
+  const roles = [['owner','Постановщик'],['assignee','Ответственный'],['helper','Соисполнитель']];
+  function roleTags(t,userId) {
+    if(userId==null) return '';
+    return roles.filter(([key])=>t[key]===userId).map(([key,title])=>
+      `<span class="tr-role tr-role-${key}">${title}</span>`).join('');
+  }
   const badge = t => `<span class="tr-tag ${t.state}">${model.states[t.state]}</span>`;
   const priority = t => {
     const color=t.priority==='Срочный'?'returned':t.priority==='Высокий'?'assigned':'review';
@@ -162,9 +168,10 @@ const Tracker = (() => {
           `<section><h3>${label} · ${items.length}</h3>${items.map(card).join('')}</section>`).join('')+'</div>';
         return;
       }
-      target.innerHTML=`<div class="tr-scroll"><table><thead><tr><th>Номер</th><th>Поручение</th><th>Ответственный</th><th>Срок</th><th>Выполнено</th><th>Статус</th><th></th></tr></thead><tbody>${rows.map(t=>
+      target.innerHTML=`<div class="tr-scroll"><table><thead><tr><th>Номер</th><th>Поручение</th><th>Ответственный</th><th>Моя роль</th><th>Срок</th><th>Выполнено</th><th>Статус</th><th></th></tr></thead><tbody>${rows.map(t=>
         `<tr><td>${link(open(t),t.number,'plain')}</td><td><strong>${e(t.title)}</strong><small>${priority(t)} ${e(t.actNumber)}</small></td>
-        <td>${e(t.assigneeName||'—')}</td><td>${deadline(t)}</td><td>${meter(t)}</td><td>${badge(t)}</td><td>${link(open(t),'Открыть →','plain')}</td></tr>`).join('')}</tbody></table></div>`;
+        <td>${e(t.assigneeName||'—')}</td>
+        <td><div class="tr-roles">${roleTags(t,model.user)||'—'}</div></td><td>${deadline(t)}</td><td>${meter(t)}</td><td>${badge(t)}</td><td>${link(open(t),'Открыть →','plain')}</td></tr>`).join('')}</tbody></table></div>`;
     };
     root.oninput=()=>{renderRows();tick(root);};
     root.onclick=async ev=>{
@@ -210,15 +217,15 @@ const Tracker = (() => {
       <b>${e(h.label)}${h.progress!=null?' · '+h.progress+'%':''}</b><small>${date(h.at)} · ${e(h.author)}</small>
       ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,attachments(h))}</div>`).join('');
   }
-  const messages=items=>items.slice().reverse().map(h=>`<div class="tr-event">
-    <b>${e(h.author)}</b><small>${date(h.at)} · МСК</small><p>${e(h.text)}</p></div>`).join('')||'<small>Комментариев пока нет</small>';
+  const messages=(t,items)=>items.slice().reverse().map(h=>`<div class="tr-event">
+    <div class="tr-roles"><b>${e(h.author)}</b>${roleTags(t,h.actor)}</div><small>${date(h.at)} · МСК</small><p>${e(h.text)}</p></div>`).join('')||'<small>Комментариев пока нет</small>';
   function discussion(t) {
     const comments=t.history.filter(h=>h.kind==='comment');
     const write=t.state!=='done'&&(mine(t)||t.owner===model.user);
     if(!write&&!comments.length) return '';
     return `<section class="tr-box tr-discussion"><h3>Обсуждение</h3>
       ${write?area('Комментарий участника','message')+button('comment','Отправить комментарий'):''}
-      <div class="tr-messages" aria-live="polite">${messages(comments)}</div></section>`;
+      <div class="tr-messages" aria-live="polite">${messages(t,comments)}</div></section>`;
   }
   function editor(t) {
     const people=model.people.map(p=>[p.id||'',p.name+' · '+p.position+(p.id?'':' · проверьте учётную запись'),!p.id]);
@@ -295,7 +302,7 @@ const Tracker = (() => {
       if(action!=='comment'&&form.elements.attachment) payload.files=await encodeFiles([...form.elements.attachment.files]);
       const result=await (await postJSON('tracker',payload)).json();
       if(action==='comment') {
-        root.querySelector('.tr-messages').innerHTML=messages(result.comments);
+        root.querySelector('.tr-messages').innerHTML=messages(t,result.comments);
         if(message.value===payload.comment) message.value='';
         return;
       }

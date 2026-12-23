@@ -43,9 +43,11 @@
 .tr :is(td,th) {position:static;color:inherit;padding:12px 9px;border:0;border-bottom:1px solid #36415c;text-align:left;background:transparent;white-space:normal;line-height:1.45;height:auto}
 .tr th {background:#263047;color:#c5d3eb;font-size:.94em}
 .tr tr:hover td {background:#292f48}
-.tr-results table {min-width:930px}
-.tr-results td:nth-child(2){width:28%}
-.tr-results td:nth-child(3){width:20%}
+.tr-results table {min-width:1080px}
+.tr-results table :is(.tr-btn,.tr-tag,.tr-meter,.tr-clock) {white-space:nowrap}
+.tr-results .tr-meter progress {width:clamp(50px,5vw,90px)}
+.tr-results td:nth-child(2){width:24%}
+.tr-results td:nth-child(3){width:17%}
 .tr-meter {display:flex;align-items:center;gap:9px}
 .tr progress {accent-color:#83dbbe;width:90px;height:12px}
 .tr label {color:#8ce4c5;font-weight:600;display:block;margin:14px 0}
@@ -76,3 +78,8 @@
 .tr-source {color:#c3bfff}
 .tr-results-files {color:#8ce4c5}
 .tr-materials .tr-btn {max-width:100%;text-align:left}
+.tr-roles {display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.tr-role {font-size:.86em;font-weight:600;white-space:nowrap;line-height:1.4;padding:4px 9px;border-radius:7px}
+.tr-role-owner {background:#393457;color:#d4c7ff}
+.tr-role-assignee {background:#233e60;color:#a9d8ff}
+.tr-role-helper {background:#1d443e;color:#8bebc5}
