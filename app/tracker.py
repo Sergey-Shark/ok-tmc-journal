@@ -48,9 +48,21 @@ def allowed(user, task):
     return task['state'] != 'draft' and (manager(user) or user[0] in (task['assignee'],task['helper']))
 
 
+def checklist_progress(task):
+    total = len(task['checklist'])
+    done = len(task['completed'])
+    # Round half up as in Math.round, reserving 100% for a full list.
+    percent = (200 * done + total) // (2 * total)
+    limit = 90 if task['state'] == 'returned' else (99 if done < total else 100)
+    return min(limit, percent)
+
+
 def unpack(row):
     uid, owner, assignee, state, version, raw = row
-    return dict(json.loads(raw), id=uid, owner=owner, assignee=assignee, state=state, version=version)
+    task = dict(json.loads(raw), id=uid, owner=owner, assignee=assignee, state=state, version=version)
+    if task.get('checklist') and state in ('work', 'returned'):
+        task['progress'] = checklist_progress(task)
+    return task
 
 
 def get(db, user, uid):
@@ -189,9 +201,14 @@ def change(db,user,p):
             if items:
                 t['completed'] = sorted(completed)
                 event['completed'] = t['completed']
+                total = len(items)
+                check(action != 'submit' or len(completed) == total,
+                      'Выполните все пункты чек-листа')
+                t['progress'] = checklist_progress(t)
+            else:
+                t['progress']=int(p.get('progress',0))
+                check(0<=t['progress']<=100)
             t['report']=field('report')
-            t['progress']=int(p.get('progress',0))
-            check(0<=t['progress']<=100)
             if action=='submit':
                 check(t['report'],'Заполните отчёт')
                 t['progress']=100

@@ -186,14 +186,22 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError):
                 change(worker,'progress',id=uid,version=3,checklist='Другой пункт')
             change(worker,'progress',id=uid,version=3,completed=[0],progress=40)
-            self.assertEqual((task()['completed'],task()['progress']),([0],40))
-            change(worker,'submit',id=uid,version=4,report='Замер')
-            change(owner,'return',id=uid,version=5,comment='Приложить протокол')
-            self.assertEqual(task()['completed'],[0])
-            change(worker,'submit',id=uid,version=6,completed=[0,1],report='Протокол')
-            change(owner,'accept',id=uid,version=7)
+            self.assertEqual((task()['completed'],task()['progress']),([0],50))
+            with self.assertRaisesRegex(workflow.WorkflowError,'все пункты'):
+                change(worker,'submit',id=uid,version=4,report='Замер',progress=100)
+            change(worker,'progress',id=uid,version=4,completed=[])
+            self.assertEqual(task()['progress'],0)
+            change(worker,'submit',id=uid,version=5,report='Замер',completed=[0,1])
+            change(owner,'return',id=uid,version=6,comment='Приложить протокол')
+            self.assertEqual(task()['progress'],90)
+            change(worker,'progress',id=uid,version=7,completed=[0])
+            with self.assertRaises(workflow.WorkflowError):
+                change(worker,'submit',id=uid,version=8,report='Замер')
+            change(worker,'submit',id=uid,version=8,completed=[0,1],report='Протокол')
+            self.assertEqual(task()['progress'],100)
+            change(owner,'accept',id=uid,version=9)
             self.assertEqual(task()['completed'],[0,1])
-            self.assertEqual([e['completed'] for e in task()['history'] if 'completed' in e],[[0],[0],[0,1]])
+            self.assertEqual([e['completed'] for e in task()['history'] if 'completed' in e],[[0],[],[0,1],[0],[0,1]])
 
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),

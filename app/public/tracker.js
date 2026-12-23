@@ -47,6 +47,14 @@ const Tracker = (() => {
   }
   const shade = n => n<30?'#ff998c':n<70?'#ffcb64':n<100?'#abaaff':'#72e2bb';
   const meter = t => `<div class="tr-meter"><progress style="accent-color:${shade(t.progress)}" value="${t.progress}" max="100"></progress>${t.progress}%</div>`;
+  function autoProgress(t,done) {
+    const total=t.checklist.length;
+    const limit=t.state==='returned'?90:done<total?99:100;
+    const pct=Math.min(limit,Math.round(100*done/total));
+    return `<label class="tr-scale" style="--shade:${shade(pct)}">Готовность по чек-листу
+      <strong>${pct}%</strong><progress style="width:100%;accent-color:var(--shade)" max="100" value="${pct}"></progress>
+      ${t.state==='returned'?'<small>На доработке готовность ограничена 90% до повторной отправки.</small>':''}</label>`;
+  }
   const slider = t => `<label class="tr-scale" style="--pct:${t.progress}%;--shade:${shade(t.progress)}">
     Готовность <strong>${t.progress}%</strong>
     <input type="range" min="0" max="100" name="progress" value="${t.progress}">
@@ -171,7 +179,7 @@ const Tracker = (() => {
       target.innerHTML=`<div class="tr-scroll"><table><thead><tr><th>Номер</th><th>Поручение</th><th>Ответственный</th><th>Моя роль</th><th>Срок</th><th>Выполнено</th><th>Статус</th><th></th></tr></thead><tbody>${rows.map(t=>
         `<tr><td>${link(open(t),t.number,'plain')}</td><td><strong>${e(t.title)}</strong><small>${priority(t)} ${e(t.actNumber)}</small></td>
         <td>${e(t.assigneeName||'—')}</td>
-        <td><div class="tr-roles">${roleTags(t,model.user)||'—'}</div></td><td>${deadline(t)}</td><td>${meter(t)}</td><td>${badge(t)}</td><td>${link(open(t),'Открыть →','plain')}</td></tr>`).join('')}</tbody></table></div>`;
+        <td><div class="tr-roles">${roleTags(t,model.user)||'—'}</div></td><td>${deadline(t)}</td><td>${meter(t)}${t.checklist?.length?`<small>☑ ${t.completed.length} из ${t.checklist.length}</small>`:''}</td><td>${badge(t)}</td><td>${link(open(t),'Открыть →','plain')}</td></tr>`).join('')}</tbody></table></div>`;
     };
     root.oninput=()=>{renderRows();tick(root);};
     root.onclick=async ev=>{
@@ -213,10 +221,22 @@ const Tracker = (() => {
            section('Материалы исполнителя',results,'tr-results-files');
   }
   function timeline(t) {
-    return '<h3>История</h3>'+t.history.filter(h=>h.kind!=='comment').reverse().map(h=>`<div class="tr-event">
+    let previous=new Set();
+    function changes(h) {
+      if(!h.completed) return '';
+      const current=new Set(h.completed);
+      const rows=t.checklist.map((text,i)=>{
+        if(previous.has(i)===current.has(i)) return '';
+        return `<small>${current.has(i)?'☑ Отмечено':'☐ Снята отметка'} · ${i+1}. ${e(text)}</small>`;
+      });
+      previous=current;
+      return rows.join('');
+    }
+    return '<h3>История</h3>'+t.history.filter(h=>h.kind!=='comment').map(h=>`<div class="tr-event">
       <b>${e(h.label)}${h.progress!=null?' · '+h.progress+'%':''}</b><small>${date(h.at)} · ${e(h.author)}</small>
       ${h.completed?`<small>Чек-лист · ${h.completed.length} из ${t.checklist.length}</small>`:''}
-      ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,attachments(h))}</div>`).join('');
+      ${changes(h)}
+      ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,attachments(h))}</div>`).reverse().join('');
   }
   const messages=(t,items)=>items.slice().reverse().map(h=>`<div class="tr-event">
     <div class="tr-roles"><b>${e(h.author)}</b>${roleTags(t,h.actor)}</div><small>${date(h.at)} · МСК</small><p>${e(h.text)}</p></div>`).join('')||'<small>Комментариев пока нет</small>';
@@ -268,7 +288,7 @@ const Tracker = (() => {
       ${lastReturn&&working(t)?'<div class="tr-card urgent"><b>Замечания к отчёту</b><p>'+e(lastReturn.text)+'</p></div>':''}
       ${materials(t)}${checklist(t,work)}
       ${start?button('start','Взять в работу','gold'):work?
-        area('Что выполнено *','report',t.report)+slider(t)+file()+
+        area('Что выполнено *','report',t.report)+(t.checklist?.length?`<div class="tr-auto" aria-live="polite">${autoProgress(t,t.completed.length)}</div>`:slider(t))+file()+
         `<div class="tr-actions">${button('progress','Сохранить прогресс')}${button('submit',t.state==='returned'?'Повторно направить на проверку →':'Направить на проверку →','gold')}</div>`:
         t.state==='assigned'?'<small>Ожидает принятия в работу</small>':
         '<small>Отчёт исполнителя</small><p>'+e(t.report||'Отчёт пока не представлен')+'</p>'+meter(t)}
@@ -308,6 +328,10 @@ const Tracker = (() => {
       Object.assign(payload,Object.fromEntries(fields));
       if(t.checklist?.length && ['progress','submit'].includes(action)) {
         payload.completed=[...form.querySelectorAll('[data-item]:checked')].map(box=>Number(box.dataset.item));
+        if(action==='submit' && payload.completed.length!==t.checklist.length) {
+          form.querySelector('[data-item]:not(:checked)').focus();
+          return notify('Выполните все пункты чек-листа',true);
+        }
       }
     }
     form.dataset.busy='1';
@@ -361,7 +385,9 @@ const Tracker = (() => {
           const input=ev.target;
           if(input.matches('[data-item]')) {
             const list=input.closest('.tr-checklist');
-            list.querySelector('strong').textContent=list.querySelectorAll(':checked').length;
+            const done=list.querySelectorAll(':checked').length;
+            list.querySelector('strong').textContent=done;
+            root.querySelector('.tr-auto').innerHTML=autoProgress(t,done);
           }
           if(input.name==='progress') {
             const scale=input.closest('.tr-scale');
