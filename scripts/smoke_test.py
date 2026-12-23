@@ -28,6 +28,42 @@ from reportlab.lib.pagesizes import A4, landscape
 
 
 class JournalSmokeTest(unittest.TestCase):
+    def test_otk_deputy(self):
+        import tracker
+        name = 'Дымин Максим Сергеевич'
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'DB',Path(temp)/'demo.sqlite3'):
+            server.initialize()
+            with server.database() as db:
+                workflow.create_user(db,'test-otk',name,'engineer','Test-only-password')
+                uid,role = db.execute("SELECT id,role FROM employees WHERE login='test-otk'").fetchone()
+                self.assertEqual(role,'head')
+                server.create_review_users(db,'Test-only-password')
+                owner = db.execute("SELECT id,name,role FROM employees WHERE login='review-head'").fetchone()
+                db.execute("DELETE FROM meta WHERE key='otk_deputy_13'")
+                db.execute("UPDATE employees SET role='engineer' WHERE id=?",(uid,))
+                db.execute("INSERT OR REPLACE INTO act_people VALUES (?,?)",
+                           (uid,json.dumps(dict(roles=['engineer','executor']))))
+                fields = dict(action='assign',title='Проверка',expected='Протокол',due='2099-12-01T10:00')
+                db.commit()
+                task = tracker.change(db,owner,dict(fields,user=owner[0],assignee=uid))['id']
+            server.initialize()
+            server.initialize()
+            with server.database() as db:
+                user = db.execute("SELECT id,name,role FROM employees WHERE login='test-otk'").fetchone()
+                self.assertEqual(user,(uid,name,'head'))
+                desk = workflow.list_tasks(db,user)
+                self.assertEqual(desk['user']['position'],'Заместитель начальника ОТК')
+                self.assertEqual(set(desk['grants']),{'head','executor'})
+                self.assertTrue(tracker.registry(db,user)['lead'])
+                tracker.change(db,user,dict(user=uid,action='start',id=task,version=1))
+                db.commit()
+                tracker.change(db,user,dict(fields,user=uid,assignee=owner[0]))
+                route = workflow.act_route.new('КиГО',workflow.WorkflowError)
+                route['stage']='final'
+                view = workflow.act_route.view(route,user,workflow.ROLES,workflow.DECISIONS,
+                                               set(desk['grants']),{},desk['today'])
+                self.assertTrue(any(o['target']=='done' for o in view['options']))
+
     def test_tracker_roundtrip(self):
         import tracker
         with tempfile.TemporaryDirectory() as temp, patch.object(server,'DB',Path(temp)/'tracker.sqlite3'):
