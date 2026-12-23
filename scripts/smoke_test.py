@@ -588,7 +588,7 @@ class JournalSmokeTest(unittest.TestCase):
             task = 10
             with server.database() as db:
                 choices = workflow.list_tasks(db,actors['tech'])['executors']
-                self.assertEqual({p['department'] for p in choices},{'ОТК','ОИиР','КО','Механический цех','ОГТ / ГТРиПП'})
+                self.assertEqual({p['department'] for p in choices},{'Отдел технического контроля','ОИиР','КО','Механический цех','ОГТ / ГТРиПП'})
                 owners = [actors[k][0] for k in ('executor','tech','design','design-ko','engineer','tech-zra')]
                 self.assertEqual({p['id'] for p in choices},set(owners))
                 plan = [dict(category=kind,owner=owner,description='Проверить',due='2027-01-15')
@@ -1019,6 +1019,17 @@ class JournalSmokeTest(unittest.TestCase):
                             self.assertEqual(page.url,origin+'/')
                         self.assertEqual(data()['user']['role'],'admin')
                         self.assertFalse(data()['persistent_demo'])
+                        roster = next(group['people'] for group in data()['staff_directory'] if group['key']=='otk')
+                        choices = data()['review_users']
+                        self.assertEqual(len(roster),8)
+                        self.assertFalse(any('Волков Павел Олегович' in item['label'] for item in choices))
+                        for person in roster:
+                            label = person['name']+' · '+person['position']
+                            account, = [item['id'] for item in choices if item['label']==label]
+                            with browser.open(Request(origin+'/api/review-user/'+str(account),data=b'{}',
+                                                      headers={'Origin':origin})) as response:
+                                self.assertEqual(response.status,200)
+                            self.assertEqual(data()['user']['name'],person['name'])
                         with self.assertRaises(HTTPError):
                             browser.open(Request(origin+'/api/demo-reset',data=b'',
                                          headers={'Origin':origin,'X-Reset-Demo':'confirm'}))
@@ -1064,6 +1075,7 @@ class JournalSmokeTest(unittest.TestCase):
                 with server.database() as db:
                     server.create_review_users(db,'Test-only-password')
                     engineer = db.execute("SELECT id FROM employees WHERE role='engineer'").fetchone()[0]
+                    workflow.create_user(db,'review-legacy','Волков Павел Олегович','engineer','Test-only-password')
                 fresh = path.with_name('clean.sqlite3')
                 from manage import copy_database
                 copy_database(path, fresh)
@@ -1088,7 +1100,11 @@ class JournalSmokeTest(unittest.TestCase):
                                 continue
                             self.assertEqual(handler.current,engineer)
                             with browser.open(origin+'/api/data') as response:
-                                self.assertTrue(json.load(response)['persistent_demo'])
+                                payload = json.load(response)
+                                self.assertTrue(payload['persistent_demo'])
+                                labels = [item['label'] for item in payload['review_users']]
+                                self.assertFalse(any('Волков Павел Олегович' in label for label in labels))
+                                self.assertEqual(labels.count('Дымин Максим Сергеевич · Заместитель начальника ОТК'),1)
                             with self.assertRaises(HTTPError):
                                 post('demo-reset')
                             with server.database() as db:

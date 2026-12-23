@@ -126,6 +126,7 @@ async function refresh() {
   if (data.review_users) {
     picker.replaceChildren(...data.review_users.map(p=>new Option(p.label,p.id)));
     picker.value=String(data.user.id);
+    picker.title=picker.selectedOptions[0]?.textContent || '';
   }
   $('#session-name').hidden = !data.shared || !picker.hidden;
   $('#session-name').textContent = data.user?.name || '';
@@ -834,6 +835,7 @@ $('#review-user').onchange = async event=>{
     location.reload();
   } catch (issue) {
     picker.value=String(data.user.id);
+    picker.title=picker.selectedOptions[0]?.textContent || '';
     picker.disabled=false;
     notify(issue.message,true);
   }

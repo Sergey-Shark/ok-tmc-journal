@@ -617,6 +617,10 @@ def import_review_examples(paths):
 
 def create_review_users(connection, password):
     logins = []
+    engineer = connection.execute("""
+        SELECT name,position,department FROM staff_directory
+        WHERE directory='otk' AND position='Ведущий инженер ОТК' ORDER BY name LIMIT 1
+    """).fetchone()
     staff = {
         'design': ('Орлова Марина Сергеевна','Инженер-конструктор','ОИиР'),
         'design-ko': ('Лебедев Антон Игоревич','Инженер-конструктор','КО'),
@@ -626,7 +630,7 @@ def create_review_users(connection, password):
         'production': ('Щукин Владимир Леонидович','Мастер участка',''),
         'shop': ('Соколов Илья Викторович','Начальник цеха','КиГО'),
         'head': ('Акулкин Сергей Михайлович','Начальник ОТК','ОТК'),
-        'engineer': ('Волков Павел Олегович','Инженер ОТК','ОТК'),
+        'engineer': engineer or ('Проверка — Инженер ОТК','Инженер ОТК','ОТК'),
         'executor': ('Морозов Андрей Ильич','Мастер участка','Механический цех'),
     }
     inspectors = [name for name,position in connection.execute(

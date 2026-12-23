@@ -55,15 +55,39 @@ def window_handler():
             and (folder / 'demo.json').is_file() and DB.stat().st_nlink == 1)
 
     def employees(db):
-        return db.execute("""SELECT id,name,role,login FROM employees WHERE secret<>''
-                              ORDER BY login=? DESC,name,id""",(setup['login'],)).fetchall()
+        # Only the isolated review copy gets extra identities. Keep historical
+        # employees intact even when they no longer appear in the picker.
+        roster = db.execute("""
+            SELECT id,name_key,name,position FROM staff_directory WHERE directory='otk' ORDER BY id
+        """).fetchall()
+        positions = {key:position for _,key,_,position in roster}
+        names = {workflow.employee_name_key(name) for name, in
+                 db.execute("SELECT name FROM employees WHERE secret<>''")}
+        for employee_id,key,name,position in roster:
+            if key in names:
+                continue
+            role = ('head' if position=='Начальник ОТК' else
+                    'inspector' if workflow.inspector_position(position) else 'engineer')
+            login = f'review-otk-{employee_id}-'+secrets.token_hex(4)
+            workflow.create_user(db,login,name,role,secrets.token_urlsafe(24))
 
-    def choices(rows):
-        return [dict(id=i,label=name if name.startswith('Проверка — ') else name+' · '+workflow.ROLES.get(role,role))
-                for i,name,role,_ in rows]
+        rows = db.execute("""SELECT id,name,role,login FROM employees WHERE secret<>''
+                             ORDER BY login=? DESC,name,id""",(setup['login'],)).fetchall()
+        users, labels = [], []
+        for i,name,role,login in rows:
+            position = positions.get(workflow.employee_name_key(name))
+            if role in ('head','engineer','inspector') and position is None:
+                continue
+            title = position or workflow.ROLES.get(role,role)
+            users.append((i,name,role,login))
+            labels.append(dict(id=i,label=name if name.startswith('Проверка — ') else name+' · '+title))
+        return users,labels
 
     with database() as db:
-        users = employees(db)
+        if not db.execute("SELECT 1 FROM employees WHERE login=? AND role='admin' AND secret<>''",
+                          (setup['login'],)).fetchone():
+            return Handler, '/'
+        users,labels = employees(db)
         state = {}
         if demo:
             db.execute("CREATE TABLE IF NOT EXISTS demo_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -72,7 +96,6 @@ def window_handler():
         return Handler, '/'
     marker.unlink()
     accounts = {row[0]:row[:3] for row in users}
-    labels = choices(users)
     selected = next((i for i,_,_,login in users if login==state.get('demo_user',setup['login'])), None)
     route_pattern = r'#[A-Za-z]+(?:/[A-Za-z0-9_-]+){0,3}'
     route = state.get('demo_route','') if selected else ''
@@ -87,14 +110,15 @@ def window_handler():
             subprocess.run([sys.executable, str(Path(__file__).with_name('server.py')), '--review-accounts', *books],
                            env=dict(os.environ,JOURNAL_DB=str(fresh)),check=True,timeout=180)
             with closing(sqlite3.connect(fresh)) as source, database() as target:
-                rows = employees(source)
+                with source:
+                    rows,new_labels = employees(source)
                 if not rows or rows[0][3]!=setup['login'] or rows[0][2]!='admin':
                     raise ValueError('Нет учебного администратора')
                 source.execute("CREATE TABLE demo_state(key TEXT PRIMARY KEY, value TEXT NOT NULL)")
                 source.backup(target)
             accounts.clear()
             accounts.update({row[0]:row[:3] for row in rows})
-            labels[:] = choices(rows)
+            labels[:] = new_labels
             ReviewWindow.current = rows[0][0]
 
     start = '/open-review/'+secrets.token_urlsafe(32)
