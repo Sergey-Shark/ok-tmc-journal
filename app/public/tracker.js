@@ -47,6 +47,14 @@ const Tracker = (() => {
   }
   const shade = n => n<30?'#ff998c':n<70?'#ffcb64':n<100?'#abaaff':'#72e2bb';
   const meter = t => `<div class="tr-meter"><progress style="accent-color:${shade(t.progress)}" value="${t.progress}" max="100"></progress>${t.progress}%</div>`;
+  function autoProgress(t,done) {
+    const total=t.checklist.length;
+    const limit=t.state==='returned'?90:done<total?99:100;
+    const pct=Math.min(limit,Math.round(100*done/total));
+    return `<label class="tr-scale" style="--shade:${shade(pct)}">Готовность по чек-листу
+      <strong>${pct}%</strong><progress style="width:100%;accent-color:var(--shade)" max="100" value="${pct}"></progress>
+      ${t.state==='returned'?'<small>На доработке готовность ограничена 90% до повторной отправки.</small>':''}</label>`;
+  }
   const slider = t => `<label class="tr-scale" style="--pct:${t.progress}%;--shade:${shade(t.progress)}">
     Готовность <strong>${t.progress}%</strong>
     <input type="range" min="0" max="100" name="progress" value="${t.progress}">
@@ -57,19 +65,104 @@ const Tracker = (() => {
   const head = (title,actions='') => `<div class="tr-line"><h2>${title}</h2>${actions}</div>`;
   const choices = (arr,current) => arr.map(([id,text,disabled])=>
     `<option value="${e(id)}" ${String(id)===String(current)?'selected':''} ${disabled?'disabled':''}>${e(text)}</option>`).join('');
+  const cycles = {'':'Без повтора',day:'Ежедневно',week:'Еженедельно',month:'Ежемесячно'};
+  const closed = t => ['done','cancelled'].includes(t.state);
+  const activeTask = t => !closed(t)&&!['draft','template'].includes(t.state);
+  const pendingTag = t => t.extension?'<span class="tr-tag extension">Запрос переноса</span>':'';
+
+  function alerts() {
+    const rows=[];
+    for(const t of model.tasks.filter(t=>(mine(t)||t.owner===model.user)&&!['draft','template'].includes(t.state))) {
+      const flags=[];
+      if(t.extension&&working(t)&&t.owner===model.user) flags.push('Согласуйте перенос');
+      if(reviewing(t)) flags.push('Проверьте отчёт');
+      if(late(t)) flags.push('Просрочено');
+      else if(working(t)&&Date.parse(t.due+':00+03:00')-model.serverTime<=86400000) flags.push('До срока меньше суток');
+      if(t.assignee===model.user&&t.state==='assigned') flags.push('Возьмите в работу');
+      if(t.assignee===model.user&&t.state==='returned') flags.push('На доработке');
+      const last=t.history.at(-1);
+      if(last && last.actor!==model.user && model.serverTime-Date.parse(last.at+':00+03:00')<86400000)
+        flags.push(last.label+' · '+last.author);
+      if(flags.length) rows.push({t,flags});
+    }
+    return rows.sort((a,b)=>Number(late(b.t))-Number(late(a.t))||byTime(a.t,b.t));
+  }
+
+  function analytics() {
+    const groups=new Map();
+    for(const t of model.tasks.filter(t=>activeTask(t)||t.state==='done')) {
+      if(!groups.has(t.assignee)) groups.set(t.assignee,{name:t.assigneeName,total:0,late:0,done:0,onTime:0,returns:0,moves:0});
+      const g=groups.get(t.assignee);
+      g.total++;
+      if(late(t)) g.late++;
+      g.moves+=t.transfers||0;
+      g.returns+=t.history.filter(h=>h.label==='Возвращено на доработку').length;
+      if(t.state==='done') {
+        g.done++;
+        const sent=t.history.slice().reverse().find(h=>h.label==='Отчёт направлен на проверку');
+        if(sent&&sent.at<=t.due) g.onTime++;
+      }
+    }
+    const rows=[...groups.values()].sort((a,b)=>b.late-a.late||b.total-a.total);
+    return head('Исполнительская дисциплина',link('tracker','← Реестр'))+
+      `<section class="tr-box"><p>Все доступные поручения за всё время по текущему ответственному. Черновики и отменённые поручения исключены.</p>
+      <div class="tr-scroll"><table><thead><tr><th>Ответственный</th><th>Всего</th><th>Просрочено сейчас</th><th>Принято</th><th>Сдано в срок</th><th>Переносы</th><th>Возвраты</th></tr></thead>
+      <tbody>${rows.map(g=>`<tr><td>${e(g.name)}</td><td>${g.total}</td><td class="${g.late?'tr-late':''}">${g.late}</td><td>${g.done}</td><td>${g.done?g.onTime+' из '+g.done+' · '+Math.round(g.onTime*100/g.done)+'%':'—'}</td><td>${g.moves}</td><td>${g.returns}</td></tr>`).join('')}</tbody></table></div>
+      ${rows.length?'':emptyList('Поручений пока нет')}<small>Своевременность определяется по последней отправке принятого отчёта и согласованному сроку. Время проверки не учитывается.</small></section>`;
+  }
+
+  function controls(t) {
+    const owner=model.lead&&model.user===t.owner;
+    const pending=t.extension;
+    const due=field('Новый срок · МСК',`<input type="datetime-local" name="newDue" value="${pending?.due||''}">`);
+    const children=model.tasks.filter(c=>c.parent===t.id);
+    const relation=(id,title)=>{
+      const other=model.tasks.find(c=>c.id===id);
+      return other?link(open(other),title+' · '+other.number,'plain'):'';
+    };
+    let html=relation(t.parent,'Основное поручение')+relation(t.previous,'Предыдущее')+relation(t.following,'Следующее');
+    if(t.cycle) html+=`<small>Повтор · ${cycles[t.cycle]}</small>`;
+    if(t.transfers) html+=`<small>Первоначальный срок · ${date(t.originalDue)} · Переносов ${t.transfers}</small>`;
+    if(pending) html+=`<article class="tr-card">${pendingTag(t)} <b>${date(pending.due)}</b><p>${e(pending.reason)}</p></article>`;
+    if(children.length) html+=`<h3>Подзадачи · ${children.filter(closed).length} из ${children.length} закрыто</h3>`+
+      children.map(c=>`<div>${link(open(c),c.number+' · '+c.title,'plain')} ${badge(c)}</div>`).join('');
+    if(closed(t)) return html;
+    if(owner&&working(t)&&!t.parent) html+=`<p>${link('tracker/child/'+t.id,'＋ Подзадача')}</p>`;
+    if(!owner&&working(t)&&model.user===t.assignee&&!pending)
+      html+=`<details><summary>Запросить перенос срока</summary>${due}${area('Причина переноса *','reason')}${button('requestDue','Отправить запрос','gold')}</details>`;
+    if(owner) {
+      const people=model.people.filter(p=>p.id&&p.id!==t.assignee&&p.id!==t.helper).map(p=>[p.id,p.name]);
+      html+=`<details ${pending?'open':''}><summary>Управление поручением</summary>
+        ${area(pending?'Комментарий · обязателен при отказе или смене ответственного':'Причина изменения','reason')}
+        ${working(t)?due+'<div class="tr-actions">'+(pending?button('approveDue','Согласовать срок','mint')+button('rejectDue','Отклонить'):button('setDue','Изменить срок'))+'</div>'+
+          select('Новый ответственный','newPerson',[['','Выберите сотрудника'],...people],'')+button('reassign','Переназначить'):''}
+        <div class="tr-actions">${working(t)?button('pause','Приостановить'):t.state==='paused'?button('resume','Возобновить','mint'):''}
+        ${t.cycle?button('stopCycle','Отключить повтор'):''}${button('cancel','Отменить поручение','tr-overdue')}</div></details>`;
+    }
+    return html;
+  }
+
+  function helperReports(t) {
+    const reports=t.history.filter(h=>h.kind==='helper').reverse();
+    const editable=t.helper===model.user&&working(t);
+    if(!reports.length&&!editable) return '';
+    return `<section class="tr-box"><h3>Отчёты соисполнителя</h3>
+      ${editable?area('Что выполнено соисполнителем *','helperText')+file()+button('helperReport','Добавить отчёт','gold'):''}
+      ${reports.map(h=>`<article class="tr-card"><b>${e(h.author)} · ${date(h.at)}</b><p>${e(h.text)}</p>${downloads(t,attachments(h))}</article>`).join('')}</section>`;
+  }
   let model;
   function card(t) {
     const action = reviewing(t)?'Проверить отчёт':t.assignee===model.user && working(t)?
         (t.state==='assigned'?'Взять в работу':'Внести отчёт'):'Открыть';
     return `<article class="tr-card tr-task-card ${late(t)?'urgent':''}">
-      <div class="tr-task-info"><b>${e(t.number)} · ${e(t.title)}</b>
+      <div class="tr-task-info"><b>${e(t.number)} · ${e(t.title)}</b> ${pendingTag(t)}
         <small>${e(model.lead?t.assigneeName:t.ownerName)} · ${deadline(t)}</small></div>
       <div class="tr-task-actions">${priority(t)}${badge(t)}
         ${link(open(t),action,action==='Открыть'?'':'gold')}</div></article>`;
   }
 
   function desk(full) {
-    const all=model.tasks.filter(t=>!['done','draft'].includes(t.state));
+    const all=model.tasks.filter(activeTask);
     const list=all.filter(t=>model.lead||mine(t)).sort(byTime);
     const urgent=list.filter(late), today=list.filter(t=>working(t)&&t.due.startsWith(dateKey()));
     const review=list.filter(t=>t.state==='review');
@@ -78,9 +171,9 @@ const Tracker = (() => {
       ['В работе',list.filter(t=>t.state==='work'),'work','work'],['На доработке',list.filter(t=>t.state==='returned'),'returned','returned'],['Просрочено',urgent,'tr-overdue','late'],
       ['Срок сегодня',today,'assigned','today'],['На проверке',review,'review','review'],
       ['Принято за месяц',model.tasks.filter(t=>t.state==='done'&&t.history.at(-1).at.startsWith(dateKey().slice(0,7))),'done','month']];
-    const summary=stats.map(([label,rows,color,path])=>link('tracker/'+path,label+' · '+rows.length,color)).join('');
+    const summary=link('tracker/alerts','Уведомления · '+alerts().length,'extension')+stats.map(([label,rows,color,path])=>link('tracker/'+path,label+' · '+rows.length,color)).join('');
     if (!full) {
-      const first=review.find(reviewing)||urgent[0]||today[0]||list.find(working)||list[0];
+      const first=list.find(t=>t.extension&&working(t)&&t.owner===model.user)||review.find(reviewing)||urgent[0]||today[0]||list.find(working)||list[0];
       return `<div class="tr-box">${head(title,`<div class="tr-actions">${link('desk/tasks','Развернуть')}${link('tracker','Все задачи →')}${create()}</div>`)}
         <div class="tr-actions">${summary}</div>
         ${first ? card(first) : ''}</div>`;
@@ -124,21 +217,22 @@ const Tracker = (() => {
   }
 
   function registry(root,tab,person) {
-    const active=model.tasks.filter(t=>!['done','draft'].includes(t.state));
+    const active=model.tasks.filter(activeTask);
     const groups={all:['Все задачи',active],mine:['Мои задачи',active.filter(mine)],
       owned:['Поставленные мной',active.filter(t=>t.owner===model.user)],
       review:['На проверке',active.filter(t=>t.state==='review')],
       draft:['Черновики',model.tasks.filter(t=>t.state==='draft')],
-      archive:['Архив',model.tasks.filter(t=>t.state==='done')]};
+      template:['Шаблоны',model.tasks.filter(t=>t.state==='template')],
+      archive:['Архив',model.tasks.filter(closed)]};
     const filters={assigned:t=>t.state===tab,work:t=>t.state===tab,returned:t=>t.state===tab,active:working,late,today:t=>working(t)&&t.due.startsWith(dateKey()),
-      month:t=>t.history.at(-1).at.startsWith(dateKey().slice(0,7))};
+      month:t=>t.state==='done'&&t.history.at(-1).at.startsWith(dateKey().slice(0,7))};
     const key=tab==='month'?'archive':Object.hasOwn(groups,tab)?tab:'all';
     const source=groups[key][1].filter(t=>!Object.hasOwn(filters,tab)||filters[tab](t));
-    const tabs=Object.entries(groups).filter(([id])=>model.lead||!['owned','draft'].includes(id))
+    const tabs=Object.entries(groups).filter(([id])=>model.lead||!['owned','draft','template'].includes(id))
       .map(([id,[label,rows]])=>link('tracker/'+id,label+' · '+rows.length,key===id?'mint':'')).join('');
     const persons=new Map(source.filter(t=>t.assignee).map(t=>[t.assignee,t.assigneeName]));
     for(const p of model.people) if(p.id) persons.set(p.id,p.name);
-    root.innerHTML=head('Задачи и поручения',create())+`<div class="tr-actions">${tabs}</div>
+    root.innerHTML=head('Задачи и поручения',`<div class="tr-actions">${link('tracker/alerts','Уведомления · '+alerts().length,'extension')}${link('tracker/metrics','Дисциплина')}${create()}</div>`)+`<div class="tr-actions">${tabs}</div>
       <section class="tr-box"><div class="tr-actions">
       <input type="search" aria-label="Поиск" placeholder="Номер, акт или название задачи">
       <select aria-label="Ответственный">${choices([['','Все сотрудники'],...persons],person)}</select>
@@ -169,9 +263,9 @@ const Tracker = (() => {
         return;
       }
       target.innerHTML=`<div class="tr-scroll"><table><thead><tr><th>Номер</th><th>Поручение</th><th>Ответственный</th><th>Моя роль</th><th>Срок</th><th>Выполнено</th><th>Статус</th><th></th></tr></thead><tbody>${rows.map(t=>
-        `<tr><td>${link(open(t),t.number,'plain')}</td><td><strong>${e(t.title)}</strong><small>${priority(t)} ${e(t.actNumber)}</small></td>
+        `<tr><td>${link(open(t),t.number,'plain')}</td><td><strong>${e(t.title)}</strong><small>${t.parent?'Подзадача · ':''}${priority(t)} ${e(t.actNumber)}</small></td>
         <td>${e(t.assigneeName||'—')}</td>
-        <td><div class="tr-roles">${roleTags(t,model.user)||'—'}</div></td><td>${deadline(t)}</td><td>${meter(t)}</td><td>${badge(t)}</td><td>${link(open(t),'Открыть →','plain')}</td></tr>`).join('')}</tbody></table></div>`;
+        <td><div class="tr-roles">${roleTags(t,model.user)||'—'}</div></td><td>${deadline(t)}</td><td>${meter(t)}${t.checklist?.length?`<small>☑ ${t.completed.length} из ${t.checklist.length}</small>`:''}</td><td>${badge(t)} ${pendingTag(t)}</td><td>${link(open(t),'Открыть →','plain')}</td></tr>`).join('')}</tbody></table></div>`;
     };
     root.oninput=()=>{renderRows();tick(root);};
     root.onclick=async ev=>{
@@ -203,6 +297,7 @@ const Tracker = (() => {
     const source=[], results=[];
     for(const event of t.history) {
       // Among events with files, only progress saves and submissions carry progress, including 0%.
+      if(event.kind==='helper') continue;
       const group=event.progress==null?source:results;
       group.push(...attachments(event));
     }
@@ -213,62 +308,90 @@ const Tracker = (() => {
            section('Материалы исполнителя',results,'tr-results-files');
   }
   function timeline(t) {
-    return '<h3>История</h3>'+t.history.filter(h=>h.kind!=='comment').reverse().map(h=>`<div class="tr-event">
+    let previous=new Set();
+    function changes(h) {
+      if(!h.completed) return '';
+      const current=new Set(h.completed);
+      const rows=t.checklist.map((text,i)=>{
+        if(previous.has(i)===current.has(i)) return '';
+        return `<small>${current.has(i)?'☑ Отмечено':'☐ Снята отметка'} · ${i+1}. ${e(text)}</small>`;
+      });
+      previous=current;
+      return rows.join('');
+    }
+    return '<h3>История</h3>'+t.history.filter(h=>h.kind!=='comment').map(h=>`<div class="tr-event">
       <b>${e(h.label)}${h.progress!=null?' · '+h.progress+'%':''}</b><small>${date(h.at)} · ${e(h.author)}</small>
-      ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,attachments(h))}</div>`).join('');
+      ${h.completed?`<small>Чек-лист · ${h.completed.length} из ${t.checklist.length}</small>`:''}
+      ${changes(h)}
+      ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,attachments(h))}</div>`).reverse().join('');
   }
   const messages=(t,items)=>items.slice().reverse().map(h=>`<div class="tr-event">
     <div class="tr-roles"><b>${e(h.author)}</b>${roleTags(t,h.actor)}</div><small>${date(h.at)} · МСК</small><p>${e(h.text)}</p></div>`).join('')||'<small>Комментариев пока нет</small>';
   function discussion(t) {
     const comments=t.history.filter(h=>h.kind==='comment');
-    const write=t.state!=='done'&&(mine(t)||t.owner===model.user);
+    const write=!closed(t)&&(mine(t)||t.owner===model.user);
     if(!write&&!comments.length) return '';
     return `<section class="tr-box tr-discussion"><h3>Обсуждение</h3>
       ${write?area('Комментарий участника','message')+button('comment','Отправить комментарий'):''}
       <div class="tr-messages" aria-live="polite">${messages(t,comments)}</div></section>`;
   }
+  function checklist(t,editable) {
+    if(!t.checklist?.length) return '';
+    const checked=new Set(t.completed);
+    return `<section class="tr-checklist">
+      <div class="tr-line"><b>Чек-лист</b><span aria-live="polite">Выполнено <strong>${checked.size}</strong> из ${t.checklist.length}</span></div>
+      ${t.checklist.map((text,i)=>`<label><input type="checkbox" data-item="${i}" ${checked.has(i)?'checked':''} ${editable?'':'disabled'}><span>${e(text)}</span></label>`).join('')}
+      ${editable?'<small>Отметки сохраняются вместе с прогрессом или отчётом.</small>':''}
+    </section>`;
+  }
   function editor(t) {
     const people=model.people.map(p=>[p.id||'',p.name+' · '+p.position+(p.id?'':' · проверьте учётную запись'),!p.id]);
-    return head('Новое поручение',link('tracker','← Реестр'))+`<div class="tr-grid">
+    const template=t.state==='template';
+    return head(template?'Шаблон поручения':t.parent?'Новая подзадача':'Новое поручение',link('tracker','← Реестр'))+`<div class="tr-grid">
       <section class="tr-box"><h3>Содержание поручения</h3>
       ${field('Название *',`<input name="title" maxlength="180" value="${e(t.title)}" placeholder="Что нужно сделать?">`)}
       ${area('Описание','body',t.body)}${area('Ожидаемый результат *','expected',t.expected)}
+      ${area('Чек-лист · необязательно, каждый пункт с новой строки','checklist',t.checklist?.join('\n'))}
       <div class="tr-actions">${select('Категория','category',['Общее поручение','Анализ несоответствий','Проверка','Документация','Отчётность'].map(v=>[v,v]),t.category)}
-      ${select('Приоритет','priority',['Обычный','Высокий','Срочный'].map(v=>[v,v]),t.priority)}</div>${file()}</section>
+      ${select('Приоритет','priority',['Обычный','Высокий','Срочный'].map(v=>[v,v]),t.priority)}</div>${template?'':file()}</section>
       <section class="tr-box"><h3>Участники и срок</h3><small>Постановщик</small><strong>${e(data.user.name)}</strong>
       ${select('Ответственный *','assignee',[['','Выберите сотрудника'],...people],t.assignee)}
-      ${select('Соисполнитель · просмотр и обсуждение','helper',[['','Без соисполнителя'],...people],t.helper)}
-      ${field('Срок исполнения * · МСК',`<input type="datetime-local" name="due" value="${e(t.due)}">`)}
+      ${select('Соисполнитель · отчёты и обсуждение','helper',[['','Без соисполнителя'],...people],t.helper)}
+      ${template?'':field('Срок исполнения * · МСК',`<input type="datetime-local" name="due" value="${e(t.due)}">`)}
+      ${t.parent?`<input type="hidden" name="parent" value="${t.parent}">`:select('Повтор после приёмки','cycle',Object.entries(cycles),t.cycle)}
       ${select('Связанный документ','act',[['','Без привязки'],...model.acts.map(a=>[a.id,'Акт '+a.number])],t.act)}
+      ${!t.parent?'<small>Шаблон сохраняет содержание и участников без срока и файлов. Новое повторное поручение создаётся после приёмки.</small>':''}
       ${t.id?timeline(t):''}</section></div>
-      <div class="tr-line">${link('tracker','Отмена')}<div class="tr-actions">${button('save','Сохранить черновик')}${button('assign','Поставить задачу →','gold')}</div></div>`;
+      <div class="tr-line">${link('tracker','Отмена')}<div class="tr-actions">${!t.parent&&(!t.id||template)?button('template',template?'Сохранить шаблон':'Сохранить как шаблон'):''}
+      ${template?link('tracker/use/'+t.id,'Создать по шаблону →','gold'):(t.parent?'':button('save','Сохранить черновик'))+button('assign','Поставить задачу →','gold')}</div></div>`;
   }
   function detail(t) {
     const start=t.state==='assigned'&&t.assignee===model.user;
     const work=['work','returned'].includes(t.state)&&t.assignee===model.user;
     const lastReturn=[...t.history].reverse().find(h=>h.label==='Возвращено на доработку');
-    const order=Object.keys(model.states).filter(s=>s!=='draft'&&(s!=='returned'||lastReturn||t.state==='returned'));
+    const order=['assigned','work','returned','review','done'].filter(s=>(s!=='returned'||lastReturn||t.state==='returned'));
     const pos=order.indexOf(t.state);
     const steps=order.map((s,i)=>`<span class="tr-tag ${i<pos?'done':i===pos?t.state:''}">${i<pos?'✓':i+1} ${model.states[s]}</span>`).join('');
     return head(e(t.number)+' · '+e(t.title),link('tracker','← Реестр'))+
-      `<div class="tr-steps">${steps}</div><div class="tr-grid"><div><section class="tr-box">
+      `<div class="tr-steps">${pos<0?badge(t):steps}</div><div class="tr-grid"><div><section class="tr-box">
       <h3>${t.state==='assigned'?'Содержание поручения':work?'Отчёт о выполнении':reviewing(t)?'Проверка отчёта':'Результат выполнения'}</h3>
       <p>${e(t.body)}</p><small>Ожидаемый результат</small><p>${e(t.expected)}</p>
+      ${t.extension&&work?'<small>Отправка отчёта закроет запрос переноса без изменения срока.</small>':''}
       ${lastReturn&&working(t)?'<div class="tr-card urgent"><b>Замечания к отчёту</b><p>'+e(lastReturn.text)+'</p></div>':''}
-      ${materials(t)}
-      ${start?button('start','Взять в работу','gold'):work?
-        area('Что выполнено *','report',t.report)+slider(t)+file()+
+      ${materials(t)}${checklist(t,work)}
+      ${start?(t.checklist?.length?'<small>Чтобы отмечать пункты, возьмите задачу в работу.</small>':'')+button('start','Взять в работу','gold'):work?
+        area('Что выполнено *','report',t.report)+(t.checklist?.length?`<div class="tr-auto" aria-live="polite">${autoProgress(t,t.completed.length)}</div>`:slider(t))+file()+
         `<div class="tr-actions">${button('progress','Сохранить прогресс')}${button('submit',t.state==='returned'?'Повторно направить на проверку →':'Направить на проверку →','gold')}</div>`:
         t.state==='assigned'?'<small>Ожидает принятия в работу</small>':
         '<small>Отчёт исполнителя</small><p>'+e(t.report||'Отчёт пока не представлен')+'</p>'+meter(t)}
       ${reviewing(t)?area('Комментарий · обязателен при возврате','comment')+
         '<div class="tr-line">'+button('return','← Вернуть на доработку')+button('accept','Принять и закрыть ✓','mint')+'</div>':''}
-      </section>${discussion(t)}</div><section class="tr-box"><h3>Карточка поручения</h3>
+      </section>${helperReports(t)}${discussion(t)}</div><section class="tr-box"><h3>Карточка поручения</h3>
       <small>Постановщик</small>${e(t.ownerName)}<small>Ответственный</small>${e(t.assigneeName)}
       ${t.helper?'<small>Соисполнитель</small>'+e(t.helperName):''}
       <small>Срок · МСК</small>${deadline(t)}<small>Категория и приоритет</small>${e(t.category)} ${priority(t)}
       ${t.act?'<p>'+link('controlActs/'+t.act,'Акт '+t.actNumber+' ↗')+'</p>':''}
-      ${timeline(t)}</section></div>`;
+      ${controls(t)}${timeline(t)}</section></div>`;
   }
 
   async function encodeFiles(files) {
@@ -285,21 +408,31 @@ const Tracker = (() => {
 
   async function send(root,t,action) {
     const form=root.querySelector('form');
+    if(action==='cancel'&&!confirm('Отменить поручение и перенести его в архив?')) return;
     if (!form.reportValidity()||form.dataset.busy) return;
     const payload={user:model.user,id:t.id,version:t.version,action};
     const message=form.elements.message;
     if(action==='comment') payload.comment=message.value;
     else {
+      const managing=['requestDue','approveDue','rejectDue','setDue','reassign','pause','resume','cancel','stopCycle'].includes(action);
+      if(managing && form.dataset.reportDirty && !confirm('Несохранённые изменения отчёта будут потеряны. Продолжить?')) return;
       if(message?.value.trim()) return notify('Отправьте комментарий или очистите его перед продолжением',true);
       const fields=new FormData(form);
       fields.delete('attachment');
       fields.delete('message');
       Object.assign(payload,Object.fromEntries(fields));
+      if(t.checklist?.length && ['progress','submit'].includes(action)) {
+        payload.completed=[...form.querySelectorAll('[data-item]:checked')].map(box=>Number(box.dataset.item));
+        if(action==='submit' && payload.completed.length!==t.checklist.length) {
+          form.querySelector('[data-item]:not(:checked)').focus();
+          return notify('Выполните все пункты чек-листа',true);
+        }
+      }
     }
     form.dataset.busy='1';
     form.querySelectorAll('button').forEach(b=>b.disabled=true);
     try {
-      if(action!=='comment'&&form.elements.attachment) payload.files=await encodeFiles([...form.elements.attachment.files]);
+      if(['save','assign','template','helperReport','submit','progress'].includes(action)&&form.elements.attachment) payload.files=await encodeFiles([...form.elements.attachment.files]);
       const result=await (await postJSON('tracker',payload)).json();
       if(action==='comment') {
         root.querySelector('.tr-messages').innerHTML=messages(t,result.comments);
@@ -332,6 +465,13 @@ const Tracker = (() => {
       model=current;
       model.loaded=performance.now();
       if(isDesk) {
+        const refresh=setInterval(()=>{
+          if(!root.isConnected) {clearInterval(refresh);return;}
+          if(!document.hidden&&!root.matches(':focus-within')&&!root.matches(':hover')) {
+            clearInterval(refresh);
+            mount(true);
+          }
+        },60000);
         root.innerHTML=desk(full);
         root.querySelector('.tr-actions')?.insertAdjacentHTML('afterbegin',button('refresh','Обновить'));
         trackTime(root);
@@ -339,12 +479,33 @@ const Tracker = (() => {
         return;
       }
       const [,tab,person]=location.hash.split('/');
-      if(tab==='new'||/^\d+$/.test(tab)){
-        const t=tab==='new'&&model.lead?{state:'draft'}:model.tasks.find(a=>a.id===Number(tab));
+      if(tab==='metrics'){root.innerHTML=analytics();return;}
+      if(tab==='alerts'){
+        root.innerHTML=head('Уведомления и напоминания',link('tracker','← Реестр'))+
+          '<section class="tr-box"><small>Текущие действия и события других участников за последние сутки</small>'+
+          (alerts().map(({t,flags})=>'<p>'+flags.map(e).join(' · ')+'</p>'+card(t)).join('')||emptyList('Нет уведомлений'))+'</section>';
+        trackTime(root);
+        return;
+      }
+      if(['new','use','child'].includes(tab)||/^\d+$/.test(tab)){
+        let t=tab==='new'&&model.lead?{state:'draft'}:model.tasks.find(a=>a.id===Number(tab));
+        const source=model.tasks.find(a=>a.id===Number(person));
+        if(tab==='use'&&source?.state==='template'&&model.lead)
+          t={...source,id:undefined,version:undefined,state:'draft',due:''};
+        if(tab==='child'&&source?.owner===model.user&&working(source)&&!source.parent)
+          t={state:'draft',parent:source.id,due:source.due,act:source.act};
         if(!t){root.innerHTML=emptyList('Поручение недоступно')+link('tracker','← Реестр');return;}
-        root.innerHTML='<form>'+(t.state==='draft'?editor(t):detail(t))+'</form>';
+        root.innerHTML='<form>'+(['draft','template'].includes(t.state)?editor(t):detail(t))+'</form>';
         root.oninput=ev=>{
           const input=ev.target;
+          if(input.matches('[data-item],[name=report],[name=progress],[name=attachment],[name=comment],[name=helperText]'))
+            input.form.dataset.reportDirty='1';
+          if(input.matches('[data-item]')) {
+            const list=input.closest('.tr-checklist');
+            const done=list.querySelectorAll(':checked').length;
+            list.querySelector('strong').textContent=done;
+            root.querySelector('.tr-auto').innerHTML=autoProgress(t,done);
+          }
           if(input.name==='progress') {
             const scale=input.closest('.tr-scale');
             scale.style.setProperty('--pct',input.value+'%');
