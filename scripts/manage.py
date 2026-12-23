@@ -61,7 +61,10 @@ def program_version(folder):
     version = read_json(folder / 'version.json')
     if not re.fullmatch(r'\d+\.\d+\.\d+', version.get('version', '')) or not version.get('notes'):
         raise RuntimeError('В version.json нужны номер X.Y.Z и описание версии.')
-    return version
+    display = version['version'].rsplit('.', 1)[0]
+    if version.get('display_version', display) != display:
+        raise RuntimeError('Отображаемый номер версии должен совпадать с первыми двумя частями номера выпуска.')
+    return {**version, 'display_version': display}
 
 
 def copy_database(source, destination):
@@ -258,7 +261,7 @@ class Maintenance:
             raise RuntimeError('Повреждена база с примерами. Сохранённые файлы оставлены без изменений.')
         revision = (sha or source)[:12]
         write_json(saved / 'review-window.json', dict(revision=revision, login='review-admin', db=str(db)))
-        print(f"База с примерами · {program_version(folder)['version']}. Изменения сохраняются.", flush=True)
+        print(f"База с примерами · {program_version(folder)['display_version']}. Изменения сохраняются.", flush=True)
         self.start_window(folder, executable, db, review=revision, demo=True)
 
     def accept(self):
@@ -323,7 +326,7 @@ class Maintenance:
         run([str(self.python(folder, desktop=False)), str(folder / 'scripts' / 'smoke_test.py')], cwd=folder)
         tags = run(['git', 'ls-remote', '--tags', REMOTE, f'refs/tags/{tag}'], capture=True)
         if tags:
-            raise RuntimeError(f'Тег {tag} уже существует. Поднимите номер в новой проверенной правке.')
+            raise RuntimeError(f'Тег {tag} уже существует. Следующий номер для новой правки: {next_version(version["version"]).removesuffix(".0")}.')
         if not accepted and input(f'Выпустить {tag} из main ({sha[:12]})? Введите ДА: ').strip().casefold() != 'да':
             print('Выпуск отменён.')
             return
