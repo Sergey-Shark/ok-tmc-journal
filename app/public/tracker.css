@@ -55,3 +55,12 @@
 .tr-calendar>div {background:#171d2c;border:1px solid #35405b;border-radius:8px;min-height:74px;padding:8px}
 .tr-calendar>div.current {border-color:#ffca58;color:#ffca58}
 .tr-calendar .tr-btn {display:block;text-align:left;font-size:.92em;padding:6px;margin-top:5px}
+.tr-clock {display:block;font-size:.92em;color:#93dccb;font-weight:600}
+.tr-clock.tr-soon {color:#ffd27d}
+.tr-discussion {margin-top:16px}
+.tr-messages .tr-event {border-left-color:#78dab6}
+.tr-event .tr-btn {margin:5px 6px 0 0}
+.tr-scale strong {color:var(--shade);float:right;font-size:1.15em}
+.tr .tr-scale input[type=range] {appearance:none;height:28px;padding:0;cursor:pointer;border:none;background:linear-gradient(to right,var(--shade) var(--pct),#414c68 var(--pct)) center/100% 8px no-repeat}
+.tr-scale input::-webkit-slider-thumb {appearance:none;background:var(--shade);border:3px solid #fff;width:20px;height:20px;border-radius:50%}
+.tr-scale input::-moz-range-thumb {background:var(--shade);border:3px solid #fff;width:15px;height:15px;border-radius:50%}

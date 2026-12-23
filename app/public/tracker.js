@@ -12,8 +12,39 @@ const Tracker = (() => {
   const reviewing = t => t.owner===model.user && t.state==='review';
   const byTime = (a,b) => a.due.localeCompare(b.due);
   const badge = t => `<span class="tr-tag ${t.state}">${model.states[t.state]}</span>`;
-  const deadline = t => `<span class="${late(t)?'tr-late':''}">${late(t)?'Просрочено · ':''}${date(t.due)}</span>`;
-  const meter = t => `<div class="tr-meter"><progress value="${t.progress}" max="100"></progress>${t.progress}%</div>`;
+  const priority = t => {
+    const color=t.priority==='Срочный'?'returned':t.priority==='Высокий'?'assigned':'review';
+    return t.priority?`<span class="tr-tag ${color}">${e(t.priority)}</span>`:'';
+  };
+  const deadline = t => {
+    if(!working(t)) return date(t.due);
+    const end=Date.parse(t.due+':00+03:00');
+    return `${date(t.due)}<span class="tr-clock" data-end="${end}"></span>`;
+  };
+  function tick(root) {
+    const now=model.serverTime+performance.now()-model.loaded;
+    for(const node of root.querySelectorAll('.tr-clock')) {
+      const ms=Number(node.dataset.end)-now;
+      const minutes=Math.floor(Math.abs(ms)/60000);
+      const days=Math.floor(minutes/1440), hours=Math.floor(minutes/60)%24;
+      const time=(days?days+' дн. ':'')+(hours?hours+' ч ':'')+(minutes?minutes%60+' мин':'меньше минуты');
+      node.textContent=(ms<=0?'Просрочено на ':'Осталось ')+time;
+      node.className='tr-clock '+(ms<=0?'tr-late':ms<86400000?'tr-soon':'');
+    }
+  }
+  function trackTime(root) {
+    tick(root);
+    const timer=setInterval(()=>{
+      if(!root.isConnected) clearInterval(timer);
+      else tick(root);
+    },10000);
+  }
+  const shade = n => n<30?'#ff998c':n<70?'#ffcb64':n<100?'#abaaff':'#72e2bb';
+  const meter = t => `<div class="tr-meter"><progress style="accent-color:${shade(t.progress)}" value="${t.progress}" max="100"></progress>${t.progress}%</div>`;
+  const slider = t => `<label class="tr-scale" style="--pct:${t.progress}%;--shade:${shade(t.progress)}">
+    Готовность <strong>${t.progress}%</strong>
+    <input type="range" min="0" max="100" name="progress" value="${t.progress}">
+    </label>`;
   const open = t => 'tracker/'+t.id;
   const create = () => model.lead ? link('tracker/new','＋ Создать задачу','gold') : '';
   const emptyList = text => `<p class="tr-empty">${text}</p>`;
@@ -25,7 +56,7 @@ const Tracker = (() => {
     const action = reviewing(t)?'Проверить отчёт':t.assignee===model.user && working(t)?
         (t.state==='assigned'?'Взять в работу':'Внести отчёт'):'Открыть';
     return `<article class="tr-card ${late(t)?'urgent':''}">
-      <div class="tr-line"><b>${e(t.number)} · ${e(t.title)}</b>${badge(t)}</div>
+      <div class="tr-line"><b>${e(t.number)} · ${e(t.title)}</b><span>${priority(t)} ${badge(t)}</span></div>
       <div class="tr-line"><small>${e(model.lead?t.assigneeName:t.ownerName)} · ${deadline(t)}</small>
       ${link(open(t),action,action==='Открыть'?'':'gold')}</div></article>`;
   }
@@ -36,7 +67,8 @@ const Tracker = (() => {
     const urgent=list.filter(late), today=list.filter(t=>working(t)&&t.due.startsWith(dateKey()));
     const review=list.filter(t=>t.state==='review');
     const title=model.lead?'Контроль поручений':'Мои поручения';
-    const stats=[['В работе',list.filter(working),'work','active'],['Просрочено',urgent,'returned','late'],
+    const stats=[['Назначена',list.filter(t=>t.state==='assigned'),'assigned','assigned'],
+      ['В работе',list.filter(t=>t.state==='work'),'work','work'],['На доработке',list.filter(t=>t.state==='returned'),'returned','returned'],['Просрочено',urgent,'returned','late'],
       ['Срок сегодня',today,'assigned','today'],['На проверке',review,'review','review'],
       ['Принято за месяц',model.tasks.filter(t=>t.state==='done'&&t.history.at(-1).at.startsWith(dateKey().slice(0,7))),'done','month']];
     const summary=stats.map(([label,rows,color,path])=>link('tracker/'+path,label+' · '+rows.length,color)).join('');
@@ -47,13 +79,13 @@ const Tracker = (() => {
         ${first ? card(first) : ''}</div>`;
     }
     const people=model.people.filter(p=>p.id).map(p=>{
-      const counts=stats.filter((_,i)=>i!==2).map(([,rows])=>rows.filter(t=>t.assignee===p.id).length);
-      return `<tr><td>${link('tracker/person/'+p.id,p.name,'plain')}</td>${counts.map((n,i)=>`<td class="${i===1&&n?'tr-late':''}">${n||'—'}</td>`).join('')}</tr>`;
+      const counts=stats.filter(row=>row[3]!=='today').map(([,rows])=>rows.filter(t=>t.assignee===p.id).length);
+      return `<tr><td>${link('tracker/person/'+p.id,p.name,'plain')}</td>${counts.map((n,i)=>`<td class="${i===3&&n?'tr-late':''}">${n||'—'}</td>`).join('')}</tr>`;
     }).join('');
     const focus=[...new Set([...urgent,...review.filter(reviewing),...today,...list])];
     return head(title,`<div class="tr-actions">${link('desk','← Рабочий стол')}${link('tracker','Все задачи')}${create()}</div>`)+
       `<div class="tr-stats">${summary}</div><div class="tr-grid">
-      <section class="tr-box">${model.lead?'<h3>Поручения отдела</h3><div class="tr-scroll"><table><thead><tr><th>Сотрудник</th><th>В работе</th><th>Просрочено</th><th>На проверке</th><th>Принято за месяц</th></tr></thead><tbody>'+people+'</tbody></table></div>':list.map(card).join('')||emptyList('Поручений пока нет')}</section>
+      <section class="tr-box">${model.lead?'<h3>Поручения отдела</h3><div class="tr-scroll"><table><thead><tr><th>Сотрудник</th><th>Назначена</th><th>В работе</th><th>На доработке</th><th>Просрочено</th><th>На проверке</th><th>Принято за месяц</th></tr></thead><tbody>'+people+'</tbody></table></div>':list.map(card).join('')||emptyList('Поручений пока нет')}</section>
       <section class="tr-box"><h3>${model.lead?'Требуют внимания':'Мой день'}</h3>
       ${(model.lead?focus.slice(0,6):[...new Set([...urgent,...today])]).map(card).join('')||emptyList('Срочных дел нет')}
       ${link('desk','Операционный контроль →')}</section></div>`;
@@ -91,7 +123,7 @@ const Tracker = (() => {
       review:['На проверке',active.filter(t=>t.state==='review')],
       draft:['Черновики',model.tasks.filter(t=>t.state==='draft')],
       archive:['Архив',model.tasks.filter(t=>t.state==='done')]};
-    const filters={active:working,late,today:t=>working(t)&&t.due.startsWith(dateKey()),
+    const filters={assigned:t=>t.state===tab,work:t=>t.state===tab,returned:t=>t.state===tab,active:working,late,today:t=>working(t)&&t.due.startsWith(dateKey()),
       month:t=>t.history.at(-1).at.startsWith(dateKey().slice(0,7))};
     const key=tab==='month'?'archive':Object.hasOwn(groups,tab)?tab:'all';
     const source=groups[key][1].filter(t=>!Object.hasOwn(filters,tab)||filters[tab](t));
@@ -113,7 +145,7 @@ const Tracker = (() => {
     const renderRows=()=>{
       rows=source.filter(t=>(!staff.value||t.assignee===Number(staff.value))&&(!status.value||t.state===status.value)
         && t.due.startsWith(month.value)&&normalize([t.number,t.title,t.actNumber,t.assigneeName].join(' ')).includes(normalize(q.value))).sort(byTime);
-      const note={active:'В работе',late:'Просрочено',today:'Срок сегодня',month:'Принято за месяц'};
+      const note={...model.states,active:'Активные',late:'Просрочено',today:'Срок сегодня',month:'Принято за месяц'};
       root.querySelector('small').textContent=(Object.hasOwn(note,tab)?note[tab]+' · ':'')+'Найдено '+rows.length+' · сроки по Москве';
       const target=root.querySelector('.tr-results');
       if(!rows.length) {target.innerHTML=emptyList('Нет поручений по выбранным условиям');return;}
@@ -130,17 +162,17 @@ const Tracker = (() => {
         return;
       }
       target.innerHTML=`<div class="tr-scroll"><table><thead><tr><th>Номер</th><th>Поручение</th><th>Ответственный</th><th>Срок</th><th>Выполнено</th><th>Статус</th><th></th></tr></thead><tbody>${rows.map(t=>
-        `<tr><td>${link(open(t),t.number,'plain')}</td><td><strong>${e(t.title)}</strong><small>${e([t.actNumber,t.priority].filter(Boolean).join(' · '))}</small></td>
+        `<tr><td>${link(open(t),t.number,'plain')}</td><td><strong>${e(t.title)}</strong><small>${priority(t)} ${e(t.actNumber)}</small></td>
         <td>${e(t.assigneeName||'—')}</td><td>${deadline(t)}</td><td>${meter(t)}</td><td>${badge(t)}</td><td>${link(open(t),'Открыть →','plain')}</td></tr>`).join('')}</tbody></table></div>`;
     };
-    root.oninput=renderRows;
+    root.oninput=()=>{renderRows();tick(root);};
     root.onclick=async ev=>{
       const action=ev.target.dataset.tr;
-      if(action==='reset'){location.hash='tracker/all';[q,staff,status,month].forEach(f=>f.value='');renderRows();}
+      if(action==='reset'){location.hash='tracker/all';[q,staff,status,month].forEach(f=>f.value='');renderRows();tick(root);}
       if(action?.startsWith('mode')){
         mode=Number(action.slice(-1));
         root.querySelectorAll('[data-tr^=mode]').forEach((b,i)=>b.classList.toggle('active',i===mode));
-        renderRows();
+        renderRows();tick(root);
       }
       if(action==='excel') {
         try {
@@ -153,13 +185,26 @@ const Tracker = (() => {
   }
   const field=(title,html)=>`<label>${title}${html}</label>`;
   const area=(title,key,text='')=>field(title,`<textarea name="${key}" maxlength="5000" rows="4">${e(text)}</textarea>`);
-  const file=()=>field('Прикрепить файл · PDF, Word, Excel, JPG, PNG до 15 МБ',
-    '<input type="file" name="attachment" accept=".doc,.docx,.xls,.xlsx,.pdf,.png,.jpeg,.jpg">');
+  const file=()=>field('Вложения · PDF, Word, Excel, JPG, PNG · до 10 файлов по 15 МБ, всего до 20 МБ',
+    '<input type="file" multiple name="attachment" accept=".doc,.docx,.xls,.xlsx,.pdf,.png,.jpeg,.jpg"><small class="tr-selected"></small>');
   const select=(title,key,items,current)=>field(title,`<select name="${key}">${choices(items,current)}</select>`);
+  const attachments=h=>h.files||(h.file?[h]:[]);
+  const downloads=(t,h)=>attachments(h).map(f=>
+    `<a class="tr-btn" href="/api/tracker/${t.id}/${f.file}" download="${e(f.filename)}">↓ ${e(f.filename)}</a>`).join('');
   function timeline(t) {
-    return '<h3>История</h3>'+[...(t.history||[])].reverse().map(h=>`<div class="tr-event">
+    return '<h3>История</h3>'+t.history.filter(h=>h.kind!=='comment').reverse().map(h=>`<div class="tr-event">
       <b>${e(h.label)}${h.progress!=null?' · '+h.progress+'%':''}</b><small>${date(h.at)} · ${e(h.author)}</small>
-      ${h.text?'<p>'+e(h.text)+'</p>':''}${h.file?`<a href="/api/tracker/${t.id}/${h.file}" download="${e(h.filename)}">↓ ${e(h.filename)}</a>`:''}</div>`).join('');
+      ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,h)}</div>`).join('');
+  }
+  const messages=items=>items.slice().reverse().map(h=>`<div class="tr-event">
+    <b>${e(h.author)}</b><small>${date(h.at)} · МСК</small><p>${e(h.text)}</p></div>`).join('')||'<small>Комментариев пока нет</small>';
+  function discussion(t) {
+    const comments=t.history.filter(h=>h.kind==='comment');
+    const write=t.state!=='done'&&(mine(t)||t.owner===model.user);
+    if(!write&&!comments.length) return '';
+    return `<section class="tr-box tr-discussion"><h3>Обсуждение</h3>
+      ${write?area('Комментарий участника','message')+button('comment','Отправить комментарий'):''}
+      <div class="tr-messages" aria-live="polite">${messages(comments)}</div></section>`;
   }
   function editor(t) {
     const people=model.people.map(p=>[p.id||'',p.name+' · '+p.position+(p.id?'':' · проверьте учётную запись'),!p.id]);
@@ -171,61 +216,77 @@ const Tracker = (() => {
       ${select('Приоритет','priority',['Обычный','Высокий','Срочный'].map(v=>[v,v]),t.priority)}</div>${file()}</section>
       <section class="tr-box"><h3>Участники и срок</h3><small>Постановщик</small><strong>${e(data.user.name)}</strong>
       ${select('Ответственный *','assignee',[['','Выберите сотрудника'],...people],t.assignee)}
-      ${select('Соисполнитель · доступ к просмотру','helper',[['','Без соисполнителя'],...people],t.helper)}
+      ${select('Соисполнитель · просмотр и обсуждение','helper',[['','Без соисполнителя'],...people],t.helper)}
       ${field('Срок исполнения * · МСК',`<input type="datetime-local" name="due" value="${e(t.due)}">`)}
       ${select('Связанный документ','act',[['','Без привязки'],...model.acts.map(a=>[a.id,'Акт '+a.number])],t.act)}
       ${t.id?timeline(t):''}</section></div>
       <div class="tr-line">${link('tracker','Отмена')}<div class="tr-actions">${button('save','Сохранить черновик')}${button('assign','Поставить задачу →','gold')}</div></div>`;
   }
   function detail(t) {
-    const work=working(t)&&t.assignee===model.user;
-    const files=t.history.filter(h=>h.file).map(h=>`<a class="tr-btn" href="/api/tracker/${t.id}/${h.file}" download="${e(h.filename)}">↓ ${e(h.filename)}</a>`).join('');
+    const start=t.state==='assigned'&&t.assignee===model.user;
+    const work=['work','returned'].includes(t.state)&&t.assignee===model.user;
+    const files=t.history.map(h=>downloads(t,h)).join('');
     const lastReturn=[...t.history].reverse().find(h=>h.label==='Возвращено на доработку');
-    const order=['assigned','work','review','done'];
-    const pos=order.indexOf(t.state==='returned'?'work':t.state);
-    const steps=order.map((s,i)=>`<span class="tr-tag ${i<pos?'done':i===pos?t.state:''}">${i<pos?'✓':i+1} ${model.states[i===pos?t.state:s]}</span>`).join('');
+    const order=Object.keys(model.states).filter(s=>s!=='draft'&&(s!=='returned'||lastReturn||t.state==='returned'));
+    const pos=order.indexOf(t.state);
+    const steps=order.map((s,i)=>`<span class="tr-tag ${i<pos?'done':i===pos?t.state:''}">${i<pos?'✓':i+1} ${model.states[s]}</span>`).join('');
     return head(e(t.number)+' · '+e(t.title),link('tracker','← Реестр'))+
-      `<div class="tr-steps">${steps}</div><div class="tr-grid"><section class="tr-box">
-      <h3>${work?'Отчёт о выполнении':reviewing(t)?'Проверка отчёта':'Результат выполнения'}</h3>
+      `<div class="tr-steps">${steps}</div><div class="tr-grid"><div><section class="tr-box">
+      <h3>${t.state==='assigned'?'Содержание поручения':work?'Отчёт о выполнении':reviewing(t)?'Проверка отчёта':'Результат выполнения'}</h3>
       <p>${e(t.body)}</p><small>Ожидаемый результат</small><p>${e(t.expected)}</p>
       ${lastReturn&&working(t)?'<div class="tr-card urgent"><b>Замечания к отчёту</b><p>'+e(lastReturn.text)+'</p></div>':''}
       ${files?'<div class="tr-actions">'+files+'</div>':''}
-      ${work?area('Что выполнено *','report',t.report)+
-        field('Готовность, %',`<input type="number" min="0" max="100" name="progress" value="${t.progress}">`)+file()+
-        `<div class="tr-actions">${t.state!=='work'?button('start','Взять в работу'):''}${button('progress','Сохранить черновик')}${button('submit','Направить на проверку →','gold')}</div>`:
+      ${start?button('start','Взять в работу','gold'):work?
+        area('Что выполнено *','report',t.report)+slider(t)+file()+
+        `<div class="tr-actions">${button('progress','Сохранить прогресс')}${button('submit',t.state==='returned'?'Повторно направить на проверку →':'Направить на проверку →','gold')}</div>`:
+        t.state==='assigned'?'<small>Ожидает принятия в работу</small>':
         '<small>Отчёт исполнителя</small><p>'+e(t.report||'Отчёт пока не представлен')+'</p>'+meter(t)}
       ${reviewing(t)?area('Комментарий · обязателен при возврате','comment')+
         '<div class="tr-line">'+button('return','← Вернуть на доработку')+button('accept','Принять и закрыть ✓','mint')+'</div>':''}
-      </section><section class="tr-box"><h3>Карточка поручения</h3>
+      </section>${discussion(t)}</div><section class="tr-box"><h3>Карточка поручения</h3>
       <small>Постановщик</small>${e(t.ownerName)}<small>Ответственный</small>${e(t.assigneeName)}
       ${t.helper?'<small>Соисполнитель</small>'+e(t.helperName):''}
-      <small>Срок · МСК</small>${deadline(t)}<small>Категория и приоритет</small>${e(t.category)} · ${e(t.priority)}
+      <small>Срок · МСК</small>${deadline(t)}<small>Категория и приоритет</small>${e(t.category)} ${priority(t)}
       ${t.act?'<p>'+link('controlActs/'+t.act,'Акт '+t.actNumber+' ↗')+'</p>':''}
       ${timeline(t)}</section></div>`;
+  }
+
+  async function encodeFiles(files) {
+    if(files.length>10) throw Error('Выберите до 10 файлов');
+    if(files.some(f=>!f.size||f.size>15*1024**2)) throw Error('Файлы должны быть непустыми и не больше 15 МБ каждый');
+    if(files.reduce((sum,f)=>sum+f.size,0)>20*1024**2) throw Error('Общий размер вложений превышает 20 МБ');
+    return Promise.all(files.map(f=>new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onload=()=>resolve({filename:f.name,file:reader.result.split(',')[1]});
+      reader.onerror=()=>reject(Error('Не удалось прочитать файл'));
+      reader.readAsDataURL(f);
+    })));
   }
 
   async function send(root,t,action) {
     const form=root.querySelector('form');
     if (!form.reportValidity()||form.dataset.busy) return;
-    const payload={...Object.fromEntries(new FormData(form)),user:model.user,id:t.id,version:t.version,action};
-    const upload=payload.attachment;
-    delete payload.attachment;
-    if(action==='start' && (payload.report!==t.report || Number(payload.progress)!==t.progress || upload?.name)) payload.action='progress';
+    const payload={user:model.user,id:t.id,version:t.version,action};
+    const message=form.elements.message;
+    if(action==='comment') payload.comment=message.value;
+    else {
+      if(message?.value.trim()) return notify('Отправьте комментарий или очистите его перед продолжением',true);
+      const fields=new FormData(form);
+      fields.delete('attachment');
+      fields.delete('message');
+      Object.assign(payload,Object.fromEntries(fields));
+    }
     form.dataset.busy='1';
     form.querySelectorAll('button').forEach(b=>b.disabled=true);
     try {
-      if(upload?.name) {
-        if(upload.size>15*1024**2) throw Error('Размер файла превышает 15 МБ');
-        payload.filename=upload.name;
-        payload.file=await new Promise((resolve,reject)=>{
-          const reader=new FileReader();
-          reader.onload=()=>resolve(reader.result.split(',')[1]);
-          reader.onerror=()=>reject(Error('Не удалось прочитать файл'));
-          reader.readAsDataURL(upload);
-        });
-      }
+      if(action!=='comment'&&form.elements.attachment) payload.files=await encodeFiles([...form.elements.attachment.files]);
       const result=await (await postJSON('tracker',payload)).json();
-      notify(({assign:'Поручение назначено',submit:'Отчёт направлен на проверку',accept:'Результат принят, задача закрыта',return:'Задача возвращена на доработку'})[action]||'Сохранено');
+      if(action==='comment') {
+        root.querySelector('.tr-messages').innerHTML=messages(result.comments);
+        if(message.value===payload.comment) message.value='';
+        return;
+      }
+      notify(({progress:'Прогресс сохранён',assign:'Поручение назначено',submit:'Отчёт направлен на проверку',accept:'Результат принят, задача закрыта',return:'Задача возвращена на доработку'})[action]||'Сохранено');
       if(!root.isConnected) return;
       const hash='#tracker/'+result.id;
       if(location.hash===hash) await mount(false);
@@ -249,9 +310,11 @@ const Tracker = (() => {
       const current=await (await request('tracker')).json();
       if(!root.isConnected || current.user!==data.user.id) return;
       model=current;
+      model.loaded=performance.now();
       if(isDesk) {
         root.innerHTML=desk(full);
         root.querySelector('.tr-actions')?.insertAdjacentHTML('afterbegin',button('refresh','Обновить'));
+        trackTime(root);
         root.onclick=ev=>{if(ev.target.dataset.tr==='refresh') mount(true);};
         return;
       }
@@ -260,8 +323,19 @@ const Tracker = (() => {
         const t=tab==='new'&&model.lead?{state:'draft'}:model.tasks.find(a=>a.id===Number(tab));
         if(!t){root.innerHTML=emptyList('Поручение недоступно')+link('tracker','← Реестр');return;}
         root.innerHTML='<form>'+(t.state==='draft'?editor(t):detail(t))+'</form>';
+        root.oninput=ev=>{
+          const input=ev.target;
+          if(input.name==='progress') {
+            const scale=input.closest('.tr-scale');
+            scale.style.setProperty('--pct',input.value+'%');
+            scale.style.setProperty('--shade',shade(Number(input.value)));
+            scale.querySelector('strong').textContent=input.value+'%';
+          }
+          if(input.name==='attachment') root.querySelector('.tr-selected').textContent=[...input.files].map(f=>f.name).join(' · ');
+        };
         root.onclick=ev=>{if(ev.target.dataset.tr) send(root,t,ev.target.dataset.tr);};
       } else registry(root,tab,person);
+      trackTime(root);
     } catch(err){root.textContent=err.message;}
   }
   return {mount,enabled};

@@ -91,23 +91,27 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertFalse(read(other))
             with self.assertRaises(workflow.WorkflowError):
                 write(other,'submit',id=uid,version=2,report='Попытка')
-            write(worker,'progress',id=uid,version=2,progress=100,report='Черновик')
+            for action in ('progress','submit'):
+                with self.assertRaises(workflow.WorkflowError):
+                    write(worker,action,id=uid,version=2,report='До приёма')
+            write(worker,'start',id=uid,version=2)
+            write(worker,'progress',id=uid,version=3,progress=100,report='Черновик')
             self.assertEqual(read(worker)[0]['state'],'work')
             with self.assertRaises(workflow.WorkflowError):
-                write(worker,'submit',id=uid,version=2,report='Старая вкладка')
-            write(worker,'submit',id=uid,version=3,report='Проверено',filename='факт.pdf',file='YWJj')
+                write(worker,'submit',id=uid,version=3,report='Старая вкладка')
+            write(worker,'submit',id=uid,version=4,report='Проверено',filename='факт.pdf',file='YWJj')
             with self.assertRaises(workflow.WorkflowError):
-                write(head,'return',id=uid,version=4,comment='  ')
+                write(head,'return',id=uid,version=5,comment='  ')
             with self.assertRaises(workflow.WorkflowError):
-                write(worker,'accept',id=uid,version=4)
-            write(head,'return',id=uid,version=4,comment='Указать результат')
-            write(worker,'submit',id=uid,version=5,report='0,32')
-            write(head,'accept',id=uid,version=6)
+                write(worker,'accept',id=uid,version=5)
+            write(head,'return',id=uid,version=5,comment='Указать результат')
+            write(worker,'submit',id=uid,version=6,report='0,32')
+            write(head,'accept',id=uid,version=7)
             server.initialize()
             task=read(head)[0]
-            self.assertEqual((task['state'],task['report'],len(task['history'])),('done','0,32',7))
+            self.assertEqual((task['state'],task['report'],len(task['history'])),('done','0,32',8))
             with server.database() as db:
-                file_id=task['history'][3]['file']
+                file_id=task['history'][4]['file']
                 self.assertEqual(tracker.attachment(db,head,uid,file_id),('факт.pdf',b'abc'))
                 with self.assertRaises(workflow.WorkflowError):
                     tracker.attachment(db,other,uid,file_id)
@@ -115,6 +119,34 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual(sheet['B2'].data_type,'s')
                 self.assertEqual(sheet['F2'].value,'Принята')
                 self.assertEqual(db.execute('PRAGMA foreign_key_check').fetchall(),[])
+
+            uid=write(head,'assign',helper=other[0],**fields)
+            write(other,'comment',id=uid,version=1,comment='Замер выполнен')
+            write(worker,'start',id=uid,version=1)
+            write(head,'comment',id=uid,version=2,comment='Приложите протокол')
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'comment',id=uid,version=2,comment='  ')
+            files=[dict(filename='акт.pdf',file='YWJj'),dict(filename='фото.jpg',file='ZA==')]
+            with self.assertRaises(workflow.WorkflowError):
+                write(worker,'progress',id=uid,version=2,files=files+[dict(filename='bad.exe',file='ZA==')])
+            with server.database() as db:
+                self.assertEqual(db.execute('SELECT count(*) FROM assignment_files WHERE assignment=?',(uid,)).fetchone()[0],0)
+            write(worker,'progress',id=uid,version=2,progress=45,files=files)
+            write(worker,'submit',id=uid,version=3,report='Готово')
+            write(head,'return',id=uid,version=4,comment='Уточнить')
+            write(worker,'progress',id=uid,version=5,progress=80)
+            server.initialize()
+            task=read(other)[0]
+            self.assertEqual((task['state'],task['progress']),('returned',80))
+            self.assertEqual([h['text'] for h in task['history'] if h.get('kind')=='comment'],
+                             ['Замер выполнен','Приложите протокол'])
+            with server.database() as db:
+                self.assertEqual([tracker.attachment(db,other,uid,f['file']) for f in task['history'][4]['files']],
+                                 [('акт.pdf',b'abc'),('фото.jpg',b'd')])
+            write(worker,'submit',id=uid,version=6,report='Уточнено')
+            write(head,'accept',id=uid,version=7)
+            with self.assertRaises(workflow.WorkflowError):
+                write(other,'comment',id=uid,version=8,comment='После закрытия')
 
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
