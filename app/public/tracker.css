@@ -32,7 +32,8 @@
 .tr .tr-btn.active {background:#bbb5ff}
 .tr-tag {font-size:.92em;padding:5px 10px}
 .tr .review {color:#9edbff;background:#263f57}
-.tr .returned {color:#ffa19a;background:#502d3e}
+.tr .returned {color:#ffac64;background:#532f1a;border-color:#a76129}
+.tr .tr-overdue,.tr .tr-priority-urgent {color:#ffa19a;background:#502d3e}
 .tr .work {color:#d2cfff;background:#363455}
 .tr .assigned {color:#ffcf6a;background:#423828}
 .tr .done {color:#7eeac2;background:#20443e}

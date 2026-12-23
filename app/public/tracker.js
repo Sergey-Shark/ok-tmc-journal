@@ -19,7 +19,7 @@ const Tracker = (() => {
   }
   const badge = t => `<span class="tr-tag ${t.state}">${model.states[t.state]}</span>`;
   const priority = t => {
-    const color=t.priority==='Срочный'?'returned':t.priority==='Высокий'?'assigned':'review';
+    const color=t.priority==='Срочный'?'tr-priority-urgent':t.priority==='Высокий'?'assigned':'review';
     return t.priority?`<span class="tr-tag ${color}">${e(t.priority)}</span>`:'';
   };
   const deadline = t => {
@@ -75,7 +75,7 @@ const Tracker = (() => {
     const review=list.filter(t=>t.state==='review');
     const title=model.lead?'Контроль поручений':'Мои поручения';
     const stats=[['Назначена',list.filter(t=>t.state==='assigned'),'assigned','assigned'],
-      ['В работе',list.filter(t=>t.state==='work'),'work','work'],['На доработке',list.filter(t=>t.state==='returned'),'returned','returned'],['Просрочено',urgent,'returned','late'],
+      ['В работе',list.filter(t=>t.state==='work'),'work','work'],['На доработке',list.filter(t=>t.state==='returned'),'returned','returned'],['Просрочено',urgent,'tr-overdue','late'],
       ['Срок сегодня',today,'assigned','today'],['На проверке',review,'review','review'],
       ['Принято за месяц',model.tasks.filter(t=>t.state==='done'&&t.history.at(-1).at.startsWith(dateKey().slice(0,7))),'done','month']];
     const summary=stats.map(([label,rows,color,path])=>link('tracker/'+path,label+' · '+rows.length,color)).join('');
@@ -114,7 +114,7 @@ const Tracker = (() => {
       const cells=Array.from({length:count},(_,i)=>{
         const date=key+'-'+String(i+1).padStart(2,'0');
         const tasks=items.filter(t=>t.due.startsWith(date)).map(t=>
-          link(open(t),t.due.slice(11)+' · '+t.title,late(t)?'returned':t.state)).join('');
+          link(open(t),t.due.slice(11)+' · '+t.title,late(t)?'tr-overdue':t.state)).join('');
         return `<div class="${date===dateKey()?'current':''}"><b>${i+1}</b>${tasks}</div>`;
       });
       return '<h3>'+first.toLocaleDateString('ru-RU',{year:'numeric',month:'long'})+'</h3>'+
