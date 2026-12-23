@@ -55,10 +55,11 @@ const Tracker = (() => {
   function card(t) {
     const action = reviewing(t)?'Проверить отчёт':t.assignee===model.user && working(t)?
         (t.state==='assigned'?'Взять в работу':'Внести отчёт'):'Открыть';
-    return `<article class="tr-card ${late(t)?'urgent':''}">
-      <div class="tr-line"><b>${e(t.number)} · ${e(t.title)}</b><span>${priority(t)} ${badge(t)}</span></div>
-      <div class="tr-line"><small>${e(model.lead?t.assigneeName:t.ownerName)} · ${deadline(t)}</small>
-      ${link(open(t),action,action==='Открыть'?'':'gold')}</div></article>`;
+    return `<article class="tr-card tr-task-card ${late(t)?'urgent':''}">
+      <div class="tr-task-info"><b>${e(t.number)} · ${e(t.title)}</b>
+        <small>${e(model.lead?t.assigneeName:t.ownerName)} · ${deadline(t)}</small></div>
+      <div class="tr-task-actions">${priority(t)}${badge(t)}
+        ${link(open(t),action,action==='Открыть'?'':'gold')}</div></article>`;
   }
 
   function desk(full) {

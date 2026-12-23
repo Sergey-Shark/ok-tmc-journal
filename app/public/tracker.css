@@ -12,7 +12,14 @@
 .tr-board {grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr))}
 .tr-box,.tr-card {background:#1d2334;border:1px solid #35405b;border-radius:15px;padding:clamp(12px,1.25vw,24px)}
 .tr-card {background:#232b40;border-radius:10px;border-left:4px solid #b8b2ff;padding:13px;margin:9px 0}
-.tr-card .tr-line {margin-bottom:7px}
+.tr-task-card {display:flex;flex-wrap:wrap;align-items:center;gap:14px 24px;container-type:inline-size}
+.tr-task-info {flex:1 1 270px}
+.tr-task-actions {display:flex;align-items:stretch;gap:12px;margin-left:auto;max-width:100%}
+@container (max-width:465px) {
+  .tr-task-actions {gap:6px}
+  .tr-task-actions .tr-tag:first-child {flex-shrink:0}
+  .tr-task-actions :is(.tr-tag,.tr-btn) {padding:7px 5px;font-size:13px}
+}
 .tr-card.urgent {background:#432c3c;border-left-color:#ff837b}
 .tr .tr-late {color:#ff9791;font-weight:700}
 .tr a {color:#c1bdff;text-decoration:none}
