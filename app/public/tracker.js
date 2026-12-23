@@ -189,12 +189,25 @@ const Tracker = (() => {
     '<input type="file" multiple name="attachment" accept=".doc,.docx,.xls,.xlsx,.pdf,.png,.jpeg,.jpg"><small class="tr-selected"></small>');
   const select=(title,key,items,current)=>field(title,`<select name="${key}">${choices(items,current)}</select>`);
   const attachments=h=>h.files||(h.file?[h]:[]);
-  const downloads=(t,h)=>attachments(h).map(f=>
+  const downloads=(t,files)=>files.map(f=>
     `<a class="tr-btn" href="/api/tracker/${t.id}/${f.file}" download="${e(f.filename)}">↓ ${e(f.filename)}</a>`).join('');
+  function materials(t) {
+    const source=[], results=[];
+    for(const event of t.history) {
+      // Only progress saves and report submissions carry progress, including 0%.
+      const group=event.progress==null?source:results;
+      group.push(...attachments(event));
+    }
+    const section=(title,files,role)=>files.length?
+      `<section class="tr-materials ${role}"><h4>${title} · ${files.length}</h4>
+        <div class="tr-actions">${downloads(t,files)}</div></section>`:'';
+    return section('Материалы постановщика',source,'tr-source')+
+           section('Материалы исполнителя',results,'tr-results-files');
+  }
   function timeline(t) {
     return '<h3>История</h3>'+t.history.filter(h=>h.kind!=='comment').reverse().map(h=>`<div class="tr-event">
       <b>${e(h.label)}${h.progress!=null?' · '+h.progress+'%':''}</b><small>${date(h.at)} · ${e(h.author)}</small>
-      ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,h)}</div>`).join('');
+      ${h.text?'<p>'+e(h.text)+'</p>':''}${downloads(t,attachments(h))}</div>`).join('');
   }
   const messages=items=>items.slice().reverse().map(h=>`<div class="tr-event">
     <b>${e(h.author)}</b><small>${date(h.at)} · МСК</small><p>${e(h.text)}</p></div>`).join('')||'<small>Комментариев пока нет</small>';
@@ -225,7 +238,6 @@ const Tracker = (() => {
   function detail(t) {
     const start=t.state==='assigned'&&t.assignee===model.user;
     const work=['work','returned'].includes(t.state)&&t.assignee===model.user;
-    const files=t.history.map(h=>downloads(t,h)).join('');
     const lastReturn=[...t.history].reverse().find(h=>h.label==='Возвращено на доработку');
     const order=Object.keys(model.states).filter(s=>s!=='draft'&&(s!=='returned'||lastReturn||t.state==='returned'));
     const pos=order.indexOf(t.state);
@@ -235,7 +247,7 @@ const Tracker = (() => {
       <h3>${t.state==='assigned'?'Содержание поручения':work?'Отчёт о выполнении':reviewing(t)?'Проверка отчёта':'Результат выполнения'}</h3>
       <p>${e(t.body)}</p><small>Ожидаемый результат</small><p>${e(t.expected)}</p>
       ${lastReturn&&working(t)?'<div class="tr-card urgent"><b>Замечания к отчёту</b><p>'+e(lastReturn.text)+'</p></div>':''}
-      ${files?'<div class="tr-actions">'+files+'</div>':''}
+      ${materials(t)}
       ${start?button('start','Взять в работу','gold'):work?
         area('Что выполнено *','report',t.report)+slider(t)+file()+
         `<div class="tr-actions">${button('progress','Сохранить прогресс')}${button('submit',t.state==='returned'?'Повторно направить на проверку →':'Направить на проверку →','gold')}</div>`:

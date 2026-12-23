@@ -64,3 +64,8 @@
 .tr .tr-scale input[type=range] {appearance:none;height:28px;padding:0;cursor:pointer;border:none;background:linear-gradient(to right,var(--shade) var(--pct),#414c68 var(--pct)) center/100% 8px no-repeat}
 .tr-scale input::-webkit-slider-thumb {appearance:none;background:var(--shade);border:3px solid #fff;width:20px;height:20px;border-radius:50%}
 .tr-scale input::-moz-range-thumb {background:var(--shade);border:3px solid #fff;width:15px;height:15px;border-radius:50%}
+.tr-materials {margin:14px 0;padding-left:13px;border-left:3px solid currentColor}
+.tr-materials h4 {margin:0 0 7px;font-size:.95em;color:inherit}
+.tr-source {color:#c3bfff}
+.tr-results-files {color:#8ce4c5}
+.tr-materials .tr-btn {max-width:100%;text-align:left}
