@@ -288,6 +288,16 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(len(head['work']),1)
             self.assertEqual(head['work'][0]['person'],worker[0])
             self.assertTrue(head['people'])
+            self.assertTrue(head['work'][0]['scheduled'])
+            self.assertFalse(head['work'][0]['dateOnly'])
+            common=dict(fields={'product':'Фланец'},assignee=worker[0],assignee_name=worker[1],
+                        creator_id=owner[0],creator=owner[1],due='2099-01-04')
+            route=dict(stage='inspection',rechecks=[dict(task=42)],due=common['due'],label='Повторный контроль')
+            act=dict(number='ОК-1',route=route,status='open',measures=[])
+            tasks=[dict(common,id=41,card={'np':1},act=act),dict(common,id=42,card=None,repeat={'parent':41})]
+            with patch.object(workflow,'list_tasks',return_value=dict(employees=[],requests=[],tasks=tasks)):
+                calendar=[w for w in center(owner)['work'] if w['scheduled'] and w['dateOnly']]
+                self.assertEqual([(w['href'],w['repeat']) for w in calendar],[('#workflow/42',True)])
             self.assertEqual(center(outsider)['messages'],[])
             first=center(worker)
             self.assertFalse(first['work'] or first['people'] or first['stats'])

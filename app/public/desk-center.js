@@ -176,6 +176,7 @@ const DeskCenter=(()=>{
     el('dc-bell').setAttribute('aria-label','Уведомления · '+count);
     document.querySelectorAll('[data-dc="inbox"]').forEach(b=>b.textContent='Уведомления · '+count);
     const panel=el('dc-dashboard');
+    if(panel) WorkCalendar.update(state);
     if(panel&&!panel.matches(':focus-within')){
       const scroll=[...panel.querySelectorAll('.dc-scroll')].map(n=>n.scrollTop);
       const expanded=panel.querySelector('details')?.open;
@@ -205,6 +206,7 @@ const DeskCenter=(()=>{
   function stop(){
     ++sequence;
     clearInterval(timer);
+    WorkCalendar.reset();
     state=null;
     el('dc-bell').hidden=true;
     el('dc-dialog').close();

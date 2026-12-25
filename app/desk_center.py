@@ -78,10 +78,12 @@ def center(db,user,payload,review=False):
         visible.add(source)
         events.append((uid,role,source,event,minute(at) or now,kind,title,detail,href))
 
-    def item(source,kind,title,href,owner,due='',label='',notify=True):
+    def item(source,kind,title,href,owner,due='',label='',notify=True,*,repeat=False,scheduled=True):
+        date_only=bool(due and len(due)==10)
         due=minute(due)
         if dashboard:
-            work.append(dict(kind=kind,title=title,href=href,person=owner,due=due,label=label))
+            work.append(dict(kind=kind,title=title,href=href,person=owner,due=due,label=label,
+                             dateOnly=date_only,repeat=repeat,scheduled=scheduled))
         if not notify:
             return
         visible.add(source)
@@ -148,6 +150,8 @@ def center(db,user,payload,review=False):
         if stage in ('submitted','assigning','returned'):
             item(key,'Заявки',title,href,r['owner'] if stage=='returned' else None,r['due'],labels[stage])
 
+    # A repeat inspection already has a dated task. Do not schedule the parent act twice.
+    repeats={t['id'] for t in flow['tasks'] if t.get('repeat') and not t['card']}
     for t in flow['tasks'] if role!='planner' else []:
         tid=t['id']
         product=t['fields'].get('product','')
@@ -161,7 +165,7 @@ def center(db,user,payload,review=False):
             participants[key]=t['creator']+' '+t['assignee_name']
             if not t['card']:
                 title=f'Задание № {tid} · {product}'
-                item(key,'Задания ОТК',title,href,t['assignee'],t['due'],t['assignee_name'])
+                item(key,'Задания ОТК',title,href,t['assignee'],t['due'],t['assignee_name'],repeat=bool(t.get('repeat')))
                 add(key,str(t['assignee']),'Задания ОТК',title,t['assignee_name'],href)
         act=t.get('act')
         key=f'a{tid}'
@@ -204,7 +208,8 @@ def center(db,user,payload,review=False):
         responsible=person(owners[0]) if len(owners)==1 else None
         if route.get('stage')=='await_actions' and measures:
             continue
-        item(key,'Акты',title,href,responsible,route.get('due'),stage)
+        duplicate=route.get('stage')=='inspection' and route.get('rechecks') and route['rechecks'][-1]['task'] in repeats
+        item(key,'Акты',title,href,responsible,route.get('due'),stage,scheduled=not duplicate)
         event=stage+str(len(route.get('events',[])))
         if assigned or (lead and not route):
             decisions.add((key,event))

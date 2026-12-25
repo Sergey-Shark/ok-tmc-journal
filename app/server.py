@@ -286,7 +286,8 @@ class Handler(BaseHTTPRequestHandler):
         return f'ok_session={value}; Path=/; Max-Age={lifetime}; HttpOnly; SameSite=Strict{secure}'
 
     def do_GET(self):
-        static = {'/desk-center.js': ('desk-center.js','text/javascript'), '/desk-center.css': ('desk-center.css','text/css'), '/tracker.js': ('tracker.js','text/javascript'), '/tracker.css': ('tracker.css','text/css'), '/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
+        static = {'/work-calendar.js': ('work-calendar.js','text/javascript'),
+                  '/desk-center.js': ('desk-center.js','text/javascript'), '/desk-center.css': ('desk-center.css','text/css'), '/tracker.js': ('tracker.js','text/javascript'), '/tracker.css': ('tracker.css','text/css'), '/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/act-editor.js': ('act-editor.js','text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
                   '/control-registers.js': ('control-registers.js','text/javascript'),

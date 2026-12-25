@@ -316,7 +316,8 @@ function departmentDesk() {
     headDeskRiskPanel(checks.filter(row=>row.values[1]>=riskMonths[0]+'-01'),riskMonths)+
     headDeskTiming(tasks,requestsById,today,chosenMonths)+headDeskRanking(records)+
     headDeskFlow(requests,inspections,pendingActs,acts)+'</div>'+
-    '<div class="dc" id="dc-dashboard"><p>Загрузка показателей отдела…</p></div>';
+    '<div class="dc" id="dc-dashboard"><p>Загрузка показателей отдела…</p></div>'+
+    '<section id="otk-calendar"></section>';
 }
 
 function handleHeadDeskClick(control) {
