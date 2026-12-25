@@ -143,8 +143,8 @@ function headDeskTiming(tasks,requestsById,today,months) {
   const count=months.length;
   const from=departmentPeriod==='all'?'':months[0];
   const previous=headDeskMonths(today,count*2)[0];
-  const groups=['Рассмотрение заявки','Назначение контролёра','Ожидание начала контроля',
-    'Проведение контроля','Оформление акта','От оформления до утверждения акта','Подача заявки → карта']
+  const groups=['Рассмотрение заявки','Выдача задания контролёру','Ожидание начала контроля',
+    'Проведение контроля','Оформление акта','От оформления до утверждения акта','Подача заявки → результат контроля']
     .map(label=>({label,rows:[],prior:[]}));
   function add(index,start,end,href,name) {
     if(!start||!end) return;
