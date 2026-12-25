@@ -39,20 +39,20 @@ function requestReport() {
   const id = Number(location.hash.split('/')[1]);
   const selected = controlData.requests.find(request=>request.id===id);
   if (selected) return requestDetail(selected);
-  return isMaster() ? masterDesk() : controlRequestRegistry(controlData.requests);
+  return isSupplyViewer() ? masterDesk() : controlRequestRegistry(controlData.requests);
 }
 
 function masterDesk() {
-  const requests = [...controlData.requests].sort((a,b)=>
+  const requests = controlData.requests.filter(item=>item.owner===controlData.user.id).sort((a,b)=>
     Number(b.stage==='returned') - Number(a.stage==='returned') || b.id-a.id);
-  return '<h2>Мои заявки</h2>'+controlRequestRegistry(requests);
+  return '<h2>Мои заявки</h2>'+controlRequestRegistry(requests,true);
 }
 
 function requestDetail(request) {
   const {id,owner,author,due,stage,state,note,review_note,items} = request;
-  const master = isMaster();
+  const master = isSupplyViewer();
   const manager = canControl('engineer','head');
-  const editable = (owner===controlData.user.id || canControl()) && ['draft','returned'].includes(state);
+  const editable = ((isShopMaster() && owner===controlData.user.id) || canControl()) && ['draft','returned'].includes(state);
   const canAssign = manager && state==='accepted' && stage!=='closed';
   const actions = (editable ? requestButton('edit','Открыть форму заявки',id,true) : '') +
     (manager && state==='submitted' ? requestButton('return','Вернуть на уточнение',id) +
@@ -83,11 +83,11 @@ function requestDetail(request) {
         operationRisk(productOnly,null,{until:since,history:true})+'</details>' : '')+'</details>';
   }).join('');
   return '<div class="report-switch"><a class="button secondary" href="'+
-    (master?'#desk">← Мои заявки':'#requests">← Все заявки')+'</a></div>'+
+    (master || (isShopMaster() && owner===controlData.user.id)?'#desk">← Мои заявки':'#requests">← Все заявки')+'</a></div>'+
     reportCard('Заявка № '+id,day(since),'<div class="request-overview">'+
       '<div><h3>'+escape(areas || 'Производственный участок')+'</h3>'+requestBadge(stage)+
         '<small class="control-sub">Следующий шаг</small><b>'+escape(requestNext(request))+'</b></div>'+
-      '<div><h3>Реквизиты заявки</h3><dl class="task-fields"><div><dt>Главный специалист УМТСиК</dt><dd>'+escape(author)+
+      '<div><h3>Реквизиты заявки</h3><dl class="task-fields"><div><dt>Заявитель</dt><dd>'+escape(author)+
         '</dd></div><div><dt>Срок контроля</dt><dd>'+day(due)+'</dd></div></dl></div>'+
       '<div><h3>Комментарий к проверке</h3><p>'+escape(note || '—')+'</p>'+
         (review_note && state==='returned'?'<p><b>Комментарий ОТК</b> '+escape(review_note)+'</p>':'')+'</div></div>',
@@ -310,13 +310,13 @@ function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=f
   const profile = operationProfile(fields);
   const {designation,product,operation,opNos} = profile;
   if (!(product || designation) || (!history && !operation && !opNos.length)) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
-    '<p>Укажите деталь и производственную операцию для поиска в журнале.</p></section>';
+    '<p>Укажите деталь и производственную операцию для поиска в реестре.</p></section>';
   const matches = rows.filter(({id,values:v})=>id!==exclude &&
     (until ? v[1] && v[1]<until : !controlData.today || v[1]<=controlData.today) &&
     matchesOperation(profile,{designation:v[4],product:v[2],operation:v[12],operation_no:v[13]}));
   const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNos.length && '№ операции'].filter(Boolean).join(' · ');
-  const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · журнал по '+day(controlData.today):'');
-  let content = '<p>Предыдущих проверок с такими реквизитами в журнале нет.</p>';
+  const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · реестр по '+day(controlData.today):'');
+  let content = '<p>Предыдущих проверок с такими реквизитами в реестре нет.</p>';
   if (matches.length) {
     const issues = matches.filter(row=>number(row.values[20])>0);
     const checked = matches.reduce((sum,row)=>sum+number(row.values[19]),0);
@@ -350,10 +350,10 @@ function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=f
         .map(task=>[task.entry,task])) : null;
       const caption = 'Предыдущие проверки · '+fmt(matches.length)+
         (matches.length>latest.length?' · показаны последние '+latest.length:'');
-      const table = reportTable(['Дата',...(isMaster()?[]:['Партия']),'Операция','Проверено','НП','Коды','Что выявлено',
+      const table = reportTable(['Дата',...(isSupplyViewer()?[]:['Партия']),'Операция','Проверено','НП','Коды','Что выявлено',
           ...(documents?['Документы ОТК']:[])],latest.map(row=>{
           const task = documents?.get(row.id);
-          return [day(row.values[1]),...(isMaster()?[]:[escape(row.values[10] || row.values[5] || '—')]),
+          return [day(row.values[1]),...(isSupplyViewer()?[]:[escape(row.values[10] || row.values[5] || '—')]),
             escape([row.values[13],row.values[12]].filter(Boolean).join(' · ') || '—'),
             fmt(number(row.values[19])),fmt(number(row.values[20])),escape(row.defects.join(', ') || '—'),escape(row.values[45] || '—'),
             ...(documents?[task ? resultLink(task.id)+(task.act?' '+actLink(task):'') : '—']:[])];

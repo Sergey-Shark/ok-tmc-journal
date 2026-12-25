@@ -1,0 +1,107 @@
+#dc-bell:not([hidden]){display:inline-flex;align-items:center;gap:6px;border:1px solid #485477;border-radius:9px;padding:6px 9px;color:#c5c4ff;background:#222c43;cursor:pointer}
+#dc-bell b {background:#ffc95c;color:#191d2c;border-radius:16px;min-width:21px;padding:2px 6px}
+#dc-dashboard {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:14px;margin:14px 0}
+.dc {color:#eef2ff;font:14px/1.45 "Segoe UI",sans-serif;min-width:0;color-scheme:dark}
+.dc-box,dialog.dc {min-width:0;background:#1d2334;border:1px solid #35405b;border-radius:14px;padding:16px}
+.dc .dc-title,.dc .dc-tools,.dc .dc-notice {display:flex;align-items:center;gap:10px;justify-content:space-between;margin-bottom:10px;flex-wrap:wrap}
+.dc .dc-tools {justify-content:flex-start}
+.dc .dc-tools label {display:flex;align-items:center;gap:6px;margin:0;color:#d4dff5;font-size:13px}
+.dc .dc-tools input[type=checkbox]{width:17px;height:17px;accent-color:#74ddbb;margin:0}
+.dc h2 {margin:0;font:700 19px/1.3 "Segoe UI",sans-serif}
+.dc p,.dc summary,.dc span {font-size:13px;color:#b1c2da;margin:8px 0}
+.dc summary {cursor:pointer;color:#c8c3ff}
+.dc button,.dc select,.dc input,.dc-link {width:auto;max-width:100%;min-height:32px;background:#252e46;color:#edf1ff;border:1px solid #3c4b6a;border-radius:8px;padding:6px 10px;cursor:pointer;font:600 13px "Segoe UI",sans-serif}
+.dc-link {display:inline-block;text-decoration:none}
+.dc button:hover,.dc a:hover,.dc button[aria-pressed=true] {background:#394465;color:white}
+.dc .dc-person {background:transparent;color:#c8c4ff;border:0;text-align:left;padding:2px 0;white-space:normal;min-height:24px}
+.dc .dc-scroll {max-height:265px;overflow:auto;scrollbar-color:#556587 #161e30}
+.dc table {width:100%;min-width:540px;border-collapse:collapse;font:13px "Segoe UI",sans-serif}
+.dc table :is(th,td) {padding:8px 6px;text-align:center;border:0;border-bottom:1px solid #313d57;color:inherit;background:#1d2334;white-space:normal}
+.dc table th {position:sticky;top:0;background:#29334b;color:#c7d4ee;font-size:12px}
+.dc table :is(th,td):first-child {text-align:left;width:32%}
+.dc .dc-kpis {display:flex;gap:8px;margin:12px 0;flex-wrap:wrap}
+.dc-kpi {flex:1 1 92px;border-radius:9px;background:#161d2d;padding:9px 12px}
+.dc-kpi b {display:block;font-size:21px}
+.dc-kpi span {font-size:12px}
+.dc .red {color:#ff9797}
+.dc .mint {color:#78dfbf}
+.dc-bar {background:#35405a;border-radius:4px;height:4px;margin:4px 0}
+.dc-bar i {display:block;background:linear-gradient(90deg,#aba4ff,#78dfbf);height:100%;border-radius:4px}
+dialog#dc-dialog {width:min(780px,94vw);max-height:85vh;overflow:auto;margin:auto;padding:22px;box-shadow:0 12px 60px #06091188;color:#eef2ff;background:#1d2334}
+#dc-dialog::backdrop {background:#060a17b8}
+#dc-dialog .dc-notice,.dc-row {padding:12px;border-radius:9px;background:#161e2f;margin:8px 0;border-left:3px solid transparent;overflow-wrap:anywhere}
+#dc-dialog .dc-notice.new {border-color:#77dcbc;background:#252f47}
+.dc-row,.dc-notice a {display:block;color:inherit;text-decoration:none;flex:1 1 250px}
+.dc-row span,.dc-notice b,.dc-notice span {display:block;margin:3px 0}
+@media(max-width:1260px){#dc-dashboard {grid-template-columns:minmax(0,1fr)}}
+@media print{#dc-bell{display:none!important}}
+dialog#dc-dialog[data-mode=inbox]{width:min(950px,94vw)}
+.dc-kinds{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;margin:16px 0}
+.dc-kinds button{display:flex;align-items:center;justify-content:space-between;color:var(--kind);min-height:39px}
+.dc-kinds b{border-radius:12px;padding:2px 7px;background:#141a29}
+.dc-kinds button[aria-pressed=true]{background:var(--kind);color:#141a29}
+.dc-kinds button[aria-pressed=true] b{color:var(--kind)}
+#dc-search{flex:1 1 235px;cursor:text;background:#121825;min-height:36px;font-weight:400}
+#dc-total{margin-left:auto}
+#dc-list h3{font-size:15px;margin:16px 0 6px}
+#dc-list .dc-notice.new{border-color:var(--kind)}
+#dc-list .dc-notice span{color:var(--kind)}
+.dc button:disabled{opacity:.55;cursor:default}
+@media(max-width:850px){.dc-kinds{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Календарь работ ОТК */
+#otk-calendar .wc {background:#1e2435;border:1px solid #35435e;border-radius:14px;padding:20px;color:#eef2ff;font:14px/1.45 "Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
+#otk-calendar dialog.wc {margin:auto;width:98vw;height:96vh;max-width:98vw;max-height:96vh;overflow:auto}
+body:has(#otk-calendar dialog[open]) {overflow:hidden}
+#otk-calendar :is(h2,h3,p) {margin:0}
+#otk-calendar h2 {font-size:21px;display:flex;align-items:center;gap:10px}
+#otk-calendar h3 {font-size:17px}
+#otk-calendar :is(small,.wc-foot,p,.wc-count) {color:#b2c2dd;font-size:13px}
+#otk-calendar :is(.wc-flex,.wc-bar,.wc-tools,.wc-legend) {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#otk-calendar .wc-bar {justify-content:space-between}
+#otk-calendar :is(button,select) {font:600 13px "Segoe UI",Arial;background:#252e46;color:inherit;border:1px solid #3c4b6a;border-radius:8px;cursor:pointer;padding:9px 13px;width:auto;max-width:100%}
+#otk-calendar select {max-width:min(290px,100%)}
+#otk-calendar :is(button,select,.wc-task):hover {background:#384666}
+#otk-calendar button.wc-active {background:#bab4ff;color:#151c2d}
+#otk-calendar svg {width:23px;stroke:#bbb5ff;fill:none;stroke-width:1.8}
+#otk-calendar .wc-tools {margin:19px 0 15px;gap:7px}
+#otk-calendar .wc-tools b {font-size:16px;margin-left:6px}
+#otk-calendar .wc-filters {margin-left:auto;max-width:100%}
+#otk-calendar .wc-legend {gap:9px 22px;margin-bottom:15px;font-size:13px;color:#cbd6ed}
+#otk-calendar :is(.wc-legend span,.wc-tag) {display:inline-flex;align-items:center;gap:7px}
+#otk-calendar i {display:inline-block;background:var(--c);height:9px;width:9px;border-radius:3px}
+#otk-calendar .wc-scroll {overflow:auto;max-height:52vh}
+#otk-calendar dialog .wc-scroll {max-height:64vh}
+#otk-calendar table {width:100%;border-collapse:separate;min-width:940px;table-layout:fixed;font-size:14px}
+#otk-calendar :is(td,th) {text-align:center;border-bottom:1px solid #313d55;padding:0;height:52px;color:inherit;background:#1e2435}
+#otk-calendar :is(th,tfoot td) {background:#273149;font-weight:600;color:#d4def2;height:44px;position:sticky;z-index:1}
+#otk-calendar th {top:0}
+#otk-calendar tfoot td {bottom:0}
+#otk-calendar tr>*:first-child {text-align:left;padding-left:14px;width:20%;font-weight:600;overflow-wrap:anywhere;position:sticky;left:0;z-index:2}
+#otk-calendar tbody td:first-child {z-index:1}
+#otk-calendar tr>*:last-child {width:7%;font-weight:700}
+#otk-calendar td.wc-today {background:#292c48}
+#otk-calendar th.wc-today {background:#bcb6ff;color:#141928}
+#otk-calendar td.wc-weekend {background:#1a2030}
+#otk-calendar th.wc-weekend {color:#a6b3cd}
+#otk-calendar .wc-cell {border:1px solid transparent;width:100%;min-height:50px;background:transparent;display:flex;align-items:center;justify-content:center;gap:4px;padding:3px;flex-wrap:wrap}
+#otk-calendar :is(.wc-cell,.wc-month button):is(:hover,.wc-chosen) {background:#383856;border-color:#b9b3ff}
+#otk-calendar .wc-tag {padding:4px 7px;gap:5px;border-radius:7px;background:color-mix(in srgb,var(--c) 15%,#151c2b);color:var(--c);font-weight:700}
+#otk-calendar .wc-tag i {width:7px;height:7px;border-radius:50%}
+#otk-calendar .wc-dash {color:#76859e}
+#otk-calendar [data-cal=late] {color:#ffabad;background:#492f40}
+#otk-calendar [data-cal=late].wc-active {background:#ffabad;color:#281a27}
+#otk-calendar .wc-foot {margin-top:14px}
+#otk-calendar .wc-detail {margin-top:16px;background:#171e2e;padding:15px;border-radius:10px;border-left:3px solid #bcb6ff}
+#otk-calendar .wc-task {width:100%;display:grid;align-items:center;grid-template-columns:70px 185px 1fr auto;gap:10px;text-align:left;border-top:1px solid #323e56;padding:12px 4px;color:inherit;text-decoration:none;overflow-wrap:anywhere}
+#otk-calendar .wc-task .wc-tag {justify-self:start}
+#otk-calendar .wc-task em {font-style:normal;color:#b9b4ff}
+#otk-calendar .wc-task small {display:block}
+#otk-calendar .wc-red {color:#ff9b9d}
+#otk-calendar .wc-detail .wc-bar {margin-bottom:8px}
+#otk-calendar .wc-month {display:grid;grid-template-columns:repeat(7,1fr);gap:5px;min-width:720px}
+#otk-calendar .wc-month button {text-align:left;min-height:80px;background:#171e2e}
+#otk-calendar .wc-month b {display:block;margin-bottom:6px}
+#otk-calendar .wc-month .wc-tag {margin:2px}
+#otk-calendar .wc-month .wc-today {border-color:#bcb6ff}
+@media(max-width:950px){#otk-calendar .wc{padding:10px}#otk-calendar .wc-filters{margin-left:0}#otk-calendar .wc-task{grid-template-columns:65px 1fr}}

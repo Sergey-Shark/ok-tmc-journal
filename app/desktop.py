@@ -74,11 +74,14 @@ def window_handler():
         rows = db.execute("""SELECT id,name,role,login FROM employees WHERE secret<>''
                              ORDER BY login=? DESC,name,id""",(setup['login'],)).fetchall()
         users, labels = [], []
+        people = workflow.act_people.directory(db)
         for i,name,role,login in rows:
             position = positions.get(workflow.employee_name_key(name))
             if role in ('head','engineer','inspector') and position is None:
                 continue
             title = position or workflow.ROLES.get(role,role)
+            if workflow.is_shop_master(people,(i,name,role)):
+                title = people[i]['position']
             users.append((i,name,role,login))
             labels.append(dict(id=i,label=name if name.startswith('Проверка — ') else name+' · '+title))
         return users,labels
@@ -140,6 +143,8 @@ def window_handler():
                 if self.path!=ReviewWindow.entry:
                     self.json({'error':'Ссылка недействительна'},403)
                     return
+                with database() as db:
+                    workflow.record_desk_login(db,self.current)
                 ReviewWindow.entry = None
             self.send_response(303)
             self.send_header('Location','/'+route)
@@ -203,6 +208,8 @@ def window_handler():
                 with database() as db:
                     db.execute("INSERT OR REPLACE INTO demo_state SELECT 'demo_user',login FROM employees WHERE id=?",(int(key),))
                     db.execute("INSERT OR REPLACE INTO demo_state VALUES ('demo_route','#desk')")
+            with database() as db:
+                workflow.record_desk_login(db,int(key))
             ReviewWindow.current = int(key)
             self.json({'ok':True})
 

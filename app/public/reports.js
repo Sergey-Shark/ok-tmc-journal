@@ -285,7 +285,7 @@ function remarksOverview(items) {
 function actionsReport(items) {
   const mode = ['manual','all','unlinked'].includes(reportMode) ? reportMode : 'source';
   const tabs = reportOptions([['source','Из книги замечаний'],['unlinked','Без связи с ОК'],
-    ['manual','Введённые в журнале'],['all','Все несоответствия']],mode);
+    ['manual','Введённые в реестре'],['all','Все несоответствия']],mode);
   if (mode==='source' || mode==='unlinked') {
     const selection = mode==='source' ? remarksFor(items) : productionRemarks.filter(remark=>!remark.ids.length);
     const statuses = [...groupBy(selection,remark=>remark.status || 'Не указан')].map(([status,list])=>[status,list.length])
@@ -299,13 +299,13 @@ function actionsReport(items) {
         mode==='source' ? fmt(selection.length) + ' замечаний по отфильтрованным записям ОК' : fmt(selection.length) + ' замечаний без найденного акта',
         remarkStatusChart(selection)) : '') +
       reportCard('Реестр замечаний по производству',mode==='source' ?
-        'Дата контроля и фильтры журнала применяются по связанным записям ОК' : 'Список всех замечаний, к которым не найден акт в журнале',
+        'Дата контроля и фильтры реестра применяются по связанным записям ОК' : 'Список всех замечаний, к которым не найден акт в реестре',
         productionRemarks.length ? remarksTable(filtered) :
           empty('Загрузите книгу «Замечания по производству. Качество производства» через «Импорт Excel».'),select);
   }
   const relevant = items.filter(row=>number(row.values[20])>0 || actNumber(row.values[44]));
   const records = mode==='all' ? relevant : relevant.filter(row=>row.values.slice(54,62).some(Boolean));
-  return tabs + reportCard('Корректирующие действия в журнале','Данные хранятся в карточке записи операционного контроля',
+  return tabs + reportCard('Корректирующие действия в реестре','Данные хранятся в карточке записи операционного контроля',
       reportTable(['Дата','Акт НП','ТМЦ','Причина','Технологические меры','Конструкторские меры','Ответственный','Срок','Результат','Статус','Действие'],
         [...records].sort(newestFirst).map(row=>[day(row.values[1]),escape(row.values[44] || '—'),escape(row.values[2] || '—'),
           ...row.values.slice(54,61).map(value=>escape(value || '—')), editLink(row)])));
