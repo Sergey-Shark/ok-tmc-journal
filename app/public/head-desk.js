@@ -193,7 +193,9 @@ function headDeskTiming(tasks,requestsById,today,months) {
       '<span class="'+(delta>0?'slower':delta<0?'faster':'')+'">'+trend+'</span>';
     if(!rows.length) return '<div class="timing-row" title="Нет пар временных отметок">'+line+'</div>';
     return '<details><summary class="timing-row" title="Открыть документы · '+rows.length+'">'+line+'</summary>'+
-      rows.sort((a,b)=>b.ms-a.ms).map(r=>'<a href="'+r.href+'">'+escape(r.name)+' · '+day(r.date)+' · '+duration(r.ms)+'</a>').join('')+'</details>';
+      '<div class="timing-docs"><div><span>Документ · '+rows.length+'</span><span>Дата</span><span>Время</span></div>'+
+      rows.sort((a,b)=>b.ms-a.ms).map(r=>'<a href="'+r.href+'"><span>'+escape(r.name)+'</span><span>'+
+        day(r.date)+'</span><span>'+duration(r.ms)+'</span></a>').join('')+'</div></details>';
   }).join('');
   return reportCard('Сроки проведения контроля','Среднее за период · '+(from?'изменение к предыдущему периоду':'всё время'),
     '<div class="control-timing">'+content+'</div><small>Нажмите на этап для детализации. Прочерк — нет данных.</small>');

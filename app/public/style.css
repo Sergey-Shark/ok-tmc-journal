@@ -728,7 +728,13 @@ button.control-summary-line:hover { color: var(--control-mint); }
 .timing-row { display:grid; grid-template-columns:1fr auto 60px; align-items:center; gap:8px; padding:5px 0; }
 summary.timing-row { cursor:pointer; color:var(--control-lilac); }
 summary.timing-row:hover,.control-timing a:hover { text-decoration:underline; }
-.control-timing a { display:block; padding:4px 8px; color:var(--control-mint); }
+summary.timing-row > span:first-child::before { content:"▸ "; }
+details[open] > summary.timing-row > span:first-child::before { content:"▾ "; }
+.control-timing .timing-docs { background:var(--control-surface); border-radius:6px; font-weight:400; }
+.timing-docs > * { display:grid; grid-template-columns:1fr 7em 7em; align-items:center; gap:4px; padding:5px 8px; overflow-wrap:anywhere; }
+.timing-docs > div { font-weight:600; }
+.timing-docs > a { color:var(--control-mint); border-top:1px solid var(--border); }
+.timing-docs span:last-child { text-align:right; }
 .control-timing .headdesk-track { height:4px; margin-top:3px; }
 .control-timing > :last-child { border-top:1px solid var(--border); font-weight:bold; }
 .timing-row span:last-child { text-align:right; }
