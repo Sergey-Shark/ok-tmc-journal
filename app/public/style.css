@@ -1306,6 +1306,7 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .hd-pair h2 { margin:0; font-size:clamp(18px,1.3vw,24px); }
 #head-summary p,#head-summary small,.hd-detail small { color:var(--muted); }
 #head-summary p { margin:10px 0; font-size:14px; }
+#head-summary .hd-period { color:inherit; font-size:16px; }
 .hd-tools .button,.hd-tools select { width:auto; padding:6px 12px; min-height:34px; font-size:14px; }
 .hd-metrics,.hd-columns,.hd-list { display:grid; gap:8px; }
 .hd-metrics { grid-template-columns:repeat(5,minmax(0,1fr)); }

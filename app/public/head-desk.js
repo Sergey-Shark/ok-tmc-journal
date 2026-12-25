@@ -164,6 +164,7 @@ function renderHeadSummary(model,assignments={}){
   if(headUser!==model.user){headUser=model.user;resetHeadOverview();}
   const items=headDeskItems(controlData,model);
   const {start,groups}=headChanges(controlData,model,items);
+  const period=controlData.previous_login ? 'С прошлого входа · '+headStamp(start) : 'Сегодня, '+day(controlData.today)+' с 00:00';
   const types=['Акты','Задания ОТК','Заявки','Поручения'];
   const labels=['Требуют вашего решения','Требуют вашего внимания'];
   const line=x=>'<article class="headdesk-case'+(x.late?' late':'')+'"><div><strong>'+escape(x.title)+
@@ -179,7 +180,7 @@ function renderHeadSummary(model,assignments={}){
       <button class="button secondary" data-work-refresh>Обновить</button>${assignments.actions||''}
       <button class="button secondary" data-fold aria-controls="hd-documents" aria-expanded="${!folded}">${folded?'Развернуть ↓':'Свернуть ↑'}</button></div></div>
       ${model.unavailable?'<p>Поручения временно недоступны. Показаны данные операционного контроля.</p>':''}
-      <p>${controlData.previous_login?'С прошлого входа':'Сегодня'} · ${headStamp(start)} МСК · Обновлено в ${headStamp(Date.parse(controlData.server_time)).slice(-5)} МСК</p>
+      <p class="hd-period"><strong>События за период</strong> · ${period} МСК · Обновлено в ${headStamp(Date.parse(controlData.server_time)).slice(-5)} МСК</p>
       <div class="hd-metrics">${groups.map((g,i)=>`<button data-changes="${i}"><strong>${fmt(g.rows.length)}</strong>${g.label}</button>`).join('')}</div>
       ${assignments.panel?.()||''}
       <div id="hd-documents" ${folded?'hidden':''}>
