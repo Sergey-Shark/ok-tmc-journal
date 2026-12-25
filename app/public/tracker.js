@@ -70,24 +70,7 @@ const Tracker = (() => {
   const activeTask = t => !closed(t)&&!['draft','template'].includes(t.state);
   const pendingTag = t => t.extension?'<span class="tr-tag extension">Запрос переноса</span>':'';
 
-  function alerts() {
-    const rows=[];
-    for(const t of model.tasks.filter(t=>(mine(t)||t.owner===model.user)&&!['draft','template'].includes(t.state))) {
-      const flags=[];
-      if(t.extension&&working(t)&&t.owner===model.user) flags.push('Согласуйте перенос');
-      if(reviewing(t)) flags.push('Проверьте отчёт');
-      if(late(t)) flags.push('Просрочено');
-      else if(working(t)&&Date.parse(t.due+':00+03:00')-model.serverTime<=86400000) flags.push('До срока меньше суток');
-      if(t.assignee===model.user&&t.state==='assigned') flags.push('Возьмите в работу');
-      if(t.assignee===model.user&&t.state==='returned') flags.push('На доработке');
-      const last=t.history.at(-1);
-      if(last && last.actor!==model.user && model.serverTime-Date.parse(last.at+':00+03:00')<86400000)
-        flags.push(last.label+' · '+last.author);
-      if(flags.length) rows.push({t,flags});
-    }
-    return rows.sort((a,b)=>Number(late(b.t))-Number(late(a.t))||byTime(a.t,b.t));
-  }
-
+  const inboxButton=()=>`<button class="tr-btn extension" type="button" data-dc="inbox">Уведомления · ${document.getElementById('dc-number').textContent}</button>`;
   function analytics() {
     const groups=new Map();
     for(const t of model.tasks.filter(t=>activeTask(t)||t.state==='done')) {
@@ -171,7 +154,7 @@ const Tracker = (() => {
       ['В работе',list.filter(t=>t.state==='work'),'work','work'],['На доработке',list.filter(t=>t.state==='returned'),'returned','returned'],['Просрочено',urgent,'tr-overdue','late'],
       ['Срок сегодня',today,'assigned','today'],['На проверке',review,'review','review'],
       ['Принято за месяц',model.tasks.filter(t=>t.state==='done'&&t.history.at(-1).at.startsWith(dateKey().slice(0,7))),'done','month']];
-    const summary=link('tracker/alerts','Уведомления · '+alerts().length,'extension')+stats.map(([label,rows,color,path])=>link('tracker/'+path,label+' · '+rows.length,color)).join('');
+    const summary=inboxButton()+stats.map(([label,rows,color,path])=>link('tracker/'+path,label+' · '+rows.length,color)).join('');
     if (!full) {
       const first=list.find(t=>t.extension&&working(t)&&t.owner===model.user)||review.find(reviewing)||urgent[0]||today[0]||list.find(working)||list[0];
       return `<div class="tr-box">${head(title,`<div class="tr-actions">${link('desk/tasks','Развернуть')}${link('tracker','Все задачи →')}${create()}</div>`)}
@@ -232,7 +215,7 @@ const Tracker = (() => {
       .map(([id,[label,rows]])=>link('tracker/'+id,label+' · '+rows.length,key===id?'mint':'')).join('');
     const persons=new Map(source.filter(t=>t.assignee).map(t=>[t.assignee,t.assigneeName]));
     for(const p of model.people) if(p.id) persons.set(p.id,p.name);
-    root.innerHTML=head('Задачи и поручения',`<div class="tr-actions">${link('tracker/alerts','Уведомления · '+alerts().length,'extension')}${link('tracker/metrics','Дисциплина')}${create()}</div>`)+`<div class="tr-actions">${tabs}</div>
+    root.innerHTML=head('Задачи и поручения',`<div class="tr-actions">${inboxButton()}${link('tracker/metrics','Дисциплина')}${create()}</div>`)+`<div class="tr-actions">${tabs}</div>
       <section class="tr-box"><div class="tr-actions">
       <input type="search" aria-label="Поиск" placeholder="Номер, акт или название задачи">
       <select aria-label="Ответственный">${choices([['','Все сотрудники'],...persons],person)}</select>
@@ -441,6 +424,7 @@ const Tracker = (() => {
       }
       notify(({progress:'Прогресс сохранён',assign:'Поручение назначено',submit:'Отчёт направлен на проверку',accept:'Результат принят, задача закрыта',return:'Задача возвращена на доработку'})[action]||'Сохранено');
       if(!root.isConnected) return;
+      DeskCenter.sync();
       const hash='#tracker/'+result.id;
       if(location.hash===hash) await mount(false);
       else location.hash=hash;
@@ -481,14 +465,15 @@ const Tracker = (() => {
       const [,tab,person]=location.hash.split('/');
       if(tab==='metrics'){root.innerHTML=analytics();return;}
       if(tab==='alerts'){
-        root.innerHTML=head('Уведомления и напоминания',link('tracker','← Реестр'))+
-          '<section class="tr-box"><small>Текущие действия и события других участников за последние сутки</small>'+
-          (alerts().map(({t,flags})=>'<p>'+flags.map(e).join(' · ')+'</p>'+card(t)).join('')||emptyList('Нет уведомлений'))+'</section>';
+        history.replaceState(null,'','#tracker');
+        registry(root,'all');
         trackTime(root);
+        document.getElementById('dc-bell').click();
         return;
       }
       if(['new','use','child'].includes(tab)||/^\d+$/.test(tab)){
         let t=tab==='new'&&model.lead?{state:'draft'}:model.tasks.find(a=>a.id===Number(tab));
+        if(tab==='new'&&model.lead&&model.people.some(p=>p.id===Number(person))) t.assignee=Number(person);
         const source=model.tasks.find(a=>a.id===Number(person));
         if(tab==='use'&&source?.state==='template'&&model.lead)
           t={...source,id:undefined,version:undefined,state:'draft',due:''};
@@ -496,6 +481,10 @@ const Tracker = (() => {
           t={state:'draft',parent:source.id,due:source.due,act:source.act};
         if(!t){root.innerHTML=emptyList('Поручение недоступно')+link('tracker','← Реестр');return;}
         root.innerHTML='<form>'+(['draft','template'].includes(t.state)?editor(t):detail(t))+'</form>';
+        if(person==='manage'&&t.owner===model.user&&root.querySelector('details')){
+          root.querySelector('details').open=true;
+          root.querySelector('[name=newPerson]')?.focus();
+        }
         root.oninput=ev=>{
           const input=ev.target;
           if(input.matches('[data-item],[name=report],[name=progress],[name=attachment],[name=comment],[name=helperText]'))

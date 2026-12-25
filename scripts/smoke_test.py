@@ -267,6 +267,54 @@ class JournalSmokeTest(unittest.TestCase):
         self.assertEqual(next_deadline('2028-01-01T10:00','week','2028-01-15T10:00',1),'2028-01-22T10:00')
         self.assertEqual(next_deadline('2028-01-01T10:00','day','2028-01-15T09:00',1),'2028-01-15T10:00')
 
+    def test_desk_center(self):
+        import desk_center
+        import tracker
+        with tempfile.TemporaryDirectory() as temp, patch.object(server,'DB',Path(temp)/'desk.sqlite3'):
+            server.initialize()
+            with server.database() as db:
+                server.create_review_users(db,'Test-only-password')
+                users={login:(uid,name,role) for login,uid,name,role in
+                       db.execute("SELECT login,id,name,role FROM employees")}
+            owner,worker,outsider=[users['review-'+r] for r in ('head','engineer','inspector')]
+            def center(user,at='2099-01-03T08:00',**args):
+                with server.database() as db, patch.object(tracker,'clock',return_value=at):
+                    return desk_center.center(db,user,dict(user=user[0],dashboard=True,**args))
+            def change(user,action,at='2099-01-01T10:00',**kw):
+                with server.database() as db, patch.object(tracker,'clock',return_value=at):
+                    return tracker.change(db,user,dict(action=action,user=user[0],**kw))['id']
+            uid=change(owner,'assign',title='Замеры',expected='Акт',assignee=worker[0],due='2099-01-03T10:00')
+            head=center(owner)
+            self.assertEqual(len(head['work']),1)
+            self.assertEqual(head['work'][0]['person'],worker[0])
+            self.assertTrue(head['people'])
+            self.assertEqual(center(outsider)['messages'],[])
+            first=center(worker)
+            self.assertFalse(first['work'] or first['people'] or first['stats'])
+            self.assertEqual(len(first['messages']),2)
+            self.assertIn('3 ч',next(m['detail'] for m in first['messages'] if m['kind']=='Напоминания'))
+            ids=[m['id'] for m in first['messages']]
+            self.assertEqual([m['id'] for m in center(worker)['messages']],ids)
+            self.assertTrue(all(m['read'] for m in center(worker,read=ids)['messages']))
+            center(worker,read=[m['id'] for m in head['messages']],hours=[1])
+            self.assertFalse(any(m['read'] for m in center(owner)['messages']))
+            self.assertEqual(center(worker)['hours'],[1])
+            self.assertEqual(len(center(worker,'2099-01-03T09:30')['messages']),3)
+            self.assertEqual(center(worker,'2099-01-03T10:10')['messages'][0]['kind'],'Просрочено')
+            with self.assertRaises(workflow.WorkflowError):
+                center(worker,hours=[25])
+            change(worker,'start',id=uid,version=1)
+            change(worker,'requestDue',id=uid,version=2,newDue='2099-01-04T10:00',reason='Замеры')
+            change(owner,'approveDue',id=uid,version=3)
+            change(worker,'submit',at='2099-01-03T11:00',id=uid,version=4,report='Акт')
+            change(owner,'accept',at='2099-01-05T11:00',id=uid,version=5)
+            closed=center(owner,'2099-01-05T12:00')
+            self.assertFalse(closed['work'])
+            task=closed['stats'][0]
+            self.assertTrue(task['original']<task['sent']<task['due']<task['accepted'])
+            self.assertEqual((task['requests'],task['approved']),(1,1))
+            self.assertEqual(desk_center.minute('2099-01-01'),'2099-01-01T23:59')
+
     def test_release_numbering(self):
         for current, expected in [('0.9.0','0.10.0'), ('0.10.0','1.0.0'), ('0.12.0','1.0.0'),
                                   ('1.0.0','1.1.0'), ('1.9.0','1.10.0'), ('1.10.0','2.0.0')]:

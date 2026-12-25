@@ -17,15 +17,19 @@
 <script src="/act-editor.js" defer></script>
 <link rel="stylesheet" href="/tracker.css">
 <script src="/tracker.js" defer></script>
+<link rel="stylesheet" href="/desk-center.css">
+<script src="/desk-center.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body class="control-theme">
+<dialog class="dc" id="dc-dialog" aria-label="Сведения рабочего стола"></dialog>
 <header class="app-header">
   <div class="topbar">
     <div class="app-scope"><span class="scope-label">ОТК</span><small id="source-count" hidden></small>
       <button id="demo-reset" class="button secondary" hidden>Сбросить базу с примерами</button></div>
     <a class="app-name" href="#overview">Операционный контроль продукции</a>
     <div class="actions">
+      <button type="button" id="dc-bell" title="Центр уведомлений" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 6-3 7-3 9h18c0-2-3-3-3-9M10 20a2 2 0 0 0 4 0"/></svg><b id="dc-number">0</b></button>
       <select id="review-user" hidden aria-label="Сотрудник для проверки" title="Сменить сотрудника для проверки"></select>
       <span id="session-name" hidden></span>
       <button id="sign-out" class="button secondary" hidden>Выйти</button>

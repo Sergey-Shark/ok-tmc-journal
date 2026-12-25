@@ -21,6 +21,7 @@ import openpyxl
 import act_people
 import workflow
 import tracker
+import desk_center
 import staff_directory
 from browser_print import printable_pages
 from print_forms import PrintError, render_pdf
@@ -285,7 +286,7 @@ class Handler(BaseHTTPRequestHandler):
         return f'ok_session={value}; Path=/; Max-Age={lifetime}; HttpOnly; SameSite=Strict{secure}'
 
     def do_GET(self):
-        static = {'/tracker.js': ('tracker.js','text/javascript'), '/tracker.css': ('tracker.css','text/css'), '/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
+        static = {'/desk-center.js': ('desk-center.js','text/javascript'), '/desk-center.css': ('desk-center.css','text/css'), '/tracker.js': ('tracker.js','text/javascript'), '/tracker.css': ('tracker.css','text/css'), '/': ('index.html', 'text/html'), '/app.js': ('app.js', 'text/javascript'),
                   '/style.css': ('style.css', 'text/css'), '/reports.js': ('reports.js', 'text/javascript'), '/act-editor.js': ('act-editor.js','text/javascript'), '/workflow.js': ('workflow.js','text/javascript'),
                   '/journal.js': ('journal.js','text/javascript'), '/requests.js': ('requests.js','text/javascript'),
                   '/control-registers.js': ('control-registers.js','text/javascript'),
@@ -415,6 +416,12 @@ class Handler(BaseHTTPRequestHandler):
             shared, user = self.identity()
             if shared and not user:
                 raise workflow.WorkflowError('Войдите под своей учётной записью',401)
+            if self.command=='POST' and self.path=='/api/desk-center':
+                workflow.authorize(user,tuple(workflow.ROLES))
+                with database() as connection:
+                    result = desk_center.center(connection,user,json.loads(raw),bool(getattr(self,'review_users',None)))
+                self.json(result)
+                return
             if user and user[2]=='planner' and not (self.command=='POST' and re.fullmatch(
                     r'/api/workflow/request/(?:\d+/)?(?:save|submit)', self.path)):
                 raise workflow.WorkflowError('Можно оформлять только свои заявки',403)
@@ -596,6 +603,7 @@ def initialize(source_path=None):
         ''')
         connection.executescript(workflow.SCHEMA)
         connection.executescript(tracker.SCHEMA)
+        connection.executescript(desk_center.SCHEMA)
         staff_directory.initialize(connection)
         workflow.migrate_deputy(connection)
         if not connection.execute("SELECT 1 FROM meta WHERE key='parallel_control_011'").fetchone():

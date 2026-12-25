@@ -113,6 +113,7 @@ async function refresh() {
     for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
     for (const id of ['operator','add','import','sign-out','session-name','app-version','review-user','demo-reset']) document.getElementById(id).hidden=true;
     $('#main').classList.remove('analytics-page','journal-page');
+    DeskCenter.stop();
     await sessionLogin();
     return;
   }
@@ -445,6 +446,7 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
+  queueMicrotask(DeskCenter.mount);
   $('#add').hidden = data.shared || section==='journal';
   if (section==='journal') {
     navigation(false);
