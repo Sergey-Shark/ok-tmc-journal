@@ -295,6 +295,14 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertIn('3 ч',next(m['detail'] for m in first['messages'] if m['kind']=='Напоминания'))
             ids=[m['id'] for m in first['messages']]
             self.assertEqual([m['id'] for m in center(worker)['messages']],ids)
+            self.assertIn(worker[1],first['messages'][0]['participants'])
+            with self.assertRaises(workflow.WorkflowError):
+                center(owner,archive=ids[0],archived=True)
+            center(worker,archive=ids[0],archived=True)
+            saved=center(worker)['messages']
+            self.assertTrue(saved[0]['archived'] and saved[0]['read'])
+            self.assertFalse(saved[1]['archived'] or saved[1]['read'])
+            self.assertFalse(center(worker,archive=ids[0],archived=False)['messages'][0]['archived'])
             self.assertTrue(all(m['read'] for m in center(worker,read=ids)['messages']))
             center(worker,read=[m['id'] for m in head['messages']],hours=[1])
             self.assertFalse(any(m['read'] for m in center(owner)['messages']))
@@ -305,11 +313,14 @@ class JournalSmokeTest(unittest.TestCase):
                 center(worker,hours=[25])
             change(worker,'start',id=uid,version=1)
             change(worker,'requestDue',id=uid,version=2,newDue='2099-01-04T10:00',reason='Замеры')
+            self.assertEqual(sum(m['decision'] for m in center(owner)['messages']),1)
             change(owner,'approveDue',id=uid,version=3)
+            self.assertFalse(any(m['decision'] for m in center(owner)['messages']))
             change(worker,'submit',at='2099-01-03T11:00',id=uid,version=4,report='Акт')
+            self.assertEqual(sum(m['decision'] for m in center(owner)['messages']),1)
             change(owner,'accept',at='2099-01-05T11:00',id=uid,version=5)
             closed=center(owner,'2099-01-05T12:00')
-            self.assertFalse(closed['work'])
+            self.assertFalse(closed['work'] or any(m['decision'] for m in closed['messages']))
             task=closed['stats'][0]
             self.assertTrue(task['original']<task['sent']<task['due']<task['accepted'])
             self.assertEqual((task['requests'],task['approved']),(1,1))

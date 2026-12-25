@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS desk_messages(
  role TEXT NOT NULL, source TEXT NOT NULL, event TEXT NOT NULL, created TEXT NOT NULL,
  kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT NOT NULL, href TEXT NOT NULL,
  seen INTEGER NOT NULL DEFAULT 0, UNIQUE(employee,role,source,event));
+CREATE TABLE IF NOT EXISTS desk_archive(
+ message INTEGER PRIMARY KEY REFERENCES desk_messages(id) ON DELETE CASCADE);
 CREATE TABLE IF NOT EXISTS desk_reminders(
  employee INTEGER PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE, hours TEXT NOT NULL);
 """
@@ -57,6 +59,8 @@ def center(db,user,payload,review=False):
     dashboard=lead and payload.get('dashboard') is True
     events=[]
     visible=set()
+    participants={}
+    decisions=set()
     work=[]
     stats=[]
     owned=[]
@@ -106,14 +110,21 @@ def center(db,user,payload,review=False):
                 item(key,'Поручения',title,href,t['assignee'],t['due'],tracker.STATES[t['state']])
             elif t['state']=='review':
                 item(key,'Проверки отчётов',title,href,t['owner'],label='На проверке')
+            participants[key]=' '.join(filter(None,[t['ownerName'],t['assigneeName'],t.get('helperName')]))
+            pending=('Отчёт направлен на проверку' if t['state']=='review' else
+                     'Запрошен перенос срока' if t.get('extension') and t['state'] in tracker.ACTIVE else None)
+            if pending and lead and uid==t['owner']:
+                for n in reversed(range(len(t['history']))):
+                    if t['history'][n]['label']==pending:
+                        decisions.add((key,str(n)))
+                        break
             for n,h in enumerate(t['history']):
                 if h.get('actor')==uid or h['label'] in ('Черновик сохранён','Сохранён прогресс'):
                     continue
                 kind='Комментарии' if h.get('kind')=='comment' else (
                     'Согласования' if h['label'] in ('Запрошен перенос срока','Отчёт направлен на проверку') else 'Поручения')
                 label=h['label']
-                if label=='Запрошен перенос срока' and t.get('extension') and uid==t['owner'] and h==next(
-                        ev for ev in reversed(t['history']) if ev['label']==label):
+                if label=='Запрошен перенос срока' and (key,str(n)) in decisions:
                     label='Согласуйте перенос'
                 add(key,str(n),kind,title,label+' · '+h['author']+' '+h.get('text','')[:160],href,h['at'])
 
@@ -130,7 +141,10 @@ def center(db,user,payload,review=False):
         href=f"#requests/{r['id']}"
         labels=dict(submitted='На рассмотрении',assigning='Назначить контролёра',returned='Возвращена',
                     in_progress='Проверяется',awaiting_decision='Ожидает решения',closed='Закрыта')
-        add(key,stage+str(r.get('review_note','')),'Заявки',title,labels.get(stage,stage),href)
+        event=stage+str(r.get('review_note',''))
+        if stage in ('submitted','assigning') and (lead or role=='engineer'):
+            decisions.add((key,event))
+        add(key,event,'Заявки',title,labels.get(stage,stage),href)
         if stage in ('submitted','assigning','returned'):
             item(key,'Заявки',title,href,r['owner'] if stage=='returned' else None,r['due'],labels[stage])
 
@@ -144,6 +158,7 @@ def center(db,user,payload,review=False):
                                  href=href,title=f'Карта по заданию № {tid} · {product}'))
         if lead or uid in (t['assignee'],t['creator_id']):
             visible.add(key)
+            participants[key]=t['creator']+' '+t['assignee_name']
             if not t['card']:
                 title=f'Задание № {tid} · {product}'
                 item(key,'Задания ОТК',title,href,t['assignee'],t['due'],t['assignee_name'])
@@ -153,9 +168,11 @@ def center(db,user,payload,review=False):
         if not act:
             if (t['card'] or {}).get('np') and not t.get('repeat') and (lead or 'engineer' in flow['grants']):
                 item(key,'Акты',product,href+'/act',None,label='Требуется акт')
+                decisions.add((key,'new'))
                 add(key,'new','Акты',product,'Требуется оформить акт',href+'/act')
             continue
         route=act.get('route') or {}
+        participants[key]=' '.join(filter(None,[act.get('author'),t['assignee_name'],*route.get('owners',[])]))
         title=act['number']+' · '+product
         href=f'#controlActs/{tid}'
         for i,note in enumerate(route.get('notices',[])):
@@ -174,6 +191,7 @@ def center(db,user,payload,review=False):
             if lead or m['owner']==uid:
                 source=f"m{m['id']}"
                 visible.add(source)
+                participants[source]=m['name']
                 item(source,'Мероприятия',title,href,m['owner'],m['due'],m['description'])
                 add(source,str(m['owner']),'Мероприятия',title,m['description'],href)
         assigned=any(o['target']!='amend' for o in route.get('options',[]))
@@ -187,7 +205,10 @@ def center(db,user,payload,review=False):
         if route.get('stage')=='await_actions' and measures:
             continue
         item(key,'Акты',title,href,responsible,route.get('due'),stage)
-        add(key,stage+str(len(route.get('events',[]))),'Согласования' if assigned or route.get('index')==4 else 'Акты',
+        event=stage+str(len(route.get('events',[])))
+        if assigned or (lead and not route):
+            decisions.add((key,event))
+        add(key,event,'Согласования' if assigned or route.get('index')==4 else 'Акты',
             title,stage,href)
 
     if dashboard:
@@ -203,11 +224,31 @@ def center(db,user,payload,review=False):
         db.executemany('INSERT OR IGNORE INTO desk_messages(employee,role,source,event,created,kind,title,detail,href) VALUES (?,?,?,?,?,?,?,?,?)',fresh)
     mark=payload.get('read',[])
     tracker.check(isinstance(mark,list) and all(type(i) is int for i in mark))
+    if fresh:
+        existing=db.execute(query,(uid,role)).fetchall()
+    allowed={r[0] for r in existing if r[1] in visible}
+    mark=allowed.intersection(mark)
+    if 'archive' in payload:
+        i=payload['archive']
+        tracker.check(type(i) is int and i in allowed and type(payload.get('archived')) is bool,
+                      'Уведомление недоступно')
+        if payload['archived']:
+            db.execute('INSERT OR IGNORE INTO desk_archive VALUES (?)',(i,))
+            mark.add(i)
+        else:
+            db.execute('DELETE FROM desk_archive WHERE message=?',(i,))
     if mark:
         db.executemany('UPDATE desk_messages SET seen=1 WHERE employee=? AND role=? AND id=?',[(uid,role,i) for i in mark])
-    if fresh or mark:
-        existing=db.execute(query,(uid,role)).fetchall()
-    messages=[dict(id=i,at=at,kind=k,title=title,detail=detail,href=href,read=bool(seen))
-              for i,source,_,at,k,title,detail,href,seen in existing if source in visible]
+    archived={r[0] for r in db.execute("""SELECT message FROM desk_archive JOIN desk_messages ON message=id
+                                         WHERE employee=? AND role=?""",(uid,role))}
+    messages=[]
+    for i,source,event,at,k,title,detail,href,seen in existing:
+        if source not in visible:
+            continue
+        decision=(source,event) in decisions
+        if not decision and detail.startswith('Согласуйте перенос · '):
+            detail=detail.replace('Согласуйте перенос','Запрошен перенос срока',1)
+        messages.append(dict(id=i,at=at,kind=k,title=title,detail=detail,href=href,read=bool(seen or i in mark),
+                             archived=i in archived,decision=decision,participants=participants.get(source,'')))
     messages.sort(key=lambda m:(m['at'],m['id']),reverse=True)
     return dict(user=uid,now=now,hours=hours,messages=messages,people=list(people.values()),work=work,stats=stats,owned=owned,finished=finished)

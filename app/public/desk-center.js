@@ -2,7 +2,7 @@
 const DeskCenter=(()=>{
   let state, timer, sequence=0;
   const filter={period:'all',from:'',to:'',person:'',category:''};
-  let messageKind='',unreadOnly=false;
+  let messageKind='',unreadOnly=false,archive=false,decisionsOnly=false,search='';
   const labels={day:'Сегодня',week:'Неделя',month:'Месяц',quarter:'Квартал',year:'Год',all:'Всё время',range:'Свой период'};
   const e=v=>escape(v);
   const el=id=>document.getElementById(id);
@@ -116,24 +116,60 @@ const DeskCenter=(()=>{
     dlg.showModal();
   }
   const heading=title=>`<div class="dc-title"><h2>${title}</h2><button data-dc="close" aria-label="Закрыть">✕</button></div>`;
-  function inbox(){
-    const dlg=el('dc-dialog');
-    const kinds=[...new Set(state.messages.map(m=>m.kind))].sort();
-    const messages=state.messages.filter(m=>(!messageKind||m.kind===messageKind)&&(!unreadOnly||!m.read));
-    const top=dlg.scrollTop;
-    dlg.dataset.mode='inbox';
-    dlg.innerHTML=heading('Центр уведомлений')+`<div class="dc-tools">
-      <select id="dc-kind" aria-label="Тип события">${options([['','Все события'],...kinds.map(k=>[k,k])],messageKind)}</select>
-      <button data-dc="unread" aria-pressed="${unreadOnly}">Непрочитанные · ${state.messages.filter(m=>!m.read).length}</button>
-      <button data-dc="all">Прочитать все</button></div>
-      <div class="dc-tools">Напоминать за ${[24,3,1].map(n=>`<label><input type="checkbox" data-hour="${n}" ${state.hours.includes(n)?'checked':''}> ${n} ч</label>`).join('')}</div>
-      <p>История · ${messages.length} · время по Москве</p>
-      ${messages.map(m=>`<article class="dc-notice ${m.read?'':'new'}"><a data-read="${m.id}" href="${m.href}"><span>${e(m.kind)} · ${stamp(m.at)}</span><b>${e(m.title)}</b>${e(m.detail)}</a>
-      ${m.read?'':`<button data-read="${m.id}">Прочитано</button>`}</article>`).join('')||'<p>Уведомлений нет</p>'}`;
-    const opened=dlg.open;
-    if(!opened) dlg.showModal();
-    dlg.scrollTop=opened?top:0;
+  const colors={'':'#c3bcff','Поручения':'#adabff','Задания ОТК':'#89cdff','Заявки':'#74e3cd',
+    'Акты':'#ffb080','Согласования':'#e5acff','Мероприятия':'#a9de93','Комментарии':'#ffafd3',
+    'Напоминания':'#ffda79','Просрочено':'#ff908c'};
+  const kindName=k=>k==='Акты'?'Акты ОК':k||'Все';
+  const normalized=s=>s.toLocaleLowerCase('ru').replaceAll('ё','е');
+  const section=()=>state.messages.filter(m=>m.archived===archive&&(!messageKind||m.kind===messageKind));
+  function results(){
+    const terms=normalized(search).trim().split(/\s+/);
+    const messages=section().filter(m=>{
+      if((unreadOnly&&m.read)||(decisionsOnly&&!m.decision)) return false;
+      const text=normalized([m.title,m.detail,m.participants].join(' '));
+      return terms.every(t=>text.includes(t));
+    });
+    const today=state.now.slice(0,10),yesterday=dateOnly(new Date(Date.parse(today+'T00:00Z')-86400000));
+    let group='';
+    el('dc-list').innerHTML=messages.map(m=>{
+      const date=m.at.slice(0,10),label=date===today?'Сегодня':date===yesterday?'Вчера':'Ранее';
+      const header=group===label?'':`<h3>${label}</h3>`;
+      group=label;
+      return `${header}<article class="dc-notice ${m.read?'':'new'}" style="--kind:${colors[m.kind]}">
+        <a data-read="${m.id}" href="${e(m.href)}"><span>${e(kindName(m.kind))} · ${stamp(m.at)}${m.decision?' · Требует решения':''}</span>
+        <b>${e(m.title)}</b>${e(m.detail)}</a>
+        ${m.read?'':`<button data-read="${m.id}">Прочитано</button>`}
+        <button data-dc="move" data-id="${m.id}">${archive?'Восстановить':'В архив'}</button></article>`;
+    }).join('')||'<p>Уведомлений нет</p>';
+    el('dc-total').textContent='Найдено '+messages.length+' · МСК';
   }
+  function inbox(){
+    const dlg=el('dc-dialog'),top=dlg.scrollTop;
+    const active=el('dc-search'),focus=active&&active===document.activeElement;
+    const pool=state.messages.filter(m=>m.archived===archive&&(archive||!m.read));
+    dlg.dataset.mode='inbox';
+    dlg.innerHTML=heading('Центр уведомлений')+`<div class="dc-kinds">${Object.keys(colors).map(k=>
+      `<button data-dc="kind" data-kind="${k}" style="--kind:${colors[k]}" aria-pressed="${messageKind===k}">${kindName(k)}
+      <b>${pool.filter(m=>!k||m.kind===k).length}</b></button>`).join('')}</div>
+      <div class="dc-tools"><input id="dc-search" type="search" aria-label="Поиск уведомлений" placeholder="Номер, название или сотрудник" value="${e(search)}">
+      ${archive?'':`<button data-dc="unread" aria-pressed="${unreadOnly}">Непрочитанные</button>`}
+      <button data-dc="decision" aria-pressed="${decisionsOnly}">Требуют моего решения</button>
+      <button data-dc="archive" aria-pressed="${archive}">Архив · ${state.messages.filter(m=>m.archived).length}</button></div>
+      <div class="dc-tools">${archive?'В архиве':`<button data-dc="all" ${section().some(m=>!m.read)?'':'disabled'}
+      title="Отметить весь раздел независимо от поиска и фильтров">${messageKind?'Прочитать раздел':'Прочитать все'}</button>
+      Напоминать за ${[24,3,1].map(n=>`<label><input type="checkbox" data-hour="${n}" ${state.hours.includes(n)?'checked':''}> ${n} ч</label>`).join('')}`}
+      <span id="dc-total"></span></div><div id="dc-list"></div>`;
+    results();
+    if(!dlg.open) dlg.showModal();
+    if(focus){
+      el('dc-search').focus();
+      el('dc-search').setSelectionRange(active.selectionStart,active.selectionEnd);
+    }
+    dlg.scrollTop=top;
+  }
+  document.addEventListener('input',ev=>{
+    if(ev.target.id==='dc-search'&&state){search=ev.target.value;results();}
+  });
   function paint(){
     const count=state.messages.filter(m=>!m.read).length;
     el('dc-number').textContent=count;
@@ -191,16 +227,23 @@ const DeskCenter=(()=>{
     if(dc==='close') return dlg.close();
     if(dc==='refresh') {target.blur();return sync();}
     if(target.id==='dc-bell'||dc==='inbox'){
+      messageKind=search='';
+      archive=decisionsOnly=unreadOnly=false;
+      dlg.scrollTop=0;
       await sync();
       if(state) inbox();
       return;
     }
     if(!state) return;
     if(pid) return person(Number(pid));
+    if(dc==='kind'){messageKind=target.dataset.kind;return inbox();}
+    if(dc==='decision'){decisionsOnly=!decisionsOnly;return inbox();}
+    if(dc==='archive'){archive=!archive;unreadOnly=false;return inbox();}
+    if(dc==='move') return sync({archive:Number(target.dataset.id),archived:!archive});
     if(dc==='unread'){unreadOnly=!unreadOnly;inbox();}
     if(read||dc==='all') {
       if(read) state.messages.filter(m=>m.id===Number(read)).forEach(m=>m.read=true);
-      const ids=read?[Number(read)]:state.messages.filter(m=>!m.read).map(m=>m.id);
+      const ids=read?[Number(read)]:section().filter(m=>!m.read).map(m=>m.id);
       if(ids.length) await sync({read:ids});
     }
   });
@@ -211,7 +254,6 @@ const DeskCenter=(()=>{
       filter[input.dataset.dcFilter]=input.value;
       el('dc-dashboard').lastElementChild.outerHTML=discipline();
     }
-    if(input.id==='dc-kind'){messageKind=input.value;inbox();}
     if(input.dataset.hour) sync({hours:[...document.querySelectorAll('#dc-dialog [data-hour]:checked')].map(c=>Number(c.dataset.hour))});
   });
   return {mount,stop,sync};
