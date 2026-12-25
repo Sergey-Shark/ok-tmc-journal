@@ -200,7 +200,7 @@ function deskHeader(department) {
     new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'}).format(controlRefreshedAt)+
     ' МСК</small>' : '';
   return '<div class="desk-identity"><span class="desk-avatar" aria-hidden="true">' + escape(initials) +
-    '</span><div><strong>' + escape(user.name) + '</strong><p>' + escape(user.position || user.role_label) + ' · ' + day(today) +
+    '</span><div><strong>' + escape(user.name) + '</strong><p>' + escape(isShopMaster() ? 'Мастер участка' : user.position || user.role_label) + ' · ' + day(today) +
     '</p></div><div class="actions">' + tabs + period + updated + '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' +
     '<a class="button secondary" href="#requests">Заявки на контроль</a>'+
     '<a class="button secondary" href="#workflow">' + icon('journal') + 'Задания ОТК</a></div></div>';
@@ -271,7 +271,7 @@ function employeeDesk() {
     '<div><dt>'+name+'</dt><dd>'+fmt(count)+'</dd></div>').join('')+'</dl>' +
     (!specialistRoles.includes(user.role) && (completed.length || open) ? categoricalChart([['Карты оформлены сегодня',completed.length],
       ['Задания без карты',open]],['#63c7a6','#a69bfb'],'заданий') : '');
-  return deskHeader(false) + deskKpis(tiles) + '<div class="employee-desk-grid"><div>' +
+  return deskHeader(false) + (isShopMaster() ? masterDesk() : '') + deskKpis(tiles) + '<div class="employee-desk-grid"><div>' +
     deskPriority(items.find(item=>item.kind!=='issued') || items[0]) +
     reportCard('Мои задачи',fmt(filtered.length) + ' из ' + fmt(items.length) + ' · сначала ближайшие сроки',
       employeeQueueTable(filtered)) + '</div>' + reportCard('Мой день',day(today),daySummary) + '</div>';
@@ -406,7 +406,7 @@ function assignmentCard(task,actions,desk=false) {
 
 function taskDetail(task, view='task') {
   const actor = controlData.user;
-  const master = isMaster();
+  const master = isSupplyViewer();
   const ownsTask = !master && actor && task.assignee===actor.id;
   const {card,act,fields} = task;
   const values = '<dl class="task-fields">' +

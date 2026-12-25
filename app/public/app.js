@@ -132,8 +132,8 @@ async function refresh() {
   }
   $('#session-name').hidden = !data.shared || !picker.hidden;
   $('#session-name').textContent = data.user?.name || '';
-  $('.app-name').href = isMaster() ? '#desk' : '#overview';
-  if (isMaster()) section = masterSection();
+  $('.app-name').href = isSupplyViewer() ? '#desk' : '#overview';
+  if (isSupplyViewer()) section = masterSection();
   else if (data.shared && !location.hash) section = 'desk';
   if ((controlTabs.includes(section) || section==='desk' || section==='journal')) await refreshControl();
   const version = $('#app-version');
@@ -150,7 +150,7 @@ async function refresh() {
   }));
   indexRemarks(data.production_remarks || [],rows);
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
-  $('#source-count').hidden = isMaster();
+  $('#source-count').hidden = isSupplyViewer();
   if (section==='tools') await refreshAudit();
   else render();
   if (section==='workflow') focusControlRoute();
@@ -164,7 +164,11 @@ function codes(values) {
   }))];
 }
 
-function isMaster() {
+function isShopMaster() {
+  return controlData.user?.shop_master === true;
+}
+
+function isSupplyViewer() {
   return data.user?.role === 'planner';
 }
 
@@ -180,7 +184,7 @@ function masterSection() {
 function route() {
   const [next,id] = location.hash.slice(1).split('/');
   if (next !== 'journal') delete filters.q;
-  section = isMaster() ? masterSection() : Object.hasOwn(sections, next) ? next : 'overview';
+  section = isSupplyViewer() ? masterSection() : Object.hasOwn(sections, next) ? next : 'overview';
   selectedCode = '';
   reportMode = '';
   reportChoice = '';
@@ -374,7 +378,7 @@ function rankings(items) {
 function navigation(analytics) {
   const links = (entries,active,label)=>entries.map(([key,name])=>
     '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
-  const master = isMaster();
+  const master = isSupplyViewer();
   const tabs = master ? [] : analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
   $('#nav').innerHTML = master ? links([['desk','Рабочий стол главного специалиста УМТСиК'],['controlResults','Результаты контроля'],
     ['controlActs','Акты несоответствий']],section==='requests'?'desk':section,'page') :
@@ -468,7 +472,7 @@ function render() {
   const inspector = personalDesk && (controlData.user?.role==='inspector' || supervisoryView);
   const engineer = personalDesk && controlData.user?.role==='engineer';
   if (personalDesk) {
-    title = isMaster() ? 'Рабочий стол главного специалиста УМТСиК' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
+    title = isShopMaster() ? 'Рабочий стол мастера участка' : isSupplyViewer() ? 'Рабочий стол главного специалиста УМТСиК' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
     const position = controlData.user?.position;
     if (position && !supervisoryView) {
       const job = {
@@ -490,7 +494,7 @@ function render() {
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
-  const report = {desk:personalDesk ? (controlData.user ? (isMaster() ? masterDesk : department ? departmentDesk : inspector ? inspectorDesk : engineer ? engineerDesk : employeeDesk) :
+  const report = {desk:personalDesk ? (controlData.user ? (isSupplyViewer() ? masterDesk : department ? departmentDesk : inspector ? inspectorDesk : engineer ? engineerDesk : employeeDesk) :
     ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
     controlResults:controlResultsReport, controlActs:controlActsReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];

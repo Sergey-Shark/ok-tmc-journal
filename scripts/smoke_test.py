@@ -346,14 +346,14 @@ class JournalSmokeTest(unittest.TestCase):
             server.DB = Path(temp) / 'directory-assignment.sqlite3'
             server.initialize()
             with server.database() as connection:
-                workflow.create_user(connection,'planner','Мастер','planner','Test-only-password')
+                workflow.create_user(connection,'foreman','Щукин Владимир Леонидович','production','Test-only-password')
                 workflow.create_user(connection,'engineer','Инженер','engineer','Test-only-password')
                 name = staff_directory.save(connection,{'directory':'otk','name':'Учебный Контролёр ОТК'})
                 directory_id = connection.execute('SELECT id FROM staff_directory WHERE name=?',(name,)).fetchone()[0]
             engineer = (2,'Инженер','engineer')
             payload = dict(due='2026-12-15',items=[dict(product='Деталь',operation_no='025',quantity=3)])
             with server.database() as connection:
-                request = workflow.mutate_request(connection,(1,'Мастер','planner'),'submit',None,payload)['id']
+                request = workflow.mutate_request(connection,(1,'Щукин Владимир Леонидович','production'),'submit',None,payload)['id']
             with server.database() as connection:
                 workflow.mutate_request(connection,engineer,'accept',request,{})
                 item_id = connection.execute('SELECT id FROM control_request_items WHERE request=?',(request,)).fetchone()[0]
@@ -460,12 +460,34 @@ class JournalSmokeTest(unittest.TestCase):
                     worker.join()
 
 
+    def test_request_author_permissions(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'request-permissions.sqlite3'
+            server.initialize()
+            with server.database() as db:
+                workflow.create_user(db,'supply','Специалист УМТСиК','planner','Test-only-password')
+                workflow.create_user(db,'shift','Начальник смены','production','Test-only-password')
+                users = db.execute("SELECT id,name,role FROM employees WHERE login IN ('supply','shift')").fetchall()
+                self.assertEqual(len(users),2)
+                drafts = [(user,db.execute("INSERT INTO control_requests(created_by,due,state,note) "
+                          "VALUES (?,'2026-12-10','draft','Исходная')",(user[0],)).lastrowid) for user in users]
+            data = dict(due='2026-12-10',items=[dict(product='Фланец',quantity=1,operation_no='025')])
+            for user,draft in drafts:
+                for action in ('save','submit'):
+                    for request_id in (None,draft):
+                        with self.assertRaises(workflow.WorkflowError) as error, server.database() as db:
+                            workflow.mutate_request(db,user,action,request_id,data)
+                        self.assertEqual(error.exception.status,403)
+                with server.database() as db:
+                    row = db.execute('SELECT created_by,state,note FROM control_requests WHERE id=?',(draft,)).fetchone()
+                    self.assertEqual(tuple(row),(user[0],'draft','Исходная'))
+
     def test_control_workflow_and_template_mapping(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'workflow.sqlite3'
             server.initialize()
             with server.database() as connection:
-                for login, name, role in [('planner','Постановщик','planner'),('inspector','Контролёр','inspector'),
+                for login, name, role in [('foreman','Щукин Владимир Леонидович','production'),('inspector','Контролёр','inspector'),
                                           ('head','Начальник','head'),('engineer','Инженер','engineer')]:
                     workflow.create_user(connection,login,name,role,'Test-only-password')
             with self.assertRaises(sqlite3.ProgrammingError):
@@ -481,10 +503,10 @@ class JournalSmokeTest(unittest.TestCase):
 
             def state(request_id):
                 with server.database() as connection:
-                    data = workflow.list_tasks(connection,planner)
+                    data = workflow.list_tasks(connection,foreman)
                 return next(request for request in data['requests'] if request['id']==request_id)
 
-            planner, inspector, head = (1,'Постановщик','planner'), (2,'Контролёр','inspector'), (3,'Начальник','head')
+            foreman, inspector, head = (1,'Щукин Владимир Леонидович','production'), (2,'Контролёр','inspector'), (3,'Начальник','head')
             due = '2026-12-10'
             details = dict(due=due,note='',items=[
                 dict(product='Деталь',designation='ДСЕ-1',operation='Токарная',operation_no='25',quantity=3,
@@ -492,28 +514,28 @@ class JournalSmokeTest(unittest.TestCase):
                 dict(product='Годная деталь',operation_no='30',quantity=3)
             ])
             with self.assertRaisesRegex(workflow.WorkflowError, 'один номер'):
-                request_action(planner,'submit',None,dict(details,items=[dict(details['items'][0],operation_no='25; 30')]))
+                request_action(foreman,'submit',None,dict(details,items=[dict(details['items'][0],operation_no='25; 30')]))
             with self.assertRaisesRegex(workflow.WorkflowError, 'номер контрольной операции'):
-                request_action(planner,'submit',None,dict(details,items=[dict(details['items'][0],control_no='130; 145')]))
+                request_action(foreman,'submit',None,dict(details,items=[dict(details['items'][0],control_no='130; 145')]))
             self.assertEqual(workflow.control_operation_number('020.1'),'020.1')
-            request_id = request_action(planner,'save',None,details)['id']
+            request_id = request_action(foreman,'save',None,details)['id']
             self.assertEqual(state(request_id)['stage'],'draft')
             self.assertEqual(state(request_id)['items'][0]['fields']['operation_no'],'025')
-            request_action(planner,'submit',request_id,details)
+            request_action(foreman,'submit',request_id,details)
             self.assertEqual(state(request_id)['stage'],'submitted')
             with self.assertRaises(workflow.WorkflowError) as forbidden:
                 request_action(inspector,'accept',request_id,{})
             self.assertEqual(forbidden.exception.status,403)
             request_action(head,'return',request_id,{'review_note':'Уточните реквизиты'})
             self.assertEqual(state(request_id)['review_note'],'Уточните реквизиты')
-            request_action(planner,'submit',request_id,details)
+            request_action(foreman,'submit',request_id,details)
             request_action(head,'accept',request_id,{})
             self.assertEqual(state(request_id)['stage'],'assigning')
             self.assertEqual(state(request_id)['unassigned_count'],2)
             first, second = [position['id'] for position in state(request_id)['items']]
             assigned = dict(assignee=2,due=due,check_quantity=2)
             with self.assertRaises(workflow.WorkflowError) as forbidden:
-                action(planner,'task',None,dict(assigned,item=first))
+                action(foreman,'task',None,dict(assigned,item=first))
             self.assertEqual(forbidden.exception.status,403)
             task = action(head,'task',None,dict(assigned,item=first,control_no='090',standard='Подмена'))['id']
             self.assertEqual(state(request_id)['stage'],'in_progress')
@@ -545,7 +567,7 @@ class JournalSmokeTest(unittest.TestCase):
             with self.assertRaises(workflow.WorkflowError):
                 action(head,'approve',task,dict(decision='Допустить'))
             with self.assertRaises(workflow.WorkflowError):
-                action(planner,'route',task,dict(version=0,target='facts'))
+                action(foreman,'route',task,dict(version=0,target='facts'))
             issues = [dict(serial='1',description='Шероховатость',defect='Д1')]
             with self.assertRaises(workflow.WorkflowError):
                 action(inspector,'route',task,dict(version=0,target='head',issues=issues))
@@ -572,7 +594,7 @@ class JournalSmokeTest(unittest.TestCase):
             with server.database() as connection:
                 tasks = {item['id']:item for item in workflow.list_tasks(connection,head)['tasks']}
                 item = tasks[task]
-                master = workflow.master_workspace(workflow.list_tasks(connection,planner))
+                master = workflow.master_workspace(workflow.list_tasks(connection,foreman))
             self.assertEqual((item['fields']['control_no'],item['fields']['standard']), ('015','Учебная КД ДСЕ-1'))
             self.assertEqual((tasks[good]['fields']['control_no'],tasks[good]['fields']['standard']), ('020','Учебный стандарт'))
             self.assertEqual([entry['id'] for entry in master['requests']], [request_id])
@@ -588,7 +610,7 @@ class JournalSmokeTest(unittest.TestCase):
             self.assertEqual(record[48],'Допустить')
             with server.database() as connection:
                 with self.assertRaises(workflow.WorkflowError) as forbidden:
-                    workflow.label_tasks(connection,planner,{'tasks':[task]})
+                    workflow.label_tasks(connection,foreman,{'tasks':[task]})
                 self.assertEqual(forbidden.exception.status,403)
                 with self.assertRaises(workflow.WorkflowError) as forbidden:
                     workflow.label_tasks(connection,inspector,{'tasks':[good]})

@@ -74,11 +74,14 @@ def window_handler():
         rows = db.execute("""SELECT id,name,role,login FROM employees WHERE secret<>''
                              ORDER BY login=? DESC,name,id""",(setup['login'],)).fetchall()
         users, labels = [], []
+        people = workflow.act_people.directory(db)
         for i,name,role,login in rows:
             position = positions.get(workflow.employee_name_key(name))
             if role in ('head','engineer','inspector') and position is None:
                 continue
             title = position or workflow.ROLES.get(role,role)
+            if workflow.is_shop_master(people,(i,name,role)):
+                title = people[i]['position']
             users.append((i,name,role,login))
             labels.append(dict(id=i,label=name if name.startswith('Проверка — ') else name+' · '+title))
         return users,labels

@@ -483,6 +483,7 @@ def list_tasks(connection, user, *, review_session=False):
                 engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]],
+                          shop_master=is_shop_master(people,user),
                           position=otk_position(connection,user[1]) if user[2] in ('engineer','head','inspector') else ''))
 
 
@@ -587,9 +588,18 @@ def list_requests(connection, user, tasks):
     return result
 
 
+def is_shop_master(people, user):
+    # The production account also covers shift supervisors and lab managers.
+    position = people.get(user[0], {}).get('position', '')
+    return user[2] == 'production' and bool(re.search(r'\bмастер\b', position, re.I))
+
+
 def edit_request(connection, user, operation, request_id, data):
+    if request_id is None or operation not in ('accept','return'):
+        authorize(user, ('production',))
+        if user[2] != 'admin' and not is_shop_master(act_people.directory(connection), user):
+            raise WorkflowError('Заявку на контроль оформляет мастер участка',403)
     if request_id is None:
-        authorize(user, ('planner',))
         state = 'draft'
     else:
         existing = connection.execute('SELECT created_by,state FROM control_requests WHERE id=?',(request_id,)).fetchone()

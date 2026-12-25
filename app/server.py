@@ -423,9 +423,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = desk_center.center(connection,user,json.loads(raw),bool(getattr(self,'review_users',None)))
                 self.json(result)
                 return
-            if user and user[2]=='planner' and not (self.command=='POST' and re.fullmatch(
-                    r'/api/workflow/request/(?:\d+/)?(?:save|submit)', self.path)):
-                raise workflow.WorkflowError('Можно оформлять только свои заявки',403)
+            if user and user[2]=='planner':
+                raise workflow.WorkflowError('Специалисту УМТСиК доступен только просмотр',403)
             if self.command=='POST' and self.path in ('/api/tracker','/api/tracker/export'):
                 workflow.authorize(user, ('head','engineer','inspector'))
                 with database() as connection:
@@ -718,7 +717,7 @@ def seed_example_tasks():
     with database() as connection:
         roles = {login.removeprefix('review-'):(id_,name,role) for login,id_,name,role in connection.execute(
             "SELECT login,id,name,role FROM employees WHERE login LIKE 'review-%'")}
-    if not {'planner','inspector','engineer','executor','head',*workflow.act_route.ROLES} <= roles.keys():
+    if not {'production','inspector','engineer','executor','head',*workflow.act_route.ROLES} <= roles.keys():
         return
 
     with database() as connection:
@@ -742,7 +741,7 @@ def seed_example_tasks():
 
     def example_request(items, deadline=due, accept=False):
         with database() as connection:
-            request_id = workflow.mutate_request(connection,roles['planner'],'submit',None,
+            request_id = workflow.mutate_request(connection,roles['production'],'submit',None,
                 {'due':deadline,'items':items,'note':'Учебная заявка'})['id']
         if accept:
             with database() as connection:
