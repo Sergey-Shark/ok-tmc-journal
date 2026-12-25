@@ -149,7 +149,7 @@ function headDeskWorkload(tasks,closed,inspections) {
     return {name:person.name,completed,open:ongoing.length,late:ongoing.filter(task=>queueDeadline(task.due)==='late').length};
   }).sort((a,b)=>b.open+b.completed-a.open-a.completed || a.name.localeCompare(b.name,'ru'));
   const peak = Math.max(1,...entries.map(({completed,open})=>completed+open));
-  return reportCard('Загрузка сотрудников','Карты за период и открытые задания сейчас',
+  return reportCard('Карты и задания ОТК','Карты за период и открытые задания сейчас',
     entries.length ? legend(['Карты','Открытые задания'],['var(--control-lilac)','var(--control-mint)'])+
       '<div class="headdesk-workload">'+entries.map(({name,completed,open,late})=>'<div class="headdesk-work-line"><span>'+escape(name)+
       '</span><div class="headdesk-track" aria-hidden="true"><i style="width:'+100*completed/peak+'%"></i><i style="width:'+100*open/peak+

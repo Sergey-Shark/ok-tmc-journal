@@ -50,7 +50,7 @@ const DeskCenter=(()=>{
     }
     const rows=[...groups.values()].sort((a,b)=>b.items.length-a.items.length||a.name.localeCompare(b.name,'ru'));
     const max=Math.max(1,...rows.map(p=>p.items.length));
-    return `<section class="dc-box"><div class="dc-title"><h2>Открытые работы по сотрудникам</h2><button data-dc="refresh">Обновить</button></div>
+    return `<section class="dc-box"><div class="dc-title"><h2>Загрузка сотрудников</h2><button data-dc="refresh">Обновить</button></div>
       <p>На ${stamp(state.now)} МСК · нажмите на сотрудника</p>
       <div class="dc-kpis">${kpi('Всего работ',state.work.length)}${kpi('С назначением',state.work.filter(w=>w.person).length,'mint')}${kpi('Просрочено',state.work.filter(late).length,'red')}</div>
       <div class="dc-scroll"><table><thead><tr><th>Сотрудник</th><th>Всего</th><th>Поруч.</th><th>ОТК</th><th>Акты</th><th>Меры</th><th>Прочие</th><th>Проср.</th></tr></thead><tbody>
