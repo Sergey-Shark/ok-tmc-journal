@@ -360,6 +360,8 @@ def change(db,user,p):
         check(action=='accept' or comment,'Для возврата укажите замечания')
         event.update(label='Результат принят' if action=='accept' else 'Возвращено на доработку',text=comment)
         t['state']='done' if action=='accept' else 'returned'
+        if action=='accept':
+            event['acceptedAt']=int(datetime.now(MSK).timestamp()*1000)
         if action=='return':
             t['progress']=90
             event['progress']=t['progress']

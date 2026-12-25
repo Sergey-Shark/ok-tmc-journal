@@ -152,7 +152,7 @@ function journalSheet(items) {
     }).join('')+'</tr>';
   }).join('');
   const width = columns.reduce((sum,column)=>sum+column.width,0);
-  return '<div class="journal-sheet" tabindex="0" role="region" aria-label="Таблица журнала ОК">'+
+  return '<div class="journal-sheet" tabindex="0" role="region" aria-label="Таблица реестра качества продукции">'+
     '<table class="'+(journalAllFields?'journal-wide':'journal-compact')+
     '"'+(journalAllFields?' style="width:'+width+'px"':'')+'><colgroup>'+
     columns.map(({width})=>'<col style="width:'+width+(journalAllFields?'px':'%')+'">').join('')+'</colgroup>'+
@@ -169,8 +169,8 @@ function renderJournal() {
   exportRows = items;
   $('#main').classList.remove('analytics-page');
   $('#main').classList.add('journal-page');
-  $('#main').innerHTML = '<header class="journal-toolbar"><h1>Журнал ОК</h1><div class="actions">'+
-    '<input type="search" aria-label="Поиск по журналу" id="search" placeholder="Поиск по журналу" value="'+escape(filters.q || '')+'">'+
+  $('#main').innerHTML = '<header class="journal-toolbar"><h1>Реестр качества продукции</h1><div class="actions">'+
+    '<input type="search" aria-label="Поиск по реестру" id="search" placeholder="Поиск по реестру" value="'+escape(filters.q || '')+'">'+
     '<span class="journal-found">Найдено <b>'+fmt(items.length)+'</b> из '+fmt(rows.length)+'</span>'+
     (journalFilters.size || filters.q ? '<button class="button secondary" data-journal-reset>Сбросить фильтры</button>' : '')+
     '</div><div class="actions"><button type="button" class="button secondary" data-journal-layout aria-pressed="'+

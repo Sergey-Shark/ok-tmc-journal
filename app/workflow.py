@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS directory_task_assignees(
  employee_id INTEGER NOT NULL UNIQUE REFERENCES employees(id));
 CREATE TABLE IF NOT EXISTS sessions(
  token TEXT PRIMARY KEY, employee INTEGER NOT NULL REFERENCES employees(id), expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS desk_logins(
+ employee INTEGER PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
+ current_at INTEGER NOT NULL, previous_at INTEGER);
 CREATE TABLE IF NOT EXISTS login_attempts(
  login TEXT PRIMARY KEY, attempts INTEGER NOT NULL, reset_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS control_tasks(
@@ -210,6 +213,14 @@ def token_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def record_desk_login(connection, employee):
+    connection.execute('''
+        INSERT INTO desk_logins(employee,current_at)
+        SELECT id,? FROM employees WHERE id=? AND role IN ('head','admin')
+        ON CONFLICT(employee) DO UPDATE SET previous_at=current_at,current_at=excluded.current_at
+    ''', (now(),employee))
+
+
 def authenticate(connection, data):
     if not isinstance(data, dict):
         raise WorkflowError('Укажите логин и пароль')
@@ -234,6 +245,7 @@ def authenticate(connection, data):
     raw_token = secrets.token_urlsafe(32)
     connection.execute('INSERT INTO sessions VALUES (?,?,?)',
                        (token_digest(raw_token), row[0], timestamp+43200))
+    record_desk_login(connection,row[0])
     return raw_token, '', 200
 
 
@@ -437,12 +449,41 @@ def list_tasks(connection, user, *, review_session=False):
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
                                    history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
-    return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=list_requests(connection,user,items),
+    requests=list_requests(connection,user,items)
+    if user[2] in ('admin','head'):
+        # SQLite timestamps are UTC. Keep only the latest submission after a return.
+        stamps={}
+        actions=('Подана заявка на контроль','Заявка принята ОТК','Заявка возвращена на уточнение',
+                 'Оформлена карта результатов контроля')
+        for at,action,target in connection.execute(
+                'SELECT at,action,target FROM audit WHERE action IN (?,?,?,?) ORDER BY id',actions):
+            stamps[target,action]=at
+        for request in requests:
+            target=f"Заявка № {request['id']}"
+            request['submitted_at']=stamps.get((target,actions[0]))
+            if request['state'] in ('accepted','returned'):
+                request['reviewed_at']=stamps.get((target,actions[1 if request['state']=='accepted' else 2]))
+        departments={}
+        for profile in people.values():
+            departments.setdefault(profile['name'],set()).add(profile['department'])
+        for task in items:
+            route=(task['act'] or {}).get('route')
+            if route:
+                units=set()
+                for owner in route['owners']:
+                    units.update(departments.get(owner,()))
+                if len(units)==1:
+                    route['owner_department']=next(iter(units))
+            if task['card']:
+                task['recorded_at']=stamps.get((f"ОК-КРК-{task['id']}",actions[3]))
+    login = connection.execute('SELECT previous_at FROM desk_logins WHERE employee=?',(user[0],)).fetchone() if user[2] in ('admin','head') else None
+    return dict(previous_login=login[0] if login else None, tasks=items, server_time=dt.datetime.now(dt.timezone.utc).isoformat(), next_workday=next_workday(local_day().isoformat()), requests=requests,
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],
                 grants=sorted(grants),employees=employees, today=local_day().isoformat(),
                 user=dict(id=user[0], name=user[1], role=user[2], role_label=ROLES[user[2]],
+                          shop_master=is_shop_master(people,user),
                           position=otk_position(connection,user[1]) if user[2] in ('engineer','head','inspector') else ''))
 
 
@@ -547,9 +588,18 @@ def list_requests(connection, user, tasks):
     return result
 
 
+def is_shop_master(people, user):
+    # The production account also covers shift supervisors and lab managers.
+    position = people.get(user[0], {}).get('position', '')
+    return user[2] == 'production' and bool(re.search(r'\bмастер\b', position, re.I))
+
+
 def edit_request(connection, user, operation, request_id, data):
+    if request_id is None or operation not in ('accept','return'):
+        authorize(user, ('production',))
+        if user[2] != 'admin' and not is_shop_master(act_people.directory(connection), user):
+            raise WorkflowError('Заявку на контроль оформляет мастер участка',403)
     if request_id is None:
-        authorize(user, ('planner',))
         state = 'draft'
     else:
         existing = connection.execute('SELECT created_by,state FROM control_requests WHERE id=?',(request_id,)).fetchone()
@@ -866,6 +916,10 @@ def submit_card(connection, user, task_id, data, task, findings=None, *, review_
     row[45:47] = [description,card.get('review_inspector',user[1])]
     row[50] = card['notes']
     entry = connection.execute('INSERT INTO records(data) VALUES (?)',(json_text(row),)).lastrowid
+    start=connection.execute('SELECT started_at FROM control_work_in_progress WHERE task=? AND assignee=?',
+                             (task_id,assignee)).fetchone()
+    if start:
+        card['inspection_started_at']=start[0]
     connection.execute('INSERT INTO control_cards VALUES (?,?,?,?)',(task_id,user[0],entry,json_text(card)))
     connection.execute('DELETE FROM control_work_in_progress WHERE task=?',(task_id,))
     audit(connection,user,'Оформлена карта результатов контроля',f'ОК-КРК-{task_id}')

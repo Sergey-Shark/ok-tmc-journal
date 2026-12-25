@@ -103,16 +103,17 @@ const actLink = task=>task.act ? controlLink('controlActs/'+task.id,task.act.num
 const controlOperation = fields=>[fields.operation_no,fields.operation].filter(Boolean).join(' · ') || '—';
 
 function requestNext(item) {
+  const applicant = isShopMaster() || isSupplyViewer();
+  if (isSupplyViewer() && ['draft','returned'].includes(item.stage)) return 'Только просмотр';
   if (controlData.user?.role==='engineer' && item.state==='accepted' && item.unassigned_count>0) return 'Назначить контролёра';
   return {
-    draft:'Подать заявку',submitted:isMaster()?'Дождаться рассмотрения ОТК':'Рассмотреть в ОТК',returned:'Уточнить заявку',
-    assigning:isMaster()?'Дождаться назначения задания':'Назначить контролёра',in_progress:'Ожидать результата задания',
+    draft:'Подать заявку',submitted:applicant?'Дождаться рассмотрения ОТК':'Рассмотреть в ОТК',returned:'Уточнить заявку',
+    assigning:applicant?'Дождаться назначения задания':'Назначить контролёра',in_progress:'Ожидать результата задания',
     awaiting_decision:'Отследить решение по акту',closed:'Готово'
   }[item.stage];
 }
 
-function controlRequestRegistry(requests) {
-  const master = isMaster();
+function controlRequestRegistry(requests,personal=false) {
   const tasksByRequest = groupBy(controlData.tasks,task=>task.request_id);
   const records = requests.map(item=>{
     const tasks = tasksByRequest.get(item.id) || [];
@@ -128,21 +129,21 @@ function controlRequestRegistry(requests) {
       area:areas,stage,date,next,search:[item.id,product,areas,item.author,...item.items.map(position=>position.fields.lot)].join(' '),
       cells:[requestLink(item.id)+controlSub(day(date)),escape(areas),escape(product),
         '<div class="control-route">'+route.map(([title,value])=>'<span>'+title+'<b>'+value+'</b></span>').join('')+'</div>',
-        escape(next),...(master?[]:[escape(item.author)]),day(item.due),requestBadge(item.stage)]
+        escape(next),...(personal?[]:[escape(item.author)]),day(item.due),requestBadge(item.stage)]
     };
   });
   const defects = requests.filter(item=>(tasksByRequest.get(item.id) || []).some(task=>task.card?.np));
-  return controlRegistry('requests',[
-    ...(master ? ['<div class="master-create-request">'+
+  return controlRegistry(personal?'my-requests':'requests',[
+    ...(personal && isShopMaster() ? ['<div class="master-create-request">'+
       requestButton('new',icon('plus')+'<span>Создать заявку</span>','',true)+'</div>'] : []),
     controlSummary('Сейчас в работе',controlCounts(records.filter(record=>record.next!=='Готово'),record=>record.stage,'stage')),
     controlSummary('Заявки с несоответствием',[[fmt(defects.length)+' из '+fmt(requests.length)+' заявок',defects.length]]),
     controlSummary('Участки',controlCounts(records,record=>record.area,'area')),
     controlSummary('Заявки по дням',controlDaily(records,record=>record.date))
   ],[registryColumn('Заявка','date',day),registryColumn('Участок','area'),registryColumn('Продукция'),registryColumn('Маршрут'),
-    registryColumn('Следующий шаг','next'),...(master?[]:[registryColumn('Главный специалист УМТСиК')]),registryColumn('Срок'),registryColumn('Статус','stage')],
-    records,master ? '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' :
-      canControl('planner') ? requestButton('new','Создать заявку','',true) : '');
+    registryColumn('Следующий шаг','next'),...(personal?[]:[registryColumn('Заявитель')]),registryColumn('Срок'),registryColumn('Статус','stage')],
+    records,personal ? '<button type="button" class="button secondary" data-work-refresh>Обновить</button>' :
+      (isShopMaster() || canControl()) ? requestButton('new','Создать заявку','',true) : '');
 }
 
 function controlTaskRegistry(tasks) {
@@ -180,13 +181,13 @@ function controlRegistryTask(view) {
 }
 
 function controlRelated(task,back) {
-  return '<div class="report-switch">'+controlLink(back,'← К реестру')+(isMaster()?'':taskLink(task.id))+requestLink(task.request_id)+
+  return '<div class="report-switch">'+controlLink(back,'← К реестру')+(isSupplyViewer()?'':taskLink(task.id))+requestLink(task.request_id)+
     (back==='controlActs'?resultLink(task.id):task.act?actLink(task):'')+'</div>';
 }
 
 function controlResultsReport() {
   if (!data.shared || !controlData.user) return empty('Результаты контроля доступны в общей базе');
-  const master = isMaster();
+  const master = isSupplyViewer();
   const selected = controlRegistryTask('result');
   if (selected) return controlRelated(selected,'controlResults')+taskDetail(selected,'result')+
     (master?'':taskDetail(selected,'act'));
@@ -247,7 +248,7 @@ function controlActStage(task) {
 function controlActsReport() {
   if (!data.shared || !controlData.user) return empty('Акты ОК доступны в общей базе');
   const selected = controlRegistryTask('act');
-  const master = isMaster();
+  const master = isSupplyViewer();
   if (selected?.act.route) return taskDetail(selected,'act');
   if (selected) return controlRelated(selected,'controlActs')+
     reportCard('Несоответствующая продукция',escape(selected.fields.product),

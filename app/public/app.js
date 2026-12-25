@@ -39,7 +39,7 @@ const sections = {
   tracker: ['Задачи и поручения','Задачи и поручения',''],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
   overview: ['Проверенные ТМЦ', 'Количество проверенных ТМЦ по результатам операционного контроля', ''],
-  journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
+  journal: ['Реестр качества продукции', 'Реестр качества продукции', 'Записи контроля и детализация по ТМЦ'],
   defects: ['Дефекты НП', 'Анализ дефектов НП', 'Несоответствующая продукция по кодам дефектов'],
   causes: ['Причины НП', 'Анализ причин НП', 'Несоответствующая продукция по кодам причин'],
   acts: ['Акты НП', 'Решения по актам НП', 'Реестр актов и история согласования'],
@@ -51,7 +51,7 @@ const sections = {
 const analyticsTabs = ['overview','acts','defects','causes','actions','repeat','operations'];
 const controlTabs = ['requests','workflow','controlResults','controlActs'];
 const primaryTabs = [['desk','Рабочий стол сотрудника'],['overview','Аналитика'],
-  ['requests','Операционный контроль'],['journal','Журнал ОК'],['tools','Справочники']];
+  ['requests','Операционный контроль'],['journal','Реестр качества продукции'],['tools','Справочники']];
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
   [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение производства'],
@@ -93,7 +93,7 @@ async function request(path, options) {
   const response = await fetch('/api/' + path, options);
   if (!response.ok) {
     const details = await response.json().catch(() => ({}));
-    const error = new Error(details.error || 'Ошибка соединения с журналом');
+    const error = new Error(details.error || 'Ошибка соединения с реестром');
     error.status = response.status;
     throw error;
   }
@@ -113,6 +113,7 @@ async function refresh() {
     for (const id of ['nav','subnav','source-count']) document.getElementById(id).hidden=true;
     for (const id of ['operator','add','import','sign-out','session-name','app-version','review-user','demo-reset']) document.getElementById(id).hidden=true;
     $('#main').classList.remove('analytics-page','journal-page');
+    DeskCenter.stop();
     await sessionLogin();
     return;
   }
@@ -131,8 +132,8 @@ async function refresh() {
   }
   $('#session-name').hidden = !data.shared || !picker.hidden;
   $('#session-name').textContent = data.user?.name || '';
-  $('.app-name').href = isMaster() ? '#desk' : '#overview';
-  if (isMaster()) section = masterSection();
+  $('.app-name').href = isSupplyViewer() ? '#desk' : '#overview';
+  if (isSupplyViewer()) section = masterSection();
   else if (data.shared && !location.hash) section = 'desk';
   if ((controlTabs.includes(section) || section==='desk' || section==='journal')) await refreshControl();
   const version = $('#app-version');
@@ -149,7 +150,7 @@ async function refresh() {
   }));
   indexRemarks(data.production_remarks || [],rows);
   $('#source-count').textContent = fmt(rows.length) + ' записей в базе';
-  $('#source-count').hidden = isMaster();
+  $('#source-count').hidden = isSupplyViewer();
   if (section==='tools') await refreshAudit();
   else render();
   if (section==='workflow') focusControlRoute();
@@ -163,7 +164,11 @@ function codes(values) {
   }))];
 }
 
-function isMaster() {
+function isShopMaster() {
+  return controlData.user?.shop_master === true;
+}
+
+function isSupplyViewer() {
   return data.user?.role === 'planner';
 }
 
@@ -179,14 +184,14 @@ function masterSection() {
 function route() {
   const [next,id] = location.hash.slice(1).split('/');
   if (next !== 'journal') delete filters.q;
-  section = isMaster() ? masterSection() : Object.hasOwn(sections, next) ? next : 'overview';
+  section = isSupplyViewer() ? masterSection() : Object.hasOwn(sections, next) ? next : 'overview';
   selectedCode = '';
   reportMode = '';
   reportChoice = '';
   remarkStatus = '';
   if (section==='tools' && data.headers.length) refreshAudit();
   controlId = section==='workflow' && /^[1-9]\d*$/.test(id) ? Number(id) : null;
-  if (section==='desk') deskFilter = 'all';
+  if (section==='desk') { deskFilter = 'all'; resetHeadOverview(); }
   if ((controlTabs.includes(section) || section==='desk' || section==='journal') && data.headers.length) {
     const hash = location.hash;
     refreshControl().then(()=>{
@@ -373,7 +378,7 @@ function rankings(items) {
 function navigation(analytics) {
   const links = (entries,active,label)=>entries.map(([key,name])=>
     '<a href="#'+key+'" class="'+(active===key?'active':'')+'"'+(active===key?' aria-current="'+label+'"':'')+'>'+name+'</a>').join('');
-  const master = isMaster();
+  const master = isSupplyViewer();
   const tabs = master ? [] : analytics ? analyticsTabs : controlTabs.includes(section) ? controlTabs : [];
   $('#nav').innerHTML = master ? links([['desk','Рабочий стол главного специалиста УМТСиК'],['controlResults','Результаты контроля'],
     ['controlActs','Акты несоответствий']],section==='requests'?'desk':section,'page') :
@@ -424,7 +429,7 @@ function recordTable(items, analysis) {
   const start = (page-1)*pageSize;
   const stats = quantities(items);
   return '<article class="card chart-card records-card"><div class="card-heading table-heading"><div><h2>' +
-    (analysis ? 'Детализация несоответствий' : section==='overview' ? 'Детализация по проверенным ТМЦ' : 'Записи журнала') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
+    (analysis ? 'Детализация несоответствий' : section==='overview' ? 'Детализация по проверенным ТМЦ' : 'Записи реестра') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
     '</h2><p>' + fmt(items.length) + ' записей по текущим фильтрам</p></div><div class="actions">' +
     (selectedCode ? '<button class="button secondary" data-action="clear-code">Снять выбор кода</button>' : '') +
     '<button class="button secondary" data-action="columns">' + (wideColumns ? 'Краткий вид' : 'Все поля') + '</button>' +
@@ -445,6 +450,7 @@ function recordTable(items, analysis) {
 
 function render() {
   if (!data.headers.length) return;
+  queueMicrotask(DeskCenter.mount);
   $('#add').hidden = data.shared || section==='journal';
   if (section==='journal') {
     navigation(false);
@@ -466,7 +472,7 @@ function render() {
   const inspector = personalDesk && (controlData.user?.role==='inspector' || supervisoryView);
   const engineer = personalDesk && controlData.user?.role==='engineer';
   if (personalDesk) {
-    title = isMaster() ? 'Рабочий стол главного специалиста УМТСиК' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
+    title = isShopMaster() ? 'Рабочий стол мастера участка' : isSupplyViewer() ? 'Рабочий стол главного специалиста УМТСиК' : department ? 'Рабочий стол начальника ОТК' : supervisoryView ? 'Контролёры ОТК и печать ярлыков' : inspector ? 'Рабочий стол контролёра' : engineer ? 'Рабочий стол инженера ОТК' : 'Рабочий стол сотрудника';
     const position = controlData.user?.position;
     if (position && !supervisoryView) {
       const job = {
@@ -488,7 +494,7 @@ function render() {
     (!selectedCode || row[section].includes(selectedCode))) : [];
   const dates = rows.map(row=>row.values[1]).sort();
   navigation(analytics);
-  const report = {desk:personalDesk ? (controlData.user ? (isMaster() ? masterDesk : department ? departmentDesk : inspector ? inspectorDesk : engineer ? engineerDesk : employeeDesk) :
+  const report = {desk:personalDesk ? (controlData.user ? (isSupplyViewer() ? masterDesk : department ? departmentDesk : inspector ? inspectorDesk : engineer ? engineerDesk : employeeDesk) :
     ()=>'<div class="loading">Загрузка рабочего стола…</div>') : deskReport, workflow:controlReport, requests:requestReport,
     controlResults:controlResultsReport, controlActs:controlActsReport,
     acts:actReport, actions:actionsReport, repeat:repeatReport, operations:operationReport, tools:toolsReport}[section];
@@ -507,12 +513,14 @@ function render() {
     '<p>Объём партии — максимальное значение в группе с одинаковыми наименованием ТМЦ, номером МТП, производственной партией и номером плавки или партии. Без этих идентификаторов используется серия изделия, а при её отсутствии — отдельная запись.</p>' +
     '<p>ВИК — сумма проверенных количеств по операциям. Допущено, брак и согласование — количество НП по соответствующим решениям. В итогах контроля допущенные входят в соответствующую продукцию; брак, согласование и прочая НП выделены отдельно.</p></details>');
   $('#main').classList.toggle('analytics-page',analytics);
-  const trackerDesk = personalDesk && Tracker.enabled() && ['#desk','#desk/tasks',''].includes(location.hash);
+  const trackerDesk = personalDesk && Tracker.enabled() && (department || ['#desk','#desk/tasks',''].includes(location.hash));
   if (trackerDesk && location.hash==='#desk/tasks') {
     Tracker.mount(true);
     return;
   }
-  $('#main').innerHTML = pageTitle + (trackerDesk ? '<div id="tracker-desk"></div>' : '') + (['desk','controlActs'].includes(section) && controlData.user ? actNotices() : '') + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
+  const deskExtras = department ? '' : (trackerDesk ? '<div id="tracker-desk"></div>' : '') +
+    (['desk','controlActs'].includes(section) && controlData.user ? actNotices() : '');
+  $('#main').innerHTML = pageTitle + deskExtras + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
     '<div class="analytics-content">' + summary + content + info + '</div></div>' :
     (workflowPage || section==='tools' ? '' : filterPanel()) + summary + content + info);
   if (trackerDesk) Tracker.mount(true);
@@ -629,7 +637,7 @@ async function downloadFile(response,filename) {
 async function exportSelection() {
   try {
     const response = await request('export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:exportRows.map(row=>row.id)})});
-    await downloadFile(response,'Журнал ОК ТМЦ.xlsx');
+    await downloadFile(response,'Реестр качества продукции.xlsx');
   } catch (issue) { notify(issue.message,true); }
 }
 

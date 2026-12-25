@@ -436,7 +436,7 @@ function actMeasureRows(task,measures,title) {
   if (!measures.length) return '';
   return '<h4>'+title+' · '+measures.filter(m=>m.completed).length+' из '+measures.length+'</h4>'+
     measures.map((m,i)=>{
-      const canFinish=!m.completed && !isMaster() && task.act.status==='open' && (m.owner===controlData.user.id || canAct('head'));
+      const canFinish=!m.completed && !isSupplyViewer() && task.act.status==='open' && (m.owner===controlData.user.id || canAct('head'));
       const late=!m.completed && m.due<controlData.today;
       const extra=(m.transfers||[]).map(t=>'<small>'+escape(t.day+' · '+t.actor+' · '+t.before+' → '+t.after+' · '+t.reason)+'</small>').join('');
       const files=(task.act.route.files||[]).filter(f=>f.measure===m.id).map(f=>'<a href="/api/workflow/'+task.id+'/material/'+f.id+'" download="'+escape(f.name)+'">'+escape(f.name)+'</a>').join(' · ');
@@ -536,7 +536,7 @@ function actEditor(task,actions) {
       r.events.filter(e=>e.stage!=='inspection' && (e.values.check || e.values.work)).map(e=>actEvent(r,e)).join('')+
       cycles.filter(c=>c.round).map(roundCard).join('')||'Нет записей')+
     block('Участники',act.author,[...new Set(r.events.map(e=>e.role+' · '+e.actor))].map(x=>'<p>'+escape(x)+'</p>').join('')||escape('Подготовил · '+act.author))+
-    block('Реквизиты акта',r.direction+' · '+act.number,day(act.issued)+' · '+requestLink(task.request_id)+' '+(isMaster()?'':taskLink(task.id)));
+    block('Реквизиты акта',r.direction+' · '+act.number,day(act.issued)+' · '+requestLink(task.request_id)+' '+(isSupplyViewer()?'':taskLink(task.id)));
   const prior=r.events.slice().reverse().find(e=>e.values.decision);
   const review=['tech','design'].includes(r.stage) && own;
   const analysis=r.stage==='analysis';
