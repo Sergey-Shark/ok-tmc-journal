@@ -174,7 +174,7 @@ function renderHeadSummary(model){
     const visible=items.filter(x=>!headType||x.type===headType);
     const halves=[visible.filter(x=>x.decision),visible.filter(x=>!x.decision)];
     const folded=!overviewExpanded;
-    root.innerHTML=`<div class="hd-pair"><h2>Обзор работы ОТК</h2>
+    root.innerHTML=`<div class="hd-pair"><h2>Оперативная информация о состоянии процессов контроля качества</h2>
       <div class="hd-tools"><small>${headStamp(Date.parse(controlData.server_time))} МСК</small>
       <button class="button secondary" data-work-refresh>Обновить</button>
       <button class="button secondary" data-fold aria-controls="hd-documents" aria-expanded="${!folded}">${folded?'Развернуть ↓':'Свернуть ↑'}</button></div></div>

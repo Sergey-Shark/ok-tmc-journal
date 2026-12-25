@@ -1299,7 +1299,7 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .label-history div {padding:8px 0;border-bottom:1px solid var(--border)}
 .label-history[open] {max-height:240px;overflow:auto}
 
-/* Обзор работы ОТК и статистика кодов */
+/* Оперативная информация о состоянии процессов контроля качества и статистика кодов */
 #head-summary { margin:0 0 16px; padding:18px 22px; border-top:3px solid var(--control-lilac); }
 .hd-pair,.hd-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
 .hd-pair { justify-content:space-between; }

@@ -514,7 +514,7 @@ function render() {
     Tracker.mount(true);
     return;
   }
-  $('#main').innerHTML = pageTitle + (department ? '<section id="head-summary" class="card">Загрузка обзора…</section>' : '') + (trackerDesk ? '<div id="tracker-desk"></div>' : '') + (['desk','controlActs'].includes(section) && controlData.user ? actNotices() : '') + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
+  $('#main').innerHTML = pageTitle + (department ? '<section id="head-summary" class="card">Загрузка оперативной информации…</section>' : '') + (trackerDesk ? '<div id="tracker-desk"></div>' : '') + (['desk','controlActs'].includes(section) && controlData.user ? actNotices() : '') + (analytics ? '<div class="analytics-layout">' + filterPanel(true) +
     '<div class="analytics-content">' + summary + content + info + '</div></div>' :
     (workflowPage || section==='tools' ? '' : filterPanel()) + summary + content + info);
   if (trackerDesk) Tracker.mount(true);
