@@ -45,6 +45,9 @@ CREATE TABLE IF NOT EXISTS directory_task_assignees(
  employee_id INTEGER NOT NULL UNIQUE REFERENCES employees(id));
 CREATE TABLE IF NOT EXISTS sessions(
  token TEXT PRIMARY KEY, employee INTEGER NOT NULL REFERENCES employees(id), expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS desk_logins(
+ employee INTEGER PRIMARY KEY REFERENCES employees(id) ON DELETE CASCADE,
+ current_at INTEGER NOT NULL, previous_at INTEGER);
 CREATE TABLE IF NOT EXISTS login_attempts(
  login TEXT PRIMARY KEY, attempts INTEGER NOT NULL, reset_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS control_tasks(
@@ -210,6 +213,14 @@ def token_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def record_desk_login(connection, employee):
+    connection.execute('''
+        INSERT INTO desk_logins(employee,current_at)
+        SELECT id,? FROM employees WHERE id=? AND role IN ('head','admin')
+        ON CONFLICT(employee) DO UPDATE SET previous_at=current_at,current_at=excluded.current_at
+    ''', (now(),employee))
+
+
 def authenticate(connection, data):
     if not isinstance(data, dict):
         raise WorkflowError('Укажите логин и пароль')
@@ -234,6 +245,7 @@ def authenticate(connection, data):
     raw_token = secrets.token_urlsafe(32)
     connection.execute('INSERT INTO sessions VALUES (?,?,?)',
                        (token_digest(raw_token), row[0], timestamp+43200))
+    record_desk_login(connection,row[0])
     return raw_token, '', 200
 
 
@@ -464,7 +476,8 @@ def list_tasks(connection, user, *, review_session=False):
                     route['owner_department']=next(iter(units))
             if task['card']:
                 task['recorded_at']=stamps.get((f"ОК-КРК-{task['id']}",actions[3]))
-    return dict(tasks=items, server_time=dt.datetime.now(dt.timezone.utc).isoformat(), next_workday=next_workday(local_day().isoformat()), requests=requests,
+    login = connection.execute('SELECT previous_at FROM desk_logins WHERE employee=?',(user[0],)).fetchone() if user[2] in ('admin','head') else None
+    return dict(previous_login=login[0] if login else None, tasks=items, server_time=dt.datetime.now(dt.timezone.utc).isoformat(), next_workday=next_workday(local_day().isoformat()), requests=requests,
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],

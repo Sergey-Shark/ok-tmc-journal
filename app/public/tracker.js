@@ -456,6 +456,7 @@ const Tracker = (() => {
             mount(true);
           }
         },60000);
+        if (!full && $('#head-summary')) renderHeadSummary(current);
         root.innerHTML=desk(full);
         root.querySelector('.tr-actions')?.insertAdjacentHTML('afterbegin',button('refresh','Обновить'));
         trackTime(root);
@@ -506,7 +507,12 @@ const Tracker = (() => {
         root.onclick=ev=>{if(ev.target.dataset.tr) send(root,t,ev.target.dataset.tr);};
       } else registry(root,tab,person);
       trackTime(root);
-    } catch(err){root.textContent=err.message;}
+    } catch(err){
+      root.textContent=err.message;
+      if(root.isConnected && isDesk && $('#head-summary')){
+        renderHeadSummary({user:data.user.id,tasks:[],serverTime:Date.parse(controlData.server_time),unavailable:true});
+      }
+    }
   }
   return {mount,enabled};
 })();

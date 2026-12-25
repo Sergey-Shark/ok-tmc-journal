@@ -381,6 +381,24 @@ class JournalSmokeTest(unittest.TestCase):
                 self.assertEqual(status,200)
                 self.assertEqual(workflow.signed_in(connection,'ok_session='+token)[0],employee_id)
 
+    def test_head_previous_login(self):
+        with tempfile.TemporaryDirectory() as temp:
+            server.DB = Path(temp) / 'desk.sqlite3'
+            server.initialize()
+            credentials = dict(login='manager', password='Test-only-password')
+            with server.database() as db:
+                workflow.create_user(db,'manager','Начальник','head',credentials['password'])
+            for at,password,status,previous in [(100,credentials['password'],200,None),
+                                                (200,'incorrect',401,None),
+                                                (300,credentials['password'],200,100)]:
+                with server.database() as db, patch.object(workflow,'now',return_value=at):
+                    token,_,result = workflow.authenticate(db,dict(credentials,password=password))
+                    self.assertEqual(result,status)
+                    if token:
+                        user = workflow.signed_in(db,'ok_session='+token)
+                        for _ in range(2):
+                            self.assertEqual(workflow.list_tasks(db,user)['previous_login'],previous)
+
     def test_import_read_save_and_export(self):
         with tempfile.TemporaryDirectory() as temp:
             server.DB = Path(temp) / 'test.sqlite3'

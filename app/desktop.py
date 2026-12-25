@@ -140,6 +140,8 @@ def window_handler():
                 if self.path!=ReviewWindow.entry:
                     self.json({'error':'Ссылка недействительна'},403)
                     return
+                with database() as db:
+                    workflow.record_desk_login(db,self.current)
                 ReviewWindow.entry = None
             self.send_response(303)
             self.send_header('Location','/'+route)
@@ -203,6 +205,8 @@ def window_handler():
                 with database() as db:
                     db.execute("INSERT OR REPLACE INTO demo_state SELECT 'demo_user',login FROM employees WHERE id=?",(int(key),))
                     db.execute("INSERT OR REPLACE INTO demo_state VALUES ('demo_route','#desk')")
+            with database() as db:
+                workflow.record_desk_login(db,int(key))
             ReviewWindow.current = int(key)
             self.json({'ok':True})
 

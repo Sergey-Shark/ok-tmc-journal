@@ -3,7 +3,7 @@
 const departmentPeriods = {year:'12 месяцев',quarter:'3 месяца',month:'Месяц',all:'Всё время'};
 let departmentPeriod = 'year';
 let headDeskChart = 'ring';
-let headDeskActsOnly = false;
+let headDeskCodeMode = "defects";
 let headDeskRiskCell = '';
 const headDeskNumber = new Intl.NumberFormat('ru-RU',{maximumFractionDigits:1});
 const headDeskMonth = new Intl.DateTimeFormat('ru-RU',{month:'short',year:'2-digit',timeZone:'UTC'});
@@ -61,49 +61,174 @@ function headDeskChartPanel(records,months,monthsLabel) {
   return reportCard('Несоответствия по месяцам',monthsLabel,chart,tabs);
 }
 
-function headDeskDecisionPanel(requests, inspections, pendingActs, acts, measures) {
+function headDeskItems({requests,tasks,today},model) {
+  const inspections=tasks.filter(t=>!t.card);
+  const pendingActs=tasks.filter(t=>t.card?.np && !t.repeat && !t.act);
+  const acts=tasks.filter(t=>t.act?.status==='open');
+  const measures=acts.flatMap(task=>task.act.measures.filter(m=>!m.completed).map(measure=>({task,measure})));
   const items = [];
   for (const request of requests) {
     if (!['submitted','assigning'].includes(request.stage)) continue;
     const review = request.stage==='submitted';
     items.push({title:'Заявка № '+request.id+' · '+request.items.map(item=>item.fields.product).join(', '),
-      note:request.author, due:request.due, kind:review?'К рассмотрению':'Назначение',
+      note:request.author, due:request.due, type:'Заявки', decision:review, kind:review?'К рассмотрению':'Без задания',
       href:'#requests/'+request.id, action:review?'Рассмотреть':'Назначить'});
   }
   for (const task of pendingActs) {
     items.push({title:'Задание № '+task.id+' · '+task.fields.product,
       note:'Несоответствующая продукция · '+fmt(task.card.np)+' шт.',
-      kind:'Требуется акт',href:'#workflow/'+task.id+'/act',action:canAct('engineer')?'Оформить акт':'Открыть карту',act:true});
+      kind:'Требуется акт',type:'Акты',href:'#workflow/'+task.id+'/act',action:canAct('engineer')?'Оформить акт':'Открыть карту'});
   }
   for (const task of acts) {
     const stage = controlActStage(task);
     if (!stage.assigned || (!task.act.route && task.act.measures.some(measure=>!measure.completed))) continue;
     items.push({title:task.act.number+' · '+task.fields.product,note:stage.label,due:task.act.route?.due,
-      kind:stage.index===4?'Ждёт вас':'Акт в работе',href:'#controlActs/'+task.id,
-      action:'Открыть акт',act:true});
+      decision:true,type:'Акты',kind:stage.index===4?'Ждёт вас':'Акт в работе',href:'#controlActs/'+task.id,
+      action:'Открыть акт'});
   }
-  for (const task of inspections.filter(task=>queueDeadline(task.due)==='late')) {
+  for (const task of inspections.filter(task=>task.due && task.due<=today)) {
     items.push({title:'Задание № '+task.id+' · '+task.fields.product,note:task.assignee_name,due:task.due,
-      kind:'Контроль',href:'#workflow/'+task.id,action:'Открыть'});
+      type:'Задания ОТК',kind:'Контроль',href:'#workflow/'+task.id,action:'Открыть'});
   }
-  for (const {task,measure} of measures.filter(({measure})=>queueDeadline(measure.due)==='late')) {
-    items.push({title:task.act.number+' · '+task.fields.product,note:measure.name,due:measure.due,kind:'Корректирующая мера',
-      href:'#controlActs/'+task.id,action:'Открыть меру',act:true});
+  for (const {task,measure} of measures.filter(({measure})=>measure.due && measure.due<=today)) {
+    items.push({title:task.act.number+' · '+task.fields.product,note:measure.name,due:measure.due,type:'Акты',decision:measure.owner===controlData.user.id,kind:'Корректирующая мера',
+      href:'#controlActs/'+task.id,action:'Открыть меру'});
   }
-  items.sort((a,b)=>(a.due || '9999').localeCompare(b.due || '9999'));
-  const actCount = items.filter(item=>item.act).length;
-  const filtered = headDeskActsOnly ? items.filter(item=>item.act) : items;
-  const toggle = '<button type="button" class="button '+(headDeskActsOnly?'primary':'secondary')+
-    '" data-head-acts aria-pressed="'+headDeskActsOnly+'">Только акты · '+fmt(actCount)+'</button>';
-  const content = filtered.map(item=>{
-    const late = queueDeadline(item.due)==='late';
-    return '<article class="headdesk-case'+(late?' late':'')+'"><div><span class="badge '+(late?'red':'amber')+
-      '">'+(late?'Просрочено':item.kind)+'</span><strong>'+escape(item.title)+'</strong><small>'+
-      escape([item.note,item.due && 'срок '+day(item.due)].filter(Boolean).join(' · '))+'</small></div>'+
-      '<a class="button '+(late?'primary':'secondary')+'" href="'+item.href+'">'+item.action+'</a></article>';
-  });
-  return reportCard('Требует вашего решения · '+fmt(filtered.length),'Срочные заявки, задания и акты',
-    content.length ? '<div class="headdesk-cases">'+content.join('')+'</div>' : empty('Открытых поручений нет'),toggle);
+  for(const t of model.tasks){
+    const working=['work','assigned','returned'].includes(t.state);
+    const review=t.state==='review', transfer=working && t.extension;
+    const decision=t.owner===model.user && (review || !!transfer);
+    if(!decision && !(working && t.due.slice(0,10)<=today)) continue;
+    items.push({title:t.number+' · '+t.title,type:'Поручения',decision,note:t.assigneeName,
+      kind:review?'Отчёт':transfer?'Перенос срока':'Поручение',due:t.due,review,
+      href:'#tracker/'+t.id+(decision&&transfer?'/manage':''),
+      action:decision?(review?'Проверить отчёт':'Рассмотреть'):'Открыть'});
+  }
+  for(const item of items){
+    const due=item.due||'';
+    item.late=!item.review && !!due && (due.length===10 ? due<today : due<=model.now);
+    item.sort=due.length===10?due+'T23:59':due||'9999';
+  }
+  return items.sort((a,b)=>Number(b.late)-Number(a.late)||a.sort.localeCompare(b.sort));
+}
+
+function showHeadDetail(title,body){
+  const dialog=document.createElement('dialog');
+  dialog.className='hd-detail';
+  dialog.innerHTML='<div class="hd-pair"><h2>'+escape(title)+'</h2><button class="button secondary">Закрыть ×</button></div>'+
+    '<div class="hd-list">'+(body||'За этот период записей нет')+'</div>';
+  document.body.append(dialog);
+  dialog.onclick=e=>{if(e.target.closest('button,a')) dialog.close();};
+  const close=()=>dialog.close();
+  window.addEventListener('hashchange',close,{once:true});
+  dialog.onclose=()=>{window.removeEventListener('hashchange',close);dialog.remove();};
+  dialog.showModal();
+}
+
+function headChanges({tasks,requests,previous_login,today},model,items){
+  const start=previous_login ? previous_login*1000 : Date.parse(today+'T00:00+03:00');
+  const groups=['Новые заявки','Новые акты','Проверки завершены','Поручения закрыты','Новые просрочки']
+    .map(label=>({label,rows:[]}));
+  function add(i,at,title,href){
+    if(!at) return;
+    // Audit dates are UTC, tracker events and deadlines are Moscow wall time.
+    const ms=typeof at==='number'?at:Date.parse(at.replace(' ','T')+'Z');
+    if(ms>=start && ms<=model.serverTime) groups[i].rows.push({ms,title,href});
+  }
+  for(const r of requests) add(0,r.submitted_at,'Заявка № '+r.id+' · '+r.items.map(x=>x.fields.product).join(', '),'#requests/'+r.id);
+  for(const t of tasks){
+    if(t.act) add(1,t.act.history.find(h=>h.action==='Оформлен акт ОК')?.at,t.act.number+' · '+t.fields.product,'#controlActs/'+t.id);
+    add(2,t.recorded_at,'Задание № '+t.id+' · '+t.fields.product,'#workflow/'+t.id);
+  }
+  for(const t of model.tasks.filter(t=>t.state==='done')){
+    const event=t.history.find(h=>h.label==='Результат принят');
+    if(event) add(3,event.acceptedAt ?? Date.parse(event.at+':00+03:00'),t.number+' · '+t.title,'#tracker/'+t.id);
+  }
+  for(const item of items.filter(x=>x.late)){
+    const due=item.due;
+    const ms=due.length===10?Date.parse(due+'T00:00+03:00')+86400000:Date.parse(due+'+03:00');
+    add(4,ms,item.title,item.href);
+  }
+  return {start,groups};
+}
+
+let headType='', headUser, foldedDay='';
+const headStamp=ms=>new Date(ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
+function renderHeadSummary(model){
+  const root=$('#head-summary');
+  if(!root || !departmentDeskActive() || model.user!==controlData.user.id) return;
+  if(headUser!==model.user){headUser=model.user;headType='';foldedDay='';}
+  const items=headDeskItems(controlData,model);
+  const {start,groups}=headChanges(controlData,model,items);
+  const types=['Акты','Задания ОТК','Заявки','Поручения'];
+  const labels=['Требуют вашего решения','Требуют вашего внимания'];
+  const line=x=>'<article class="headdesk-case'+(x.late?' late':'')+'"><div><strong>'+escape(x.title)+
+    '</strong><small>'+(x.late?'<b>Просрочено · </b>':'')+escape([x.kind,x.note,x.due &&
+      (day(x.due.slice(0,10))+' '+x.due.slice(11,16))].filter(Boolean).join(' · '))+
+    '</small></div><a class="button secondary" href="'+escape(x.href)+'">'+x.action+'</a></article>';
+  function draw(){
+    const visible=items.filter(x=>!headType||x.type===headType);
+    const halves=[visible.filter(x=>x.decision),visible.filter(x=>!x.decision)];
+    const folded=foldedDay===controlData.today;
+    root.innerHTML=`<div class="hd-pair"><h2>Сводка руководителя</h2>
+      ${folded?'<small>К решению · '+items.filter(x=>x.decision).length+'　На контроле · '+items.filter(x=>!x.decision).length+'</small>':''}
+      <div class="hd-tools"><small>${headStamp(Date.parse(controlData.server_time))} МСК</small>
+      <button class="button secondary" data-work-refresh>Обновить</button>
+      <button class="button secondary" data-fold aria-expanded="${!folded}">${folded?'Развернуть ↓':'Свернуть ↑'}</button></div></div>
+      <div ${folded?'hidden':''}>
+      ${model.unavailable?'<p>Поручения временно недоступны. Показаны данные операционного контроля.</p>':''}
+      <p>${controlData.previous_login?'С прошлого входа':'Сегодня'} · ${headStamp(start)} МСК</p>
+      <div class="hd-metrics">${groups.map((g,i)=>`<button data-changes="${i}"><strong>${fmt(g.rows.length)}</strong>${g.label}</button>`).join('')}</div>
+      <div class="hd-pair"><strong>Открытые позиции · ${visible.length}</strong><div class="hd-tools">
+      <button data-acts class="button ${headType==='Акты'?'primary':'secondary'}">Только акты · ${items.filter(x=>x.type==='Акты').length}</button>
+      <select aria-label="Вид документа"><option value="">Все виды</option>${types.map(t=>`<option ${t===headType?'selected':''}>${t}</option>`).join('')}</select></div></div>
+      <div class="hd-columns">${halves.map((list,i)=>`<div><h3>${labels[i]} · ${list.length}</h3>
+        <div class="hd-list">${list.slice(0,3).map(line).join('')||'<small>Нет документов</small>'}</div>
+        ${list.length>3?`<button class="text-button" data-all="${i}">Показать все (${list.length}) →</button>`:''}</div>`).join('')}</div></div>`;
+    root.onchange=e=>{if(e.target.matches('select')){headType=e.target.value;draw();}};
+    root.onclick=e=>{
+      const b=e.target.closest('button');
+      if(!b) return;
+      if(b.hasAttribute('data-fold')){foldedDay=folded?'':controlData.today;draw();}
+      if(b.hasAttribute('data-acts')){headType=headType==='Акты'?'':'Акты';draw();}
+      if(b.dataset.all) showHeadDetail(labels[b.dataset.all],halves[b.dataset.all].map(line).join(''));
+      if(b.dataset.changes){
+        const g=groups[b.dataset.changes];
+        showHeadDetail(g.label+' · '+g.rows.length,g.rows.sort((a,b)=>b.ms-a.ms).map(x=>
+          '<a class="headdesk-case" href="'+escape(x.href)+'">'+escape(x.title)+'<small>'+headStamp(x.ms)+' МСК</small></a>').join(''));
+      }
+    };
+  }
+  draw();
+}
+
+let headDeskRanks=[];
+function headDeskCodes(records){
+  const reverse=headDeskCodeMode==='causes', other=reverse?'defects':'causes';
+  const label=(field,key)=>data[field==='defects'?'Код дефекта НП':'Код причины НП']?.[key]||key;
+  const failed=records.filter(r=>number(r.values[20])>0);
+  const counts=new Map();
+  for(const row of failed){
+    for(const code of row[headDeskCodeMode]){
+      if(!counts.has(code)) counts.set(code,{name:label(headDeskCodeMode,code),code,n:0,pairs:new Map()});
+      const group=counts.get(code);
+      group.n++;
+      for(const key of row[other].length?row[other]:[null]) group.pairs.set(key,(group.pairs.get(key)||0)+1);
+    }
+  }
+  headDeskRanks=[...counts.values()].sort((a,b)=>b.n-a.n||a.name.localeCompare(b.name,'ru')).slice(0,5);
+  const tabs='<div class="headdesk-switch">'+['Дефекты','Причины'].map((name,i)=>
+    `<button class="button ${!!i===reverse?'primary':'secondary'}" aria-pressed="${!!i===reverse}" data-head-mode="${i?'causes':'defects'}">${name}</button>`).join('')+'</div>';
+  const content=headDeskRanks.map((row,i)=>{
+    row.related=[...row.pairs].sort((a,b)=>Number(!a[0])-Number(!b[0])||b[1]-a[1]).map(([code,n])=>[code?label(other,code):'Не указано',n]);
+    const [related,n]=row.related[0];
+    return `<button class="hd-code" data-head-code="${i}"><span title="${escape(row.code+' · '+row.name)}">${escape(row.name)}
+      <i style="width:${100*row.n/headDeskRanks[0].n}%"></i></span><b>${row.n}</b>
+      <span title="${escape(related)}">${escape(related)}</span><small>${n} ›</small></button>`;
+  }).join('');
+  return reportCard('Дефекты и причины','Топ-5 · '+departmentPeriods[departmentPeriod]+' · Проверок с НП — '+failed.length,
+    content?`<div class="hd-codes ${reverse?'reverse':''}"><div class="hd-code"><span>${reverse?'Причина':'Дефект'}</span><small>Всего</small>
+      <span>${reverse?'Частый дефект':'Частая причина'}</span><small>Из них</small></div>${content}</div>`:empty('За период нет проверок с кодами '+(reverse?'причин':'дефектов')),tabs);
 }
 
 function headDeskRiskPanel(rows,months) {
@@ -312,7 +437,7 @@ function departmentDesk() {
     [...new Set(records.map(row=>row.values[1].slice(0,7)))].sort() : chosenMonths;
   return deskHeader(true)+'<div class="headdesk-kpis">'+deskKpis(tiles)+'</div><div class="department-desk-grid headdesk-panels">'+
     headDeskChartPanel(records,chartMonths,'Проверки с НП и без НП · '+departmentPeriods[departmentPeriod].toLowerCase())+
-    headDeskDecisionPanel(requests,inspections,pendingActs,acts,measures)+
+    headDeskCodes(records)+
     headDeskRiskPanel(checks.filter(row=>row.values[1]>=riskMonths[0]+'-01'),riskMonths)+
     headDeskTiming(tasks,requestsById,today,chosenMonths)+headDeskRanking(records)+
     headDeskFlow(requests,inspections,pendingActs,acts)+'</div>'+
@@ -330,18 +455,30 @@ function handleHeadDeskClick(control) {
     }
     return true;
   }
-  if (!control.matches('[data-head-chart],[data-head-acts],[data-head-risk]')) return false;
+  if(control.dataset.headMode){
+    headDeskCodeMode=control.dataset.headMode;
+    render();
+    document.querySelector('[data-head-mode="'+headDeskCodeMode+'"]')?.focus({preventScroll:true});
+    return true;
+  }
+  if(control.dataset.headCode){
+    const row=headDeskRanks[Number(control.dataset.headCode)];
+    showHeadDetail(row.code+' · '+row.name, row.related.map(([label,count])=>
+      '<p class="hd-pair"><span>'+escape(label)+'</span><b>'+fmt(count)+' из '+fmt(row.n)+'</b></p>').join('')+
+      '<small>Считаются проверки с НП. Коды из одной записи учитываются вместе. При нескольких кодах сумма может превышать число проверок.</small>');
+    return true;
+  }
+  if (!control.matches('[data-head-chart],[data-head-risk]')) return false;
   const {headChart,headRisk} = control.dataset;
   if (headChart) headDeskChart = headChart;
   if (headRisk) headDeskRiskCell = headDeskRiskCell===headRisk ? '' : headRisk;
-  if (control.hasAttribute('data-head-acts')) headDeskActsOnly = !headDeskActsOnly;
   const heat = control.closest('.headdesk-heat-scroll');
   const scroll = heat?.scrollLeft || 0;
   render();
   if (heat) $('.headdesk-heat-scroll').scrollLeft = scroll;
-  const focus = [...document.querySelectorAll('[data-head-chart],[data-head-acts],[data-head-risk]')].find(button=>
+  const focus = [...document.querySelectorAll('[data-head-chart],[data-head-risk]')].find(button=>
     headChart ? button.dataset.headChart===headChart :
-      headRisk ? button.dataset.headRisk===headRisk : button.hasAttribute('data-head-acts'));
+      button.dataset.headRisk===headRisk);
   focus?.focus({preventScroll:true});
   return true;
 }
