@@ -438,7 +438,10 @@ function departmentDesk() {
   const riskMonths = headDeskMonths(today,12);
   const chartMonths = departmentPeriod==='all' ?
     [...new Set(records.map(row=>row.values[1].slice(0,7)))].sort() : chosenMonths;
-  return deskHeader(true)+'<div class="headdesk-kpis">'+deskKpis(tiles)+'</div><div class="department-desk-grid headdesk-panels">'+
+  return deskHeader(true)+'<div class="headdesk-kpis">'+deskKpis(tiles)+'</div>'+
+    '<section id="head-summary" class="card">Загрузка оперативной информации…</section>'+
+    '<div id="tracker-desk"></div>'+actNotices()+
+    '<div class="department-desk-grid headdesk-panels">'+
     headDeskChartPanel(records,chartMonths,'Проверки с НП и без НП · '+departmentPeriods[departmentPeriod].toLowerCase())+
     headDeskCodes(records)+
     headDeskRiskPanel(checks.filter(row=>row.values[1]>=riskMonths[0]+'-01'),riskMonths)+
