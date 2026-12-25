@@ -1299,7 +1299,7 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 .label-history div {padding:8px 0;border-bottom:1px solid var(--border)}
 .label-history[open] {max-height:240px;overflow:auto}
 
-/* Сводка руководителя и статистика кодов */
+/* Обзор работы ОТК и статистика кодов */
 #head-summary { margin:0 0 16px; padding:18px 22px; border-top:3px solid var(--control-lilac); }
 .hd-pair,.hd-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
 .hd-pair { justify-content:space-between; }
@@ -1308,7 +1308,8 @@ aside.ae-panel .ae-field strong:after {content:" · "}
 #head-summary p { margin:10px 0; font-size:14px; }
 .hd-tools .button,.hd-tools select { width:auto; padding:6px 12px; min-height:34px; font-size:14px; }
 .hd-metrics,.hd-columns,.hd-list { display:grid; gap:8px; }
-.hd-metrics { grid-template-columns:repeat(5,minmax(0,1fr)); margin-bottom:14px; }
+.hd-metrics { grid-template-columns:repeat(5,minmax(0,1fr)); }
+#hd-documents { margin-top:14px; }
 .hd-metrics button { display:flex; gap:12px; align-items:center; text-align:left; color:inherit; background:#171d2d; border:1px solid transparent; border-radius:9px; font-size:14px; padding:12px; }
 .hd-metrics button:hover { border-color:var(--control-lilac); }
 .hd-metrics strong { color:var(--control-lilac); font-size:25px; }

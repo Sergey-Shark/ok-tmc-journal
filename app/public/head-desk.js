@@ -152,12 +152,16 @@ function headChanges({tasks,requests,previous_login,today},model,items){
   return {start,groups};
 }
 
-let headType='', headUser, foldedDay='';
+let headType='', headUser, overviewExpanded=false;
+function resetHeadOverview(){
+  overviewExpanded=false;
+  headType='';
+}
 const headStamp=ms=>new Date(ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
 function renderHeadSummary(model){
   const root=$('#head-summary');
   if(!root || !departmentDeskActive() || model.user!==controlData.user.id) return;
-  if(headUser!==model.user){headUser=model.user;headType='';foldedDay='';}
+  if(headUser!==model.user){headUser=model.user;resetHeadOverview();}
   const items=headDeskItems(controlData,model);
   const {start,groups}=headChanges(controlData,model,items);
   const types=['Акты','Задания ОТК','Заявки','Поручения'];
@@ -169,16 +173,15 @@ function renderHeadSummary(model){
   function draw(){
     const visible=items.filter(x=>!headType||x.type===headType);
     const halves=[visible.filter(x=>x.decision),visible.filter(x=>!x.decision)];
-    const folded=foldedDay===controlData.today;
-    root.innerHTML=`<div class="hd-pair"><h2>Сводка руководителя</h2>
-      ${folded?'<small>К решению · '+items.filter(x=>x.decision).length+'　На контроле · '+items.filter(x=>!x.decision).length+'</small>':''}
+    const folded=!overviewExpanded;
+    root.innerHTML=`<div class="hd-pair"><h2>Обзор работы ОТК</h2>
       <div class="hd-tools"><small>${headStamp(Date.parse(controlData.server_time))} МСК</small>
       <button class="button secondary" data-work-refresh>Обновить</button>
-      <button class="button secondary" data-fold aria-expanded="${!folded}">${folded?'Развернуть ↓':'Свернуть ↑'}</button></div></div>
-      <div ${folded?'hidden':''}>
+      <button class="button secondary" data-fold aria-controls="hd-documents" aria-expanded="${!folded}">${folded?'Развернуть ↓':'Свернуть ↑'}</button></div></div>
       ${model.unavailable?'<p>Поручения временно недоступны. Показаны данные операционного контроля.</p>':''}
       <p>${controlData.previous_login?'С прошлого входа':'Сегодня'} · ${headStamp(start)} МСК</p>
       <div class="hd-metrics">${groups.map((g,i)=>`<button data-changes="${i}"><strong>${fmt(g.rows.length)}</strong>${g.label}</button>`).join('')}</div>
+      <div id="hd-documents" ${folded?'hidden':''}>
       <div class="hd-pair"><strong>Открытые позиции · ${visible.length}</strong><div class="hd-tools">
       <button data-acts class="button ${headType==='Акты'?'primary':'secondary'}">Только акты · ${items.filter(x=>x.type==='Акты').length}</button>
       <select aria-label="Вид документа"><option value="">Все виды</option>${types.map(t=>`<option ${t===headType?'selected':''}>${t}</option>`).join('')}</select></div></div>
@@ -189,7 +192,7 @@ function renderHeadSummary(model){
     root.onclick=e=>{
       const b=e.target.closest('button');
       if(!b) return;
-      if(b.hasAttribute('data-fold')){foldedDay=folded?'':controlData.today;draw();}
+      if(b.hasAttribute('data-fold')){overviewExpanded=folded;draw();root.querySelector('[data-fold]').focus({preventScroll:true});}
       if(b.hasAttribute('data-acts')){headType=headType==='Акты'?'':'Акты';draw();}
       if(b.dataset.all) showHeadDetail(labels[b.dataset.all],halves[b.dataset.all].map(line).join(''));
       if(b.dataset.changes){
