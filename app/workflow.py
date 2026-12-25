@@ -451,10 +451,20 @@ def list_tasks(connection, user, *, review_session=False):
             request['submitted_at']=stamps.get((target,actions[0]))
             if request['state'] in ('accepted','returned'):
                 request['reviewed_at']=stamps.get((target,actions[1 if request['state']=='accepted' else 2]))
+        departments={}
+        for profile in people.values():
+            departments.setdefault(profile['name'],set()).add(profile['department'])
         for task in items:
+            route=(task['act'] or {}).get('route')
+            if route:
+                units=set()
+                for owner in route['owners']:
+                    units.update(departments.get(owner,()))
+                if len(units)==1:
+                    route['owner_department']=next(iter(units))
             if task['card']:
                 task['recorded_at']=stamps.get((f"ОК-КРК-{task['id']}",actions[3]))
-    return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=requests,
+    return dict(tasks=items, server_time=dt.datetime.now(dt.timezone.utc).isoformat(), next_workday=next_workday(local_day().isoformat()), requests=requests,
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],
