@@ -1343,3 +1343,18 @@ button.hd-code:hover { background:#283149; }
   .hd-columns { grid-template-columns:minmax(0,1fr); }
   .hd-metrics { grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); }
 }
+
+#head-summary .hd-task-actions { display:flex; flex-wrap:wrap; gap:10px; margin:0; }
+#head-summary .hd-task-actions .tr-btn { font-size:14px; padding:6px 12px; min-height:34px; }
+#head-summary .hd-tasks { border-top:1px solid var(--border); margin:14px 0 0; padding-top:10px; }
+.hd-tasks .hd-pair { font-size:16px; margin-bottom:9px; }
+.hd-tasks .hd-pair a { font-size:14px; }
+.hd-tasks .hd-pair a:hover { text-decoration:underline; }
+.hd-tasks .hd-pair button { padding:5px 10px; font-size:13px; }
+.hd-statuses { display:grid; grid-template-columns:repeat(7,auto); gap:9px; }
+#head-summary .hd-statuses .tr-btn { justify-content:space-between; gap:8px; padding:9px 12px; font-size:clamp(13px,.9vw,16px); }
+.hd-statuses b { font-size:1.2em; }
+#hd-documents { border-top:1px solid var(--border); padding-top:12px; }
+@media(max-width:1190px){
+  .hd-statuses { grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr)); }
+}

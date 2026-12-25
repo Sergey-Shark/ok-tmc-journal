@@ -158,7 +158,7 @@ function resetHeadOverview(){
   headType='';
 }
 const headStamp=ms=>new Date(ms).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'});
-function renderHeadSummary(model){
+function renderHeadSummary(model,assignments={}){
   const root=$('#head-summary');
   if(!root || !departmentDeskActive() || model.user!==controlData.user.id) return;
   if(headUser!==model.user){headUser=model.user;resetHeadOverview();}
@@ -175,12 +175,13 @@ function renderHeadSummary(model){
     const halves=[visible.filter(x=>x.decision),visible.filter(x=>!x.decision)];
     const folded=!overviewExpanded;
     root.innerHTML=`<div class="hd-pair"><h2>Оперативная информация о состоянии процессов контроля качества</h2>
-      <div class="hd-tools"><small>${headStamp(Date.parse(controlData.server_time))} МСК</small>
-      <button class="button secondary" data-work-refresh>Обновить</button>
+      <div class="hd-tools">
+      <button class="button secondary" data-work-refresh>Обновить</button>${assignments.actions||''}
       <button class="button secondary" data-fold aria-controls="hd-documents" aria-expanded="${!folded}">${folded?'Развернуть ↓':'Свернуть ↑'}</button></div></div>
       ${model.unavailable?'<p>Поручения временно недоступны. Показаны данные операционного контроля.</p>':''}
-      <p>${controlData.previous_login?'С прошлого входа':'Сегодня'} · ${headStamp(start)} МСК</p>
+      <p>${controlData.previous_login?'С прошлого входа':'Сегодня'} · ${headStamp(start)} МСК · Обновлено в ${headStamp(Date.parse(controlData.server_time)).slice(-5)} МСК</p>
       <div class="hd-metrics">${groups.map((g,i)=>`<button data-changes="${i}"><strong>${fmt(g.rows.length)}</strong>${g.label}</button>`).join('')}</div>
+      ${assignments.panel?.()||''}
       <div id="hd-documents" ${folded?'hidden':''}>
       <div class="hd-pair"><strong>Открытые позиции · ${visible.length}</strong><div class="hd-tools">
       <button data-acts class="button ${headType==='Акты'?'primary':'secondary'}">Только акты · ${items.filter(x=>x.type==='Акты').length}</button>
@@ -440,7 +441,7 @@ function departmentDesk() {
     [...new Set(records.map(row=>row.values[1].slice(0,7)))].sort() : chosenMonths;
   return deskHeader(true)+'<div class="headdesk-kpis">'+deskKpis(tiles)+'</div>'+
     '<section id="head-summary" class="card">Загрузка оперативной информации…</section>'+
-    '<div id="tracker-desk"></div>'+actNotices()+
+    actNotices()+
     '<div class="department-desk-grid headdesk-panels">'+
     headDeskChartPanel(records,chartMonths,'Проверки с НП и без НП · '+departmentPeriods[departmentPeriod].toLowerCase())+
     headDeskCodes(records)+

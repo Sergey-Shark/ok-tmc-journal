@@ -144,16 +144,33 @@ const Tracker = (() => {
         ${link(open(t),action,action==='Открыть'?'':'gold')}</div></article>`;
   }
 
-  function desk(full) {
+  function deskStats() {
     const all=model.tasks.filter(activeTask);
     const list=all.filter(t=>model.lead||mine(t)).sort(byTime);
     const urgent=list.filter(late), today=list.filter(t=>working(t)&&t.due.startsWith(dateKey()));
     const review=list.filter(t=>t.state==='review');
-    const title=model.lead?'Контроль поручений':'Мои поручения';
     const stats=[['Назначена',list.filter(t=>t.state==='assigned'),'assigned','assigned'],
       ['В работе',list.filter(t=>t.state==='work'),'work','work'],['На доработке',list.filter(t=>t.state==='returned'),'returned','returned'],['Просрочено',urgent,'tr-overdue','late'],
       ['Срок сегодня',today,'assigned','today'],['На проверке',review,'review','review'],
       ['Принято за месяц',model.tasks.filter(t=>t.state==='done'&&t.history.at(-1).at.startsWith(dateKey().slice(0,7))),'done','month']];
+    return {list,urgent,today,review,stats};
+  }
+
+  function overviewTasks() {
+    const {list,stats}=deskStats();
+    const counters=stats.map(([label,rows,color,path])=>
+      `<a class="tr-btn ${color}" href="#tracker/${path}">${label}<b>${rows.length}</b></a>`).join('');
+    return {
+      actions:`<div class="tr hd-task-actions">${link('tracker','Все задачи →')}${create()}</div>`,
+      panel:()=>`<div class="tr hd-tasks"><div class="hd-pair">
+        <div><strong>Контроль поручений</strong> · <a href="#desk/tasks">Открыто · ${list.length} →</a></div>
+        ${inboxButton()}</div><div class="hd-statuses">${counters}</div></div>`
+    };
+  }
+
+  function desk(full) {
+    const {list,urgent,today,review,stats}=deskStats();
+    const title=model.lead?'Контроль поручений':'Мои поручения';
     const summary=inboxButton()+stats.map(([label,rows,color,path])=>link('tracker/'+path,label+' · '+rows.length,color)).join('');
     if (!full) {
       const first=list.find(t=>t.extension&&working(t)&&t.owner===model.user)||review.find(reviewing)||urgent[0]||today[0]||list.find(working)||list[0];
@@ -437,12 +454,15 @@ const Tracker = (() => {
 
   async function mount(isDesk) {
     const full=location.hash==='#desk/tasks';
-    const target=isDesk&&!full?$('#tracker-desk'):$('#main');
-    const root=document.createElement('div');
-    root.className='tr';
-    target.replaceChildren(root);
+    const overview=isDesk&&!full && $('#head-summary');
+    const root=overview || document.createElement('div');
+    if(!overview){
+      root.className='tr';
+      const target=isDesk&&!full?$('#tracker-desk'):$('#main');
+      target.replaceChildren(root);
+    }
     if(!enabled()) {root.textContent='Раздел доступен сотрудникам ОТК после входа в систему.';return;}
-    root.textContent='Загрузка поручений…';
+    if(!overview) root.textContent='Загрузка поручений…';
     try {
       const current=await (await request('tracker')).json();
       if(!root.isConnected || current.user!==data.user.id) return;
@@ -456,7 +476,7 @@ const Tracker = (() => {
             mount(true);
           }
         },60000);
-        if (!full && $('#head-summary')) renderHeadSummary(current);
+        if(overview) return renderHeadSummary(current,overviewTasks());
         root.innerHTML=desk(full);
         root.querySelector('.tr-actions')?.insertAdjacentHTML('afterbegin',button('refresh','Обновить'));
         trackTime(root);
@@ -509,7 +529,7 @@ const Tracker = (() => {
       trackTime(root);
     } catch(err){
       root.textContent=err.message;
-      if(root.isConnected && isDesk && $('#head-summary')){
+      if(root.isConnected && overview){
         renderHeadSummary({user:data.user.id,tasks:[],serverTime:Date.parse(controlData.server_time),unavailable:true});
       }
     }
