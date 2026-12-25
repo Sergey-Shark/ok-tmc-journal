@@ -39,7 +39,7 @@ const sections = {
   tracker: ['Задачи и поручения','Задачи и поручения',''],
   desk: ['Рабочий стол', 'Рабочий стол ОТК', 'Записи, требующие внимания'],
   overview: ['Проверенные ТМЦ', 'Количество проверенных ТМЦ по результатам операционного контроля', ''],
-  journal: ['Журнал ОК', 'Журнал операционного контроля', 'Записи контроля и детализация по ТМЦ'],
+  journal: ['Реестр качества продукции', 'Реестр качества продукции', 'Записи контроля и детализация по ТМЦ'],
   defects: ['Дефекты НП', 'Анализ дефектов НП', 'Несоответствующая продукция по кодам дефектов'],
   causes: ['Причины НП', 'Анализ причин НП', 'Несоответствующая продукция по кодам причин'],
   acts: ['Акты НП', 'Решения по актам НП', 'Реестр актов и история согласования'],
@@ -51,7 +51,7 @@ const sections = {
 const analyticsTabs = ['overview','acts','defects','causes','actions','repeat','operations'];
 const controlTabs = ['requests','workflow','controlResults','controlActs'];
 const primaryTabs = [['desk','Рабочий стол сотрудника'],['overview','Аналитика'],
-  ['requests','Операционный контроль'],['journal','Журнал ОК'],['tools','Справочники']];
+  ['requests','Операционный контроль'],['journal','Реестр качества продукции'],['tools','Справочники']];
 const filterFields = [[2,'Наименование ТМЦ'],[17,'Участок'],[12,'Производственная операция'],
   [44,'№ акта НП'],[3,'Наименование по КД'],[4,'Обозначение ТМЦ'],[6,'Код КИС (НН)'],
   [48,'Проект применения'],[49,'Направление производства'],[11,'Назначение производства'],
@@ -93,7 +93,7 @@ async function request(path, options) {
   const response = await fetch('/api/' + path, options);
   if (!response.ok) {
     const details = await response.json().catch(() => ({}));
-    const error = new Error(details.error || 'Ошибка соединения с журналом');
+    const error = new Error(details.error || 'Ошибка соединения с реестром');
     error.status = response.status;
     throw error;
   }
@@ -425,7 +425,7 @@ function recordTable(items, analysis) {
   const start = (page-1)*pageSize;
   const stats = quantities(items);
   return '<article class="card chart-card records-card"><div class="card-heading table-heading"><div><h2>' +
-    (analysis ? 'Детализация несоответствий' : section==='overview' ? 'Детализация по проверенным ТМЦ' : 'Записи журнала') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
+    (analysis ? 'Детализация несоответствий' : section==='overview' ? 'Детализация по проверенным ТМЦ' : 'Записи реестра') + (selectedCode ? ' <span class="badge blue">' + escape(selectedCode) + '</span>' : '') +
     '</h2><p>' + fmt(items.length) + ' записей по текущим фильтрам</p></div><div class="actions">' +
     (selectedCode ? '<button class="button secondary" data-action="clear-code">Снять выбор кода</button>' : '') +
     '<button class="button secondary" data-action="columns">' + (wideColumns ? 'Краткий вид' : 'Все поля') + '</button>' +
@@ -631,7 +631,7 @@ async function downloadFile(response,filename) {
 async function exportSelection() {
   try {
     const response = await request('export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:exportRows.map(row=>row.id)})});
-    await downloadFile(response,'Журнал ОК ТМЦ.xlsx');
+    await downloadFile(response,'Реестр качества продукции.xlsx');
   } catch (issue) { notify(issue.message,true); }
 }
 

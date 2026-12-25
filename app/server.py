@@ -554,7 +554,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             table, id_ = match.groups()
             if shared and table=='records':
-                raise workflow.WorkflowError('Запись журнала создаётся из оформленной карты контроля',403)
+                raise workflow.WorkflowError('Запись реестра создаётся из оформленной карты контроля',403)
             if shared and table=='stages':
                 workflow.authorize(user,('engineer','head'))
             with database() as connection:

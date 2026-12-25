@@ -310,13 +310,13 @@ function operationRisk(fields,exclude=null,{until='',history=false,fullHistory=f
   const profile = operationProfile(fields);
   const {designation,product,operation,opNos} = profile;
   if (!(product || designation) || (!history && !operation && !opNos.length)) return '<section class="operation-risk"><h3>История несоответствий</h3>'+
-    '<p>Укажите деталь и производственную операцию для поиска в журнале.</p></section>';
+    '<p>Укажите деталь и производственную операцию для поиска в реестре.</p></section>';
   const matches = rows.filter(({id,values:v})=>id!==exclude &&
     (until ? v[1] && v[1]<until : !controlData.today || v[1]<=controlData.today) &&
     matchesOperation(profile,{designation:v[4],product:v[2],operation:v[12],operation_no:v[13]}));
   const matchedBy = [designation ? 'обозначение' : 'наименование',operation && 'операция',opNos.length && '№ операции'].filter(Boolean).join(' · ');
-  const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · журнал по '+day(controlData.today):'');
-  let content = '<p>Предыдущих проверок с такими реквизитами в журнале нет.</p>';
+  const caption = 'Совпадение по полям: '+matchedBy+(until?' · до '+day(until):controlData.today?' · реестр по '+day(controlData.today):'');
+  let content = '<p>Предыдущих проверок с такими реквизитами в реестре нет.</p>';
   if (matches.length) {
     const issues = matches.filter(row=>number(row.values[20])>0);
     const checked = matches.reduce((sum,row)=>sum+number(row.values[19]),0);

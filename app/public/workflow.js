@@ -21,7 +21,7 @@ let controlRefreshedAt = null;
 
 async function sessionLogin() {
   const panel = $('#main');
-  panel.innerHTML = '<section class="card chart-card login-card"><h1>Вход в журнал ОК</h1>' +
+  panel.innerHTML = '<section class="card chart-card login-card"><h1>Вход в реестр качества продукции</h1>' +
     '<form id="login-form"><label>Логин<input name="login" required autocomplete="username"></label>' +
     '<label>Пароль<input name="password" required type="password" autocomplete="current-password"></label>' +
     '<p class="form-error" role="alert"></p><button class="button primary">Войти</button></form></section>';
