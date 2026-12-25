@@ -87,7 +87,7 @@ const Tracker = (() => {
       }
     }
     const rows=[...groups.values()].sort((a,b)=>b.late-a.late||b.total-a.total);
-    return head('Исполнительская дисциплина',link('tracker','← Реестр'))+
+    return head('Исполнительная дисциплина',link('tracker','← Реестр'))+
       `<section class="tr-box"><p>Все доступные поручения за всё время по текущему ответственному. Черновики и отменённые поручения исключены.</p>
       <div class="tr-scroll"><table><thead><tr><th>Ответственный</th><th>Всего</th><th>Просрочено сейчас</th><th>Принято</th><th>Сдано в срок</th><th>Переносы</th><th>Возвраты</th></tr></thead>
       <tbody>${rows.map(g=>`<tr><td>${e(g.name)}</td><td>${g.total}</td><td class="${g.late?'tr-late':''}">${g.late}</td><td>${g.done}</td><td>${g.done?g.onTime+' из '+g.done+' · '+Math.round(g.onTime*100/g.done)+'%':'—'}</td><td>${g.moves}</td><td>${g.returns}</td></tr>`).join('')}</tbody></table></div>

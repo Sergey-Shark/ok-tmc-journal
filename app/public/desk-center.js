@@ -80,7 +80,7 @@ const DeskCenter=(()=>{
       if(!trend.has(month)) trend.set(month,[]);
       trend.get(month).push(t);
     }
-    return `<section class="dc-box"><div class="dc-title"><h2>Исполнительская дисциплина</h2>
+    return `<section class="dc-box"><div class="dc-title"><h2>Исполнительная дисциплина</h2>
       <select aria-label="Период дисциплины" data-dc-filter="period">${options(Object.entries(labels),filter.period)}</select></div>
       <div class="dc-tools">${filter.period==='range'?['from','to'].map((k,i)=>`<label>${i?'По':'С'} <input type="date" data-dc-filter="${k}" value="${e(filter[k])}"></label>`).join(''):''}
       <select aria-label="Сотрудник" data-dc-filter="person">${options([['','Все сотрудники'],...people],filter.person)}</select>
