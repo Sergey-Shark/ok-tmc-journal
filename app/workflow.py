@@ -437,7 +437,24 @@ def list_tasks(connection, user, *, review_session=False):
                                    author=drafter, approver=approver, measures=measures.get(id_, []),
                                    history=act_history.get(number, [])) if number else None))
     employees = [dict(id=i, name=n, role=r) for i,n,r in connection.execute("SELECT id,name,role FROM employees WHERE secret<>'' ORDER BY name,id")]
-    return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=list_requests(connection,user,items),
+    requests=list_requests(connection,user,items)
+    if user[2] in ('admin','head'):
+        # SQLite timestamps are UTC. Keep only the latest submission after a return.
+        stamps={}
+        actions=('Подана заявка на контроль','Заявка принята ОТК','Заявка возвращена на уточнение',
+                 'Оформлена карта результатов контроля')
+        for at,action,target in connection.execute(
+                'SELECT at,action,target FROM audit WHERE action IN (?,?,?,?) ORDER BY id',actions):
+            stamps[target,action]=at
+        for request in requests:
+            target=f"Заявка № {request['id']}"
+            request['submitted_at']=stamps.get((target,actions[0]))
+            if request['state'] in ('accepted','returned'):
+                request['reviewed_at']=stamps.get((target,actions[1 if request['state']=='accepted' else 2]))
+        for task in items:
+            if task['card']:
+                task['recorded_at']=stamps.get((f"ОК-КРК-{task['id']}",actions[3]))
+    return dict(tasks=items, next_workday=next_workday(local_day().isoformat()), requests=requests,
                 executors=[dict(id=i,name=v['name'],department=v['department'],position=v['position'])
                            for i,v in people.items() if i>0 and 'executor' in v['roles']],
                 engineers=[v['name'] for i,v in people.items() if i>0 and 'engineer' in v['roles']],
@@ -866,6 +883,10 @@ def submit_card(connection, user, task_id, data, task, findings=None, *, review_
     row[45:47] = [description,card.get('review_inspector',user[1])]
     row[50] = card['notes']
     entry = connection.execute('INSERT INTO records(data) VALUES (?)',(json_text(row),)).lastrowid
+    start=connection.execute('SELECT started_at FROM control_work_in_progress WHERE task=? AND assignee=?',
+                             (task_id,assignee)).fetchone()
+    if start:
+        card['inspection_started_at']=start[0]
     connection.execute('INSERT INTO control_cards VALUES (?,?,?,?)',(task_id,user[0],entry,json_text(card)))
     connection.execute('DELETE FROM control_work_in_progress WHERE task=?',(task_id,))
     audit(connection,user,'Оформлена карта результатов контроля',f'ОК-КРК-{task_id}')
